@@ -30,23 +30,25 @@ bq_auth_id <- "saraorofino@ucsb.edu"
 
 # EEZ Index
 
-Create a table of EEZ information for all countries in the EU, plus Norway and the UK  
+Create a table of EEZ information for all countries in the EU, plus Norway (and Svalbard) and the UK  
 
 ```{r query-geographic-boundaries}
 sql_eez_index <- "#StandardSQL
 
   # Select EEZ info for EU countries + Norway + UK
+  # Joint areas are included if both countries are on the list
+  # Disputed areas are excluded 
   
   SELECT 
     eez_id,
     reporting_name,
     territory1 AS territory,
-    territory1_iso3 AS iso3
+    territory1_iso3 AS iso3,
+    eez_type
   FROM 
     `world-fishing-827.gfw_research.eez_info`
   WHERE 
-    eez_type = '200NM'
-    AND territory1_iso3 IN ('AVT',
+    territory1_iso3 IN ('AVT',
     'BEL',
     'BGR',
     'HRV',
@@ -74,11 +76,16 @@ sql_eez_index <- "#StandardSQL
     'ESP',
     'SWE',
     'NOR',
-    'GBR')
+    'GBR',
+    'SJM',
+    'FRO')
+  AND eez_type != 'Disputed'
+  AND REGEXP_CONTAINS(reporting_name, 'Iceland') = false
   ORDER BY territory1_iso3"
 ```
 
 ```{r run-save-eez-index, eval=F}
+options(scipen = 20)
 bq_project_query("world-fishing-827",
                  sql_eez_index,
                  destination_table = bq_table(project = "emlab-gcp",
