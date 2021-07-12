@@ -1,0 +1,315 @@
+---
+title: "Vessel characteristics"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(DBI)
+library(bigrquery)
+library(sf)
+
+source(here::here("common.R"))
+
+# Setup BQ connections
+bq_auth_id <- "saraorofino@ucsb.edu"
+```
+
+
+# Identify vessels of interest
+
+All European flagged trawlers from 2016-2020. This query returns an initial list of 27,236 vessel years.    
+
+```{r sql-european-trawlers}
+sql_trawlers <- "#StandardSQL
+
+WITH 
+
+  #########################
+  # All fishing vessels on GFW's best fishing table
+  
+  gfw_fishing_vessels AS (
+      SELECT 
+        *
+      FROM  
+        `world-fishing-827.gfw_research.fishing_vessels_ssvid_v20210706`
+  ),
+  
+  #########################
+  # List of known bad mmsi numbers
+  
+  bad_mmsi AS (
+      SELECT
+        ssvid
+      FROM
+        `world-fishing-827.gfw_research.bad_mmsi`
+      CROSS JOIN
+      UNNEST(ssvid) AS ssvid
+  ),
+  
+  #########################
+  # List of mmsi numbers that might be gear and not vessels
+  
+  possible_gear AS (
+      SELECT 
+        DISTINCT ssvid,
+      FROM 
+        `world-fishing-827.gfw_research.vi_ssvid_byyear_v20210706`  
+      WHERE  
+        on_fishing_list_best 
+        AND year > 2015 AND year < 2021
+        AND (REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, r'(.*)([\\s]+[0-9]+%)$')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, '[0-9].[0-9]V')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, r'[0-9]*\\ [0-9]V')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, '(.*)[@]+([0-9]+V[0-9]?)$')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'BOUY')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'BUOY')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NET MARK')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NETMARK')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, '^[0-9]*-[0-9]*$')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NET FISHING')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NETFISHING'))
+  ),
+  
+  #########################
+  # European flagged trawlers 2016-2020
+  
+  european_trawlers AS(
+      SELECT 
+        * EXCEPT(best_flag, best_vessel_class)
+      FROM (
+        SELECT
+          ssvid,
+          year,
+          registry_info.best_known_shipname AS shipname,
+          registry_info.best_known_imo AS imo,
+          registry_info.best_known_callsign AS callsign,
+          best.best_flag AS flag,
+          best.best_vessel_class AS vessel_class,
+          best.best_length_m AS length_m,
+          best.best_engine_power_kw AS engine_kw,
+          activity.active_hours AS active_hours,
+          activity.fishing_hours AS fishing_hours,
+          activity.avg_depth_fishing_m AS avg_fishing_depth,
+          activity.eez
+        FROM 
+          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20210706`
+        WHERE  
+          on_fishing_list_best
+          AND best.best_vessel_class IN ('trawlers', 'dredge_fishing')
+          AND year > 2015 AND year < 2021
+          AND CAST(ssvid AS int64) NOT IN (
+                  SELECT
+                    ssvid
+                  FROM
+                    bad_mmsi)
+          AND ssvid NOT IN (
+                  SELECT
+                    ssvid
+                  FROM
+                    possible_gear)
+          AND best.best_flag IN (
+                  SELECT
+                    iso3
+                  FROM
+                    `emlab-gcp.trawling_economics.eez_index_europe`)
+      )
+      JOIN gfw_fishing_vessels
+      USING (ssvid, year)
+  )
+
+  #########################
+
+  SELECT * FROM european_trawlers"
+```
+
+```{r run-sql-trawlers, eval=F}
+options(scipen = 20)
+# Run query and download results
+trawlers <- bq_project_query("world-fishing-827",
+                             sql_trawlers) %>% 
+  bq_table_download(max_results = Inf) 
+
+# Save to project folder
+write_rds(trawlers, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "gfw_trawlers.rds"))
+```
+
+# Refine gear types 
+
+Filter out mid-water trawlers. Refines list to 25,821 vessels.    
+
+## EU registry gears
+
+```{r sql-eu-geartypes}
+
+sql_eu_geartypes <- "#StandardSQL
+
+  SELECT 
+    DISTINCT CAST(mmsi AS STRING) AS ssvid,
+    shipname_matched AS shipname,
+    callsign_matched AS callsign,
+    imo_matched AS imo,
+    r.geartype_original,
+    regexp_extract(r.geartype_original,'^[^-]*[^ -]') as main_gear,  
+    regexp_extract(r.geartype_original,'[^ -][^-]*$') as sec_gear
+  FROM 
+     `world-fishing-827.vessel_database_staging.matched_eu_v20210701`,
+     UNNEST(registry) AS r
+  WHERE
+   geartype_original IS NOT NULL 
+   AND mmsi IS NOT NULL 
+   AND REGEXP_CONTAINS(geartype_original, 'DRB|DTS|HMD|OTB|OTT|PTB|TBB|OTM|PTM|TM')
+  ORDER BY ssvid"
+```
+
+```{r run-eu-geartypes, eval=F}
+options(scipen = 20)
+# Run query and download results
+eu_gears <- bq_project_query("world-fishing-827",
+                             sql_eu_geartypes) %>% 
+  bq_table_download(max_results = Inf) 
+
+# Save
+write_rds(eu_gears, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "gfw_EU_vessels.rds"))
+```
+
+
+## Adjust gears 
+
+```{r}
+trawlers <- read_rds(file.path(emLab_project_dir, "data", "02_processed","vessel_characteristics", "gfw_trawlers.rds"))
+eu_gears <- read_rds(file.path(emLab_project_dir, "data", "02_processed","vessel_characteristics", "gfw_EU_vessels.rds"))
+```
+
+Group gears based on EU registry gear types, if there is no gear group we assume they are otter trawls as they are the most common. We also remove all mid-water trawlers.  
+
+```{r adjust-gears}
+# Reclassify EU gear groups 
+eu_gear_group <- eu_gears %>% 
+  mutate(gear_group = case_when(
+    main_gear %in% c("TM", "OTM", "PTM") ~ "OTM",
+    main_gear %in% c("HMD")  ~ "HD",
+    main_gear %in% c("DRB") ~ "TD",
+    main_gear %in% c("TBB")  ~ "BT", 
+    main_gear %in% c("OTB", "OTT", "DTS", "PTB") ~ "OT",
+    sec_gear %in% c("TM", "OTM", "PTM") ~ "OTM",
+    sec_gear %in% c("HMD")  ~ "HD",
+    sec_gear %in% c("DRB") ~ "TD",
+    sec_gear %in% c("TBB")  ~ "BT", 
+    sec_gear %in% c("OTB", "OTT", "DTS", "PTB") ~ "OT"
+  )) %>%
+  group_by(ssvid) %>% 
+  filter(n_distinct(gear_group) == 1) %>%
+  distinct(ssvid, gear_group)
+
+# Adjust all trawler gear groups
+trawlers_adjusted <- trawlers %>% 
+  left_join(eu_gear_group, by = 'ssvid') %>% 
+  dplyr::mutate(gear_group = case_when(!is.na(gear_group) ~ gear_group,
+                                       vessel_class == "trawlers" ~ 'OT',
+                                       vessel_class == 'dredge_fishing' ~ 'TD')) %>% 
+  # Filter out midwater trawlers
+  dplyr::filter(gear_group != 'OTM')
+
+# Check gear group distribution 
+gear_dist <- trawlers_adjusted %>% 
+  group_by(gear_group) %>% 
+  summarize(n_ssvid = n_distinct(ssvid))
+```
+
+
+# Determine inclusion rule 
+
+Find the difference in the proportion of vessel-years included if we use different cutoffs for fishing activity (e.g. fish at least 50% of time in European waters vs. fish at least 75% of the time European waters)  
+
+```{r download-eez-index, eval=F}
+options(scipen = 20)
+eez_index <- bq_table_download("emlab-gcp.trawling_economics.eez_index_europe",
+                  max_results = Inf)
+```
+
+```{r determine-inclusion-rule}
+trawling_activity <- trawlers_adjusted %>% 
+  dplyr::rename(total_active_hours = active_hours, 
+                total_fishing_hours = fishing_hours) %>% 
+  unnest(eez) %>% 
+  dplyr::mutate(eez_id = as.integer(value)) %>% 
+  left_join(eez_index, by = 'eez_id') %>% 
+  dplyr::mutate(activity_region = ifelse(is.na(iso3), 'Other', 'Europe')) %>% 
+  # Determine proportion of fishing activity in Europe vs. everywhere else
+  group_by(ssvid, year, activity_region, total_active_hours, total_fishing_hours) %>% 
+  dplyr::mutate(region_active_hours = sum(hours, na.rm=TRUE),
+            region_fishing_hours = sum(fishing_hours, na.rm=TRUE)) %>% 
+  ungroup() %>% 
+  group_by(ssvid, year) %>% 
+  dplyr::mutate(prop_fishing_europe = round((region_fishing_hours / total_fishing_hours), 2)) %>% 
+  ungroup() %>% 
+  dplyr::select(ssvid, year, prop_fishing_europe, activity_region, eez_id, iso3, region_fishing_hours) %>% 
+  distinct()
+
+# Unique vessel-years 
+trawling_europe <- trawling_activity %>% 
+  dplyr::select(ssvid, year, prop_fishing_europe) %>% 
+  distinct()
+
+# Compute the proportion vessels at different inclusion rules 
+inclusion_rule <- seq(0.5, 1, by = 0.05)
+
+# Results dataframe
+inclusion_results <- data.frame(prop_cutoff = inclusion_rule,
+                                n_vessel_years = rep(NA, length(inclusion_rule)),
+                                proportion_vessel_years = rep(NA, length(inclusion_rule)))
+
+for(i in 1:length(inclusion_rule)) {
+  
+  # Define cutoff 
+  cutoff <- inclusion_rule[i]
+  
+  # Number of vessel-years above cutoff 
+  vessel_years <- trawling_europe %>% 
+    dplyr::filter(prop_fishing_europe >= cutoff) %>% 
+    distinct()
+  
+  # Calculate proportion
+  prop <- round((nrow(vessel_years) / nrow(trawling_europe)), 2)
+  
+  # Store results
+  inclusion_results$prop_cutoff[i] <- cutoff
+  inclusion_results$n_vessel_years[i] <- nrow(vessel_years)
+  inclusion_results$proportion_vessel_years[i] <- prop
+  
+}
+```
+
+Identify the most fished regions outside of European waters   
+
+```{r most-fished-outside-europe}
+# Most fished EEZ outside of European waters?
+noneuropean_fishing <- trawling_activity %>% 
+  dplyr::filter(activity_region == 'Other') %>% 
+  group_by(eez_id, iso3) %>% 
+  summarize(total_fishing_hours = sum(region_fishing_hours, na.rm = TRUE)) 
+
+# Marine regions to match ids to iso3
+marine_rgns <- read_sf(file.path(emLab_shrd_data_dir, "marine-regions-eez-v11/World_EEZ_v11_20191118/eez_v11.shp")) %>% 
+  dplyr::select(eez_id = MRGID, eez_name = TERRITORY1, iso3 = ISO_TER1) %>% 
+  st_set_geometry(NULL)
+
+# Match the eez id to an iso3 using marine regions
+most_fished <- noneuropean_fishing %>% 
+  left_join(marine_rgns, by = 'eez_id') %>% 
+  dplyr::select(eez_id, eez_name, iso3 = iso3.y, total_fishing_hours) %>% 
+  arrange(-total_fishing_hours) 
+```
+
