@@ -292,7 +292,7 @@ for(i in 1:length(inclusion_rule)) {
 }
 ```
 
-Identify the most fished regions outside of European waters   
+Identify the most fished regions outside of European waters to be sure we shouldn't be including any other EEZs?    
 
 ```{r most-fished-outside-europe}
 # Most fished EEZ outside of European waters?
