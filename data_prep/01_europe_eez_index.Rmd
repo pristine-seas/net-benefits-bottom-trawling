@@ -1,0 +1,90 @@
+---
+title: "EEZ Index"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+# Packages
+library(tidyverse)
+library(DBI)
+library(bigrquery)
+library(connections)
+
+# Source common R file
+source(here::here("common.R"))
+
+# Setup BQ connections
+bq_auth_id <- "saraorofino@ucsb.edu"
+```
+
+# EEZ Index
+
+Create a table of EEZ information for all countries in the EU, plus Norway and the UK  
+
+```{r query-geographic-boundaries}
+sql_eez_index <- "#StandardSQL
+
+  # Select EEZ info for EU countries + Norway + UK
+  
+  SELECT 
+    eez_id,
+    reporting_name,
+    territory1 AS territory,
+    territory1_iso3 AS iso3
+  FROM 
+    `world-fishing-827.gfw_research.eez_info`
+  WHERE 
+    eez_type = '200NM'
+    AND territory1_iso3 IN ('AVT',
+    'BEL',
+    'BGR',
+    'HRV',
+    'CYP',
+    'CZE',
+    'DNK',
+    'EST',
+    'FIN',
+    'FRA',
+    'DEU',
+    'GRC',
+    'HUN',
+    'IRL',
+    'ITA',
+    'LVA',
+    'LTU',
+    'LUX',
+    'MLT',
+    'NLD',
+    'POL',
+    'PRT',
+    'ROU',
+    'SVK',
+    'SVN',
+    'ESP',
+    'SWE',
+    'NOR',
+    'GBR')
+  ORDER BY territory1_iso3"
+```
+
+```{r run-save-eez-index, eval=F}
+bq_project_query("world-fishing-827",
+                 sql_eez_index,
+                 destination_table = bq_table(project = "emlab-gcp",
+                                              table = "eez_index_europe",
+                                              dataset = "trawling_economics"),
+                 use_legacy_sql = FALSE, 
+                 allowLargeResults = TRUE)
+```
+
