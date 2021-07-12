@@ -1,8 +1,12 @@
 # Set data directories
 
-emLab_project_dir <- "~/Google Drive File Stream/Shared drives/emlab/projects/current-projects/trawling-economics"
+emLab_project_dir <- ifelse(Sys.info()["sysname"]=="Windows",
+                            "G:/Shared\ drives/emLab/Projects/current-projects/bycatch-risk/data",
+                            "/Volumes/GoogleDrive/Shared\ drives/emLab/Projects/current-projects/trawling-economics")
 
-emLab_shrd_data_dir <- "~/Google Drive File Stream/Shared drives/emlab/data"
+emLab_shrd_data_dir <- ifelse(Sys.info()["sysname"]=="Windows",
+                              "G:/Shared\ drives/emLab/data",
+                              "/Volumes/GoogleDrive/Shared\ drives/emLab/data")
 
 # Basic mapping theme
 
