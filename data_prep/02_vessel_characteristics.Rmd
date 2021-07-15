@@ -23,7 +23,7 @@ library(sf)
 source(here::here("common.R"))
 
 # Setup BQ connections
-bq_auth_id <- "saraorofino@ucsb.edu"
+bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
 ```
 
 
@@ -248,7 +248,7 @@ trawling_activity <- trawlers_adjusted %>%
   left_join(eez_index, by = 'eez_id') %>% 
   dplyr::mutate(activity_region = ifelse(is.na(iso3), 'Other', 'Europe')) %>% 
   # Determine proportion of fishing activity in Europe vs. everywhere else
-  group_by(ssvid, year, activity_region, total_active_hours, total_fishing_hours) %>% 
+  group_by(ssvid, year, activity_region) %>% 
   dplyr::mutate(region_active_hours = sum(hours, na.rm=TRUE),
             region_fishing_hours = sum(fishing_hours, na.rm=TRUE)) %>% 
   ungroup() %>% 
@@ -313,3 +313,49 @@ most_fished <- noneuropean_fishing %>%
   arrange(-total_fishing_hours) 
 ```
 
+Based on the results I'll use a 75% inclusion rule, the analysis will include European flagged vessels that fish at least 75% of the time in European waters.   
+
+```{r}
+# List of ssvids/years for vessels meeting the inclusion rule 
+ssvids_to_include <- trawling_activity %>% 
+  dplyr::filter(prop_fishing_europe >= 0.75) %>% 
+  dplyr::select(ssvid, year) %>% 
+  distinct()
+
+# Filter the trawling list, retain only important columns 
+trawlers_filtered <- trawlers_adjusted %>% 
+  inner_join(ssvids_to_include, by = c("ssvid", "year")) %>% 
+  dplyr::select(ssvid, year, gear_group, flag, length_m, engine_kw)
+
+# Save this list to the int data folder 
+write_rds(trawlers_filtered, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "analysis_trawlers.rds"))
+```
+
+# Additional Vessel Characteristics 
+
+Some of the vessel characteristics (engine size, length, flag) come from the `vi_ssvid_byyear_v` table, other characteristics need to be added including:  
+
+ - Auxiliary engine (see vessel_database + RF to fill gaps)  
+ - Crew size (see vesssle_database + RF to fill gaps)  
+ - Design speed   
+ - Specific Fuel Consumption (is there anything trawling specific?)  
+ - Net width (see Sala et al. 2021)  
+ - Penetration depth (see Sala et al, 2021)  
+ 
+ 
+## Auxillary Engine
+
+
+## Crew Size
+
+
+## Design Speed
+
+
+## Specific Fuel Consumption
+
+
+## Net Width
+
+
+## Penetration Depth
