@@ -313,12 +313,12 @@ most_fished <- noneuropean_fishing %>%
   arrange(-total_fishing_hours) 
 ```
 
-Based on the results I'll use a 75% inclusion rule, the analysis will include European flagged vessels that fish at least 75% of the time in European waters.   
+Based on the results I'll use a 95% inclusion rule, the analysis will include European flagged vessels that fish at least 95% of the time in European waters.   
 
-```{r}
+```{r finalize-vessels-of-interest}
 # List of ssvids/years for vessels meeting the inclusion rule 
 ssvids_to_include <- trawling_activity %>% 
-  dplyr::filter(prop_fishing_europe >= 0.75) %>% 
+  dplyr::filter(prop_fishing_europe >= 0.95) %>% 
   dplyr::select(ssvid, year) %>% 
   distinct()
 
