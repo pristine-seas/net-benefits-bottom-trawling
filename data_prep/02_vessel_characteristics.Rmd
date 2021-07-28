@@ -512,12 +512,33 @@ last_aux_fit <- aux_final_workflow %>%
 
 last_aux_fit %>% 
   collect_metrics() #RMSE=289, R2=0.67
+
+# Final model to use on predictions 
+final_aux_model <- aux_final_workflow %>% 
+  fit(data = model_aux_data) #R2=0.73
 ```
 
 Fill in values using the finalized models  
 
-```{r}
+```{r predict-missing-values}
+# Vessels that we need aux engine size for 
+missing_aux_data <- initial_characteristics %>% 
+  dplyr::filter(!ssvid %in% model_aux_data$ssvid)
 
+# Predict using the final model 
+aux_filled <- missing_aux_data %>% 
+  bind_cols(predict(final_aux_model, new_data = new_aux_data))
+
+# Add all aux data together with the initial conditions
+add_aux <- initial_characteristics %>% 
+  left_join(model_aux_data, by = c("ssvid", "tonnage_gt", "gear_group", "length_m", "engine_kw", "flag")) %>% 
+  left_join(aux_filled, by = c("ssvid", "tonnage_gt", "gear_group", "length_m", "engine_kw", "flag")) %>% 
+  dplyr::mutate(aux_engine_kw = ifelse(is.na(aux_engine_kw), .pred, aux_engine_kw)) %>% 
+  dplyr::select(-.pred)
+
+# Check there are no NAs 
+check_aux_na <- add_aux %>% 
+  dplyr::filter(is.na(aux_engine_kw)) #None
 ```
 
 
