@@ -31,3 +31,16 @@ my_theme_map <- function(base_size = 12, base_family = "") {
           legend.title = element_text(hjust = 0.5),
           legend.margin = margin(t = 0, r = 0, b = 0, l = 0, unit ='cm'))
 }
+# Save high resolution plots
+
+save_plots <- function(plot_name, file_name){ 
+  
+  ggsave(filename = file_name,
+         plot = plot_name,
+         bg = 'transparent',
+         units = "in",
+         width = 5,
+         height = 4, 
+         dpi = 300)
+  
+}
