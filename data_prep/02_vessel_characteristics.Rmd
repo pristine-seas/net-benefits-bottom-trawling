@@ -25,6 +25,7 @@ library(tidymodels)
 library(tune)
 library(workflows)
 library(ranger)
+library(Rcpp)
 library(vip)
 
 source(here::here("common.R"))
@@ -556,7 +557,7 @@ aux_tune_results <- aux_workflow %>%
 
 # Inspect tuning results
 aux_tune_results %>% 
-  collect_metrics() #lowest mtry = 2; RMSE = 218
+  collect_metrics() #lowest mtry = 2; RMSE = 249
 
 # Select the best model
 aux_best <- aux_tune_results %>% 
@@ -566,20 +567,12 @@ aux_best <- aux_tune_results %>%
 aux_final_workflow <- aux_workflow %>% 
   finalize_workflow(aux_best)
 
-# Fit final model to training data - this is model I use to predict new values
-# aux_final_fit <- aux_final_workflow %>% 
-#   fit(data = aux_train) #R2 = 0.70 
-# 
-# aux_final_fit %>% 
-#   pull_workflow_fit() %>% 
-#   vip() #Find which variables are most important
-
 # Last fit to predict on testing data and compare how well the model works
 last_aux_fit <- aux_final_workflow %>% 
   last_fit(aux_split)
 
 last_aux_fit %>% 
-  collect_metrics() #RMSE=289, R2=0.67
+  collect_metrics() #RMSE=281, R2=0.67
 
 # Extract predictions and graph them 
 compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>% 
@@ -608,14 +601,14 @@ missing_aux_data <- initial_characteristics %>%
 
 # Predict using the final model 
 aux_filled <- missing_aux_data %>% 
-  bind_cols(predict(final_aux_model, new_data = new_aux_data)) %>% 
+  bind_cols(predict(final_aux_model, new_data = missing_aux_data)) %>% 
   dplyr::rename(rf_aux_engine_kw = .pred)
 
 # Save the predictions
 saveRDS(aux_filled, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "rf_aux_engine_predictions.rds"))
 ```
 
-The EEA technical report estimates that the 2010 average ratio of auxillary engines to main engines is 39% for fishing vessels. Using the gap filled data, we find an average ratio of 42%. A separate estimate was provided for the Mediterranean Sea fleet of 47% for fishing vessels. Since our estimate falls between these two but closer to the global average I think this makes sense.   
+The EEA technical report estimates that the 2010 average ratio of auxillary engines to main engines is 39% for fishing vessels. Using the gap filled data, we find an average ratio of ~43%. A separate estimate was provided for the Mediterranean Sea fleet of 47% for fishing vessels. Since our estimate falls between these two but closer to the global average I think this makes sense.   
 
 ```{r check-aux-engine-estimates}
 # Add all aux data together with the initial conditions
