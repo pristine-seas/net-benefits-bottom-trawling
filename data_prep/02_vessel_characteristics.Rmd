@@ -510,12 +510,12 @@ model_aux_data <- aux_vd %>%
   dplyr::select(ssvid, aux_engine_kw = med_aux_engine_kw) %>% 
   left_join(initial_characteristics, by = "ssvid") %>% 
   distinct() %>% 
-  dplyr::select(ssvid, length_m, tonnage_gt, aux_engine_kw) #1156 unique vessels - only 19% of all unique ssvids
+  dplyr::select(ssvid, length_m, tonnage_gt, engine_kw, aux_engine_kw) #1156 unique vessels - only 19% of all unique ssvids
 ```
 
 ### Gap Fill with RF
 
-Conditional inference random forest to gap fill auxillary engine data. Randomly split the sample into training (70%, 809 vessels) and testing sets. Sala et al. 2018 trained the first random forest on vessel length, engine power, and gear type. Gear type was missing for some vessels so a second random forest used only vessel length and engine power. The model with gear type performed best, but since we are only looking at trawlers, I'm going to just use vessel length, and tonnage. The model was run with 500 trees, 10-fold cross validation resampling with 5 repeats, and the RMSE was used to tune the `mtry` parameter and select the optimal model.   
+Conditional inference random forest to gap fill auxillary engine data. Randomly split the sample into training (70%, 809 vessels) and testing sets. Sala et al. 2018 trained the first random forest on vessel length, engine power, and gear type. Gear type was missing for some vessels so a second random forest used only vessel length and engine power. The model with gear type performed best, but since we are only looking at trawlers, I'm going to just use vessel length, and tonnage. Just in case I'll run a second model with vessel length, tonnage, and engine power. The models were run with 500 trees, 10-fold cross validation resampling with 5 repeats, and the RMSE was used to tune the `mtry` parameter and select the optimal model.   
 
 #### aux_engine_kw ~ length + tonnage 
 
@@ -535,7 +535,7 @@ rf_aux_model <- rand_forest(mtry = tune(),
   set_mode("regression")
 
 # Create recipe - want to retain ssvid as an ID column 
-aux_rec <- recipe(aux_engine_kw ~ ., data = aux_train) %>% 
+aux_rec <- recipe(aux_engine_kw ~ ssvid + length_m + tonnage_gt, data = aux_train) %>% 
   update_role(ssvid, new_role = 'ID')
 
 # Create workflow 
@@ -551,7 +551,7 @@ aux_folds <- vfold_cv(aux_train, v = 10, repeats = 5)
 set.seed(345)
 aux_tune_results <- aux_workflow %>% 
   tune_grid(resamples = aux_folds, 
-            grid = 4,
+            grid = 2,
             control = control_grid(save_pred = TRUE),
             metrics = metric_set(rmse))
 
@@ -579,8 +579,8 @@ compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>%
   ggplot(aes(x = aux_engine_kw, y = .pred))+
   geom_point() +
   geom_abline(intercept = 0, slope = 1, color = "red") +
-  scale_x_continuous(expand = c(0,0)) + 
-  scale_y_continuous(expand = c(0,0)) +
+  scale_x_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) + 
+  scale_y_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) +
   theme_bw() +
   labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)")
 
@@ -590,9 +590,58 @@ save_plots(plot_name = compare_known_vs_predicted_aux,
 
 # Extract final model for predicting
 final_aux_model <- last_aux_fit$.workflow[[1]]
+
+# How important are the different predictors?
+final_aux_model %>% 
+  extract_fit_parsnip() %>% 
+  vip()
 ```
 
-Fill in values using the finalized models  
+#### aux_engine_kw ~ length + tonnage + engine power
+
+```{r rf-model-aux-engine-2}
+# Using the same training/testing data - just need a new recipe and workflow 
+# Create new recipe
+aux_rec_engine <- recipe(aux_engine_kw ~ ssvid + length_m + tonnage_gt + engine_kw, data = aux_train) %>% 
+  update_role(ssvid, new_role = 'ID')
+
+# Create workflow 
+aux_workflow_engine <- workflow() %>% 
+  add_model(rf_aux_model) %>% 
+  add_recipe(aux_rec_engine)
+
+# Tune hyperparameter 
+set.seed(543)
+aux_tune_results_engine <- aux_workflow_engine %>% 
+  tune_grid(resamples = aux_folds, 
+            grid = 3,
+            control = control_grid(save_pred = TRUE),
+            metrics = metric_set(rmse))
+
+# Inspect tuning results
+aux_tune_results_engine %>% 
+  collect_metrics() #lowest mtry = 2; RMSE = 242
+
+# Select the best model
+aux_best_engine <- aux_tune_results_engine %>% 
+  select_best('rmse')
+
+# Update workflow with the tuned hyperparameter 
+aux_final_workflow_engine <- aux_workflow_engine %>% 
+  finalize_workflow(aux_best_engine)
+
+# Last fit to predict on testing data and compare how well the model works
+last_aux_fit_engine <- aux_final_workflow_engine %>% 
+  last_fit(aux_split)
+
+last_aux_fit_engine %>% 
+  collect_metrics() #RMSE=263, R2=0.72
+```
+
+
+#### Predict new values 
+
+Fill in values using the finalized model of length and tonnage. The model with length, tonnage, and main engine performed a little better but I'm not sure if using main engine power is overestimating. I'll check with Juan and revise if necessary.     
 
 ```{r predict-missing-values}
 # Vessels that we need aux engine size for 
@@ -614,7 +663,7 @@ The EEA technical report estimates that the 2010 average ratio of auxillary engi
 # Add all aux data together with the initial conditions
 # Calculate engine power from EEA estimates to compare 
 compare_aux <- initial_characteristics %>% 
-  left_join(model_aux_data, by = c("ssvid", "tonnage_gt", "length_m")) %>% 
+  left_join(model_aux_data, by = c("ssvid", "tonnage_gt", "length_m", "engine_kw")) %>% 
   dplyr::rename(known_aux_engine_kw = aux_engine_kw) %>% 
   left_join(aux_filled, by = c("ssvid", "tonnage_gt", "gear_group", "length_m", "engine_kw", "flag")) %>% 
   dplyr::mutate(aux_engine_kw = ifelse(is.na(known_aux_engine_kw), rf_aux_engine_kw, known_aux_engine_kw),
@@ -741,19 +790,19 @@ save_plots(plot_name = compare_known_vs_predicted_crew,
 
 ### crew ~ length + tonnage + gear group + flag
 
-**Note: I can't run this, I keep getting errors 'error missing data in columns: flag', but there is not NA data in the flag column for either the source data or the training data. will try this model using the engine `randomForest` instead of ranger.
+**Note: I changed the model engine to `randomForest` instead of ranger since I was getting a weird `Error: Missing data in columns: flag` even though none of the flag data are missing. But I'm still having trouble running the model, in particular I can't run the hyperparameter tuning part. 
 
 ```{r rf-crew-size-model2}
-# Using the same testing/training data - just need to build a new recipe
-# Create the new recipe - want to retain ssvid as an ID column 
-crew_rec_flag <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag, data = crew_train) %>% 
-  update_role(ssvid, new_role = 'ID')
-
+# Using the same testing/training data - just need to build a new model and recipe
 # Build model using a different engine 
 rf_crew_model_flag <- rand_forest(mtry = tune(),
                              trees = 500) %>% 
-  set_engine("randomForest", importance = "impurity") %>% 
+  set_engine("randomForest") %>% 
   set_mode("regression")
+
+# Create the new recipe - want to retain ssvid as an ID column 
+crew_rec_flag <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag, data = crew_train) %>% 
+  update_role(ssvid, new_role = 'ID')
 
 # Create new workflow 
 crew_workflow_flag <- workflow() %>% 
@@ -765,7 +814,7 @@ set.seed(891)
 crew_tune_results_flag <- crew_workflow_flag%>% 
   tune_grid(resamples = crew_folds, 
             grid = 4,
-            control = control_grid(save_pred = TRUE),
+            #control = control_grid(save_pred = TRUE),
             metrics = metric_set(rmse))
 
 # Inspect tuning results
