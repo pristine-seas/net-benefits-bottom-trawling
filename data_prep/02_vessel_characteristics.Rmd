@@ -420,7 +420,7 @@ WITH
  
  SELECT * FROM aux_engine_estimates"
 
-# Query crew neural net estimates 
+# Query crew registry and neural net estimates 
 sql_crew <- "#StandardSQL
 
 WITH 
@@ -436,24 +436,40 @@ WITH
  ),
 
  #########################
- # Get crew estimates from the neural net 
+ # Get crew estimates from vessel database and the neural net 
  
  crew_estimates AS (
    SELECT 
-     DISTINCT *
+     ssvid,
+     CASE
+     WHEN reg_crew_size IS NOT NULL
+     THEN reg_crew_size
+     ELSE nn_crew_size 
+     END AS crew_size
    FROM (
-     SELECT 
-       ssvid,
-       best.best_crew_size AS crew_size
-     FROM 
-       `world-fishing-827.gfw_research.vi_ssvid_v20210706`)
-   JOIN vessels 
-   USING (ssvid)  
+     SELECT
+       DISTINCT *  
+     FROM (
+       SELECT 
+         identity.ssvid AS ssvid,
+         feature.crew AS reg_crew_size
+       FROM 
+         `world-fishing-827.vessel_database.all_vessels_v20210701`)
+     JOIN vessels 
+     USING (ssvid)) 
+   LEFT JOIN (
+    SELECT 
+      ssvid,
+      best.best_crew_size AS nn_crew_size
+    FROM 
+      `world-fishing-827.gfw_research.vi_ssvid_v20210706` 
+   )
+   USING (ssvid)   
  )
 
  #########################
  
- SELECT * FROM crew_estimates"
+ SELECT DISTINCT * FROM crew_estimates"
 
 # Run queries & download results 
 options(scipen = 20)
@@ -507,7 +523,7 @@ set.seed(123)
 # Split the non-NA data 70/30
 aux_split <- initial_split(model_aux_data, prop = 0.70)
 
-# Training/testing 
+# Generate training/testing data
 aux_train <- training(aux_split)
 aux_test  <- testing(aux_split)
 
@@ -550,21 +566,20 @@ aux_best <- aux_tune_results %>%
 aux_final_workflow <- aux_workflow %>% 
   finalize_workflow(aux_best)
 
-# Fit final model to training data
-aux_final_fit <- aux_final_workflow %>% 
-  fit(data = aux_train) #R2 = 0.70 - maybe okay but doesn't seem great
+# Fit final model to training data - this is model I use to predict new values
+# aux_final_fit <- aux_final_workflow %>% 
+#   fit(data = aux_train) #R2 = 0.70 
+# 
+# aux_final_fit %>% 
+#   pull_workflow_fit() %>% 
+#   vip() #Find which variables are most important
 
-aux_final_fit %>% 
-  pull_workflow_fit() %>% 
-  vip() #tonnage is most important, then engine power, length, gear
-
-# Last fit 
+# Last fit to predict on testing data and compare how well the model works
 last_aux_fit <- aux_final_workflow %>% 
   last_fit(aux_split)
 
 last_aux_fit %>% 
   collect_metrics() #RMSE=289, R2=0.67
-
 
 # Extract predictions and graph them 
 compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>% 
@@ -580,9 +595,8 @@ compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>%
 save_plots(plot_name = compare_known_vs_predicted_aux,
            file_name = "../saved-plots/vessel-characteristics/known_vs_predicted_aux_engine_power.png")
 
-# Final model to use on predictions 
-final_aux_model <- aux_final_workflow %>% 
-  fit(data = model_aux_data) #R2=0.73
+# Extract final model for predicting
+final_aux_model <- last_aux_fit$.workflow[[1]]
 ```
 
 Fill in values using the finalized models  
@@ -644,15 +658,16 @@ add_aux <- compare_aux %>%
 First pull results straight from the vessel database, I used the `feature` field to get the best crew estimates per Tyler's recommendation. There are only 6 vessels with a crew size in the vessel database which doesn't seem like enough to run a model on. The 2018 high seas paper the FFA registries helped to fill in some of this information but I doubt that will be useful to us since our vessels are pretty much all EU vessels. Nearly all of the vessels have an inferred neural net crew size so I'm using that for now and then filling in the 17 that are missing using the Random Forest.    
 
 ```{r vessel-database-crew}
-crew_vd <- nn_crew %>% 
-  dplyr::filter(crew_size != is.na(crew_size)) %>% 
-  dplyr::select(ssvid, crew_size) 
-
 # Prep the model data
-model_crew_data <- crew_vd %>% 
+model_crew_data <- nn_crew %>% 
+  dplyr::filter(crew_size != is.na(crew_size)) %>% 
   left_join(initial_characteristics, by = "ssvid") %>% 
   distinct() %>% 
   dplyr::select(ssvid, engine_kw, flag, gear_group, length_m, tonnage_gt, crew_size)
+
+# Check for missing data
+check_flag <- model_crew_data %>% 
+  dplyr::filter(is.na(flag))
 ```
 
 ### Gap Fill with RF
@@ -661,7 +676,7 @@ Conditional inference random forest to gap fill crew data. Randomly split the sa
 
 **Note: I tried one with flag but kept getting errors 'error missing data in columns: flag', but there is not NA data in the flag column. Is this because there isn't necessarily a combination of every flag and other metrics?  
 
-#### crew ~ length + tonnage + gear
+#### crew ~ length + tonnage + gear_group + flag
 
 ```{r rf-crew-size-model1}
 set.seed(456)
@@ -679,7 +694,7 @@ rf_crew_model <- rand_forest(mtry = tune(),
   set_mode("regression")
 
 # Create recipe - want to retain ssvid as an ID column 
-crew_rec <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group, data = crew_train) %>% 
+crew_rec <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag, data = crew_train) %>% 
   update_role(ssvid, new_role = 'ID')
 
 # Create workflow 
@@ -720,12 +735,12 @@ crew_final_fit %>%
   vip() #length is most important followed by tonnage
 ```
 
-### crew ~ length + engine power + tonnage + gear group 
+### crew ~ length + tonnage + gear group + flag + engine 
 
 ```{r rf-crew-size-model2}
 # Using the same testing/training data - just need to build a new recipe
 # Create the new recipe - want to retain ssvid as an ID column 
-crew_rec_add_engine <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + engine_kw, data = crew_train) %>% 
+crew_rec_add_engine <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag + engine_kw, data = crew_train) %>% 
   update_role(ssvid, new_role = 'ID')
 
 # Create new workflow 
