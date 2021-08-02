@@ -659,17 +659,15 @@ model_crew_data <- nn_crew %>%
   dplyr::select(ssvid, engine_kw, flag, gear_group, length_m, tonnage_gt, crew_size)
 
 # Check for missing data
-check_flag <- model_crew_data %>% 
-  dplyr::filter(is.na(flag))
+check_missing <- model_crew_data %>% 
+  dplyr::filter(is.na(flag) | is.na(gear_group))
 ```
 
 ### Gap Fill with RF
 
-Conditional inference random forest to gap fill crew data. Randomly split the sample into training (70%, 4301 vessels) and testing sets. Sala et al. 2018 trained the first random forest on vessel length, flag, tonnage, and gear type. I'll try one model just length, gear, and tonnage. The models will all be run with 500 trees, 10-fold cross validation resampling with 5 repeats, and the RMSE was used to tune the `mtry` parameter and select the optimal model.  
+Conditional inference random forest to gap fill crew data. Randomly split the sample into training (70%, 4301 vessels) and testing sets. Sala et al. 2018 trained the first random forest on vessel length, flag, tonnage, and gear type. I'll try one model just length, gear group, and tonnage. I will try a second model with length, gear group, tonnage, and flag. The models will all be run with 500 trees, 10-fold cross validation resampling with 5 repeats, and the RMSE was used to tune the `mtry` parameter and select the optimal model.  
 
-**Note: I tried one with flag but kept getting errors 'error missing data in columns: flag', but there is not NA data in the flag column. Is this because there isn't necessarily a combination of every flag and other metrics?  
-
-#### crew ~ length + tonnage + gear_group + flag
+#### crew ~ length + tonnage + gear_group
 
 ```{r rf-crew-size-model1}
 set.seed(456)
@@ -687,7 +685,7 @@ rf_crew_model <- rand_forest(mtry = tune(),
   set_mode("regression")
 
 # Create recipe - want to retain ssvid as an ID column 
-crew_rec <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag, data = crew_train) %>% 
+crew_rec <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group, data = crew_train) %>% 
   update_role(ssvid, new_role = 'ID')
 
 # Create workflow 
@@ -703,13 +701,13 @@ crew_folds <- vfold_cv(crew_train, v = 10, repeats = 5)
 set.seed(678)
 crew_tune_results <- crew_workflow %>% 
   tune_grid(resamples = crew_folds, 
-            grid = 4,
+            grid = 3,
             control = control_grid(save_pred = TRUE),
             metrics = metric_set(rmse))
 
 # Inspect tuning results
 crew_tune_results %>% 
-  collect_metrics() #lowest mtry = 1; RMSE = 8.12
+  collect_metrics() #lowest mtry = 1; RMSE = 8.37
 
 # Select the best model
 crew_best <- crew_tune_results %>% 
@@ -719,58 +717,79 @@ crew_best <- crew_tune_results %>%
 crew_final_workflow <- crew_workflow %>% 
   finalize_workflow(crew_best)
 
-# Fit final model to training data
-crew_final_fit <- crew_final_workflow %>% 
-  fit(data = crew_train) # Oh no the R2 = 0.39 that's pretty bad...
+# Last fit to predict on testing data and compare how well the model works
+last_crew_fit <- crew_final_workflow %>% 
+  last_fit(crew_split)
 
-crew_final_fit %>% 
-  pull_workflow_fit() %>% 
-  vip() #length is most important followed by tonnage
+last_crew_fit %>% 
+  collect_metrics() #Low R2 = 0.33?
+
+# Extract predictions and graph them 
+compare_known_vs_predicted_crew <- collect_predictions(last_crew_fit) %>% 
+  ggplot(aes(x = crew_size, y = .pred))+
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  scale_x_continuous(expand = c(0,0)) + 
+  scale_y_continuous(expand = c(0,0)) +
+  theme_bw() +
+  labs(x = "known crew size", y = "predicted crew size")
+
+# Save plot
+save_plots(plot_name = compare_known_vs_predicted_crew,
+           file_name = "../saved-plots/vessel-characteristics/known_vs_predicted_aux_crew_no_flag.png")
 ```
 
-### crew ~ length + tonnage + gear group + flag + engine 
+### crew ~ length + tonnage + gear group + flag
+
+**Note: I can't run this, I keep getting errors 'error missing data in columns: flag', but there is not NA data in the flag column for either the source data or the training data. will try this model using the engine `randomForest` instead of ranger.
 
 ```{r rf-crew-size-model2}
 # Using the same testing/training data - just need to build a new recipe
 # Create the new recipe - want to retain ssvid as an ID column 
-crew_rec_add_engine <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag + engine_kw, data = crew_train) %>% 
+crew_rec_flag <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag, data = crew_train) %>% 
   update_role(ssvid, new_role = 'ID')
 
+# Build model using a different engine 
+rf_crew_model_flag <- rand_forest(mtry = tune(),
+                             trees = 500) %>% 
+  set_engine("randomForest", importance = "impurity") %>% 
+  set_mode("regression")
+
 # Create new workflow 
-crew_workflow_add_engine <- workflow() %>% 
-  add_model(rf_crew_model) %>% 
-  add_recipe(crew_rec_add_engine)
+crew_workflow_flag <- workflow() %>% 
+  add_model(rf_crew_model_flag) %>% 
+  add_recipe(crew_rec_flag)
 
 # Tune hyperparameter - use same resampling (crew_folds)
 set.seed(891)
-crew_tune_results_add_engine <- crew_workflow_add_engine %>% 
+crew_tune_results_flag <- crew_workflow_flag%>% 
   tune_grid(resamples = crew_folds, 
             grid = 4,
             control = control_grid(save_pred = TRUE),
             metrics = metric_set(rmse))
 
 # Inspect tuning results
-crew_tune_results_add_engine %>% 
+crew_tune_results_flag %>% 
   collect_metrics() #lowest mtry = 1; RMSE = 8.15
 
 # Select the best model
-crew_best_add_engine <- crew_tune_results_add_engine %>% 
+crew_best_flag <- crew_tune_results_flag %>% 
   select_best('rmse')
 
 # Update workflow with the tuned hyperparameter 
-crew_final_workflow_add_engine <- crew_workflow_add_engine %>% 
-  finalize_workflow(crew_best_add_engine)
+crew_final_workflow_flag <- crew_workflow_flag %>% 
+  finalize_workflow(crew_best_flag)
 
 # Fit final model to training data
-crew_final_fit_add_engine <- crew_final_workflow_add_engine %>% 
-  fit(data = crew_train) # The R2 - 0.38, which is worse than the other one... 
+crew_final_fit_flag <- crew_final_workflow_flag %>% 
+  fit(data = crew_train)  
 
-crew_final_fit_add_engine %>% 
+crew_final_fit_flag %>% 
   pull_workflow_fit() %>% 
   vip() #length is still most important 
 ```
 
-I think I'm going to need to try a better model but I don't know how to make it better. I had trouble incorporating flag but adding engine power didn't make anything better. 
+
 
 ## Design Speed
 
