@@ -582,11 +582,12 @@ compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>%
   scale_x_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) + 
   scale_y_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) +
   theme_bw() +
-  labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)")
+  labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)",
+       title = "aux ~ length + tonnage")
 
 # Save plot
 save_plots(plot_name = compare_known_vs_predicted_aux,
-           file_name = "../saved-plots/vessel-characteristics/known_vs_predicted_aux_engine_power.png")
+           file_name = "../saved-plots/vessel-characteristics/known_vs_predicted_aux_engine_power_model1.png")
 
 # Extract final model for predicting
 final_aux_model <- last_aux_fit$.workflow[[1]]
@@ -636,6 +637,21 @@ last_aux_fit_engine <- aux_final_workflow_engine %>%
 
 last_aux_fit_engine %>% 
   collect_metrics() #RMSE=263, R2=0.72
+
+# Extract predictions and graph them 
+compare_known_vs_predicted_aux_2 <- collect_predictions(last_aux_fit_engine) %>% 
+  ggplot(aes(x = aux_engine_kw, y = .pred))+
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  scale_x_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) + 
+  scale_y_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) +
+  theme_bw() +
+  labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)",
+       title = 'aux ~ length + tonnage + engine power')
+
+# Save plot
+save_plots(plot_name = compare_known_vs_predicted_aux_2,
+           file_name = "../saved-plots/vessel-characteristics/known_vs_predicted_aux_engine_power_model2.png")
 ```
 
 
