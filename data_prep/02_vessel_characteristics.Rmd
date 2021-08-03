@@ -788,7 +788,7 @@ last_crew_fit <- crew_final_workflow %>%
   last_fit(crew_split)
 
 last_crew_fit %>% 
-  collect_metrics() #Low R2 = 0.33?
+  collect_metrics() #Low R2 = 0.37, RMSE = 8.24
 
 # Extract predictions and graph them 
 compare_known_vs_predicted_crew_model1 <- collect_predictions(last_crew_fit) %>% 
