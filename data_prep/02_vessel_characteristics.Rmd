@@ -25,6 +25,7 @@ library(tidymodels)
 library(tune)
 library(workflows)
 library(ranger)
+library(randomForest)
 library(Rcpp)
 library(vip)
 
