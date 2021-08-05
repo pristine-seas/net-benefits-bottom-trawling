@@ -1033,12 +1033,14 @@ characteristics_by_ssvid <- readRDS(file.path(emLab_project_dir, "data", "02_pro
 # Join the characteristics to the vessel-years
 complete_vessel_characteristics <- vessels_byyear %>% 
   left_join(characteristics_by_ssvid, by = c("ssvid", "gear_group", "flag", "length_m", "tonnage_gt", "engine_kw")) %>% 
-  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m, avg_fishing_depth_m)
+  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m, avg_fishing_depth_m)
 
 # Save 
 write_csv(complete_vessel_characteristics, file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv"))
 
 # Upload to BigQuery 
-
+options(scipen = 20)
+bq_table(project = "emlab-gcp", dataset = "trawling_economics", table = "complete_ais_vessel_characteristics_byyear") %>% 
+  bq_table_upload(fields = complete_vessel_characteristics, values = complete_vessel_characteristics)
 ```
 
