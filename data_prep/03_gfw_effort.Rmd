@@ -1,0 +1,165 @@
+---
+title: "Calculate Effort"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+library(DBI)
+library(bigrquery)
+library(sf)
+
+# For tidymodels
+library(tidymodels)
+library(tune)
+library(workflows)
+library(ranger)
+library(randomForest)
+library(Rcpp)
+library(vip)
+
+source(here::here("common.R"))
+
+# Setup BQ connections
+bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
+```
+
+# Calculate Effort 
+
+Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2020. This query is 580 GB and costs ~$3.00 to run.  
+
+```{r sql-effort, eval=F}
+sql_effort_binned <- "#StandardSQL
+
+WITH 
+
+# Select all vessel-years
+vessels AS (
+  SELECT 
+    ssvid,
+    year,
+    gear_group,
+    gear_width,
+    engine_power_kw
+  FROM 
+    `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+),
+
+# Identify good segments
+good_segments AS (
+  SELECT 
+    seg_id
+  FROM 
+   `world-fishing-827.gfw_research.pipe_v20201001_segs`
+  WHERE  good_seg
+  AND positions > 10 
+  AND NOT overlapping_and_short
+), 
+
+# Get positions 
+ais_positions AS ( 
+  SELECT 
+    ssvid,
+    EXTRACT(year FROM timestamp) AS year,
+    lat,
+    lon,
+    hours,
+    nnet_score,
+    speed_knots,
+    regions,
+    elevation_m
+  FROM
+    `world-fishing-827.gfw_research.pipe_v20201001_fishing`
+  WHERE _partitiontime between '2016-01-01' and '2020-12-31'
+  AND speed_knots > 0 
+  AND nnet_score = 1
+  AND seg_id IN (
+    SELECT
+      seg_id
+    FROM
+      good_segments)  
+),
+
+# Bin fishing hours at 0.01x0.01 degrees
+fishing_hours_binned AS (
+  SELECT 
+    ssvid,
+    year,
+    lat_bin,
+    lon_bin,
+    gear_group,
+    gear_width,
+    engine_power_kw,
+    ROUND(SUM(hours), 2) AS fishing_hours,
+    ROUND(SUM(hours*speed_knots), 2) AS distance_fishing_nm
+  FROM (
+    SELECT 
+      ssvid,
+      year,
+      speed_knots,
+      engine_power_kw,
+      CAST(FLOOR(lat/0.01)*0.01 AS NUMERIC) + 0.005 AS lat_bin,
+      CAST(FLOOR(lon/0.01)*0.01 AS NUMERIC) + 0.005 AS lon_bin,
+      gear_group,
+      ROUND(gear_width, 2) AS gear_width,
+      CASE 
+      WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000
+      THEN hours
+      WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100
+      THEN hours 
+      WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5
+      THEN hours 
+      ELSE 0
+      END 
+      AS hours
+    FROM  
+      ais_positions
+    JOIN 
+      vessels
+    USING(ssvid, year)
+   )
+  GROUP BY 1,2,3,4,5,6,7
+),
+
+# Calculate effort and area swept 
+effort_binned AS (
+  SELECT 
+    ssvid,
+    year,
+    lat_bin,
+    lon_bin,
+    fishing_hours,
+    ROUND(fishing_hours * engine_power_kw, 2) AS fishing_effort_kwh,
+    distance_fishing_nm,
+    ROUND(gear_width * distance_fishing_nm * 1852, 2) AS swept_area_m2
+  FROM 
+    fishing_hours_binned
+)
+
+
+SELECT * FROM effort_binned"
+```
+
+```{r save-to-bigquery, eval=F}
+options(scipen = 20)
+
+bq_project_query("emlab-gcp", 
+                 sql_effort_binned,
+                 destination_table = bq_table(project = "emlab-gcp",
+                                              table = "gfw__binned_effort_by_ssvid",
+                                              dataset = "trawling_economics"),
+                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+```
+
