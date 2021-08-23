@@ -158,7 +158,7 @@ options(scipen = 20)
 bq_project_query("emlab-gcp", 
                  sql_effort_binned,
                  destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw__binned_effort_by_ssvid",
+                                              table = "gfw_binned_effort_by_ssvid",
                                               dataset = "trawling_economics"),
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 ```
