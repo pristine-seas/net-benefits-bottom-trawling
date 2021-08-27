@@ -1,0 +1,82 @@
+---
+title: "Fuel Cost"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+library(bigrquery)
+
+source(here::here("common.R"))
+
+# Setup BQ connections
+bq_auth(email = "saraorofino@ucsb.edu")
+
+# Read in Gavin's fuel data
+fuel_gavin <- read_csv("/Volumes/GoogleDrive/Shared drives/emLab/Projects/current-projects/clean-seafood/project-materials/track-3-olivier/processed-data/fuel_prices.csv") 
+
+# Read in Juan's fuel data 
+fuel_juan <- read_csv(file.path(emLab_project_dir, "/data/01_raw/mdo_daily_fuel_prices.csv"))
+```
+
+# Compare Fuel Prices
+
+We don't have access anymore to MDO fuel prices from the Bunker Index. Here we compare the MDO fuel prices from 2013 - 2016 from the High Seas project to the four bunker price indices Gavin downloaded for the clean seafood project (MGO, IFO180, IFO380, and the Composite index).   
+
+```{r fuel-comparison, message=F, warning=F}
+# Transform MDO to match the other data
+fuel_mdo <- fuel_juan %>% 
+  dplyr::mutate(fuel_type = 'mdo') %>% 
+  dplyr::select(date, price_usd_mt = price, fuel_type)
+
+# Join fuel types for 2013-2016
+fuels_comp <- fuel_gavin %>% 
+  dplyr::filter(date >= '2013-01-01' & date <= '2016-12-31') %>% 
+  dplyr::select(date, price_usd_mt, fuel_type) %>% 
+  bind_rows(fuel_mdo)
+
+# Date vs. Price
+price_plot <- ggplot() +
+  geom_line(data = fuels_comp,
+            aes(x=date, y=price_usd_mt, group = fuel_type, color = fuel_type)) + 
+  scale_x_date(expand = c(0,0), 
+               date_breaks = "1 years",
+               date_labels = "%Y") + 
+  scale_y_continuous(expand = c(0,0), 
+                     limits = c(150, 1200),
+                     breaks = seq(300, 1200, by=300)) + 
+  scale_colour_brewer(palette = "Set1") + 
+  labs(x = "Date", 
+       y = "Fuel Price (USD / metric ton)",
+       title = "Fuel Price Comparison 2013-2016",
+       color = "Fuel Type") + 
+  theme_bw()
+
+price_plot
+```
+
+While the MGO prices are higher than MDO, given that most vessels either use MGO or MDO (and it's hard to disentangle which fraction of the fishing fleet uses MDO vs. MGO), we'll continue the analysis using the MGO prices. 
+
+```{r save-mgo-data, message=F, warning=F}
+# Save MGO data from 2016-2019
+mgo_fuel_price <- fuel_gavin %>% 
+  dplyr::filter(fuel_type == 'mgo' & date >= '2016-01-01') %>% 
+  dplyr::select(date, price_usd_mt)
+```
+
+
+
+
+
+
