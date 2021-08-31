@@ -75,6 +75,109 @@ mgo_fuel_price <- fuel_gavin %>%
   dplyr::select(date, price_usd_mt)
 ```
 
+# Calculate Fuel Consumption
+
+**Question - AIS transmission gaps? I haven't done anything to account for these yet**
+**Question - engine_power/1000000? Engine power is already in kw?** 
+**Question - hours * p * sfc* lf? I thought fuel consumption was just a factor of engine size, sfc, and lf?** 
+
+Fuel consumption (C) is estimated the same way as Sala et al. 2018 following the European Environmental Agency's (EEA) methodology for estimating emissions fromm the shipping industry. The general formula to estimate fuel consumption (C) for each vessel (i) at AIS position (j) is:  
+
+$C_{i,j}~=~P_{i}~x~SFC_{i}~x~LF_{i,j}$ 
+
+where $P$ is the engine power (in kilowatts), $SFC$ is the specific fuel consumption (in grams per kilowatt-hour), and $LF$ (in percentage) is the load factor, representing the engine loading relative to its maximum continuous rate. Fuel consumption is calculated for both the main and auxillary engines. 
+
+```{r sql-fuel-consumption, eval=F}
+sql_fuel_consumption <- "#StandardSQL
+
+WITH 
+
+  #########################
+  # Select all vessels characteristics
+  
+  vessels AS (
+    SELECT 
+      *
+    FROM 
+      `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+  ),
+  
+  #########################
+  # Calculate load factor for 
+  # all AIS positions
+  
+  load_factors AS ( 
+    SELECT 
+      *,
+      CASE
+      WHEN nnet_score = 1
+      THEN 0.75
+      ELSE 0.9*((POW(implied_speed_knots/design_speed_knots, 3) + 0.285)/1.285)
+      END 
+      AS main_load_factor,
+      IF(nnet_score = 1, .5, .3) AS aux_load_factor
+    FROM (
+      SELECT
+        ssvid,
+        EXTRACT(date FROM timestamp) AS date,
+        year,
+        lat,
+        lon,
+        hours,
+        nnet_score,
+        speed_knots,
+        implied_speed_knots,
+        design_speed_knots,
+        engine_power_kw, 
+        aux_engine_power_kw,
+        main_sfc,
+        main_sfc_low,
+        aux_sfc
+      FROM
+        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+      JOIN vessels 
+      USING (ssvid, year)
+    )
+  ),
+
+  #########################
+  # Estimate fuel consumption  
+  # by vessel-year from all AIS positions
+
+  fuel_consumption AS (
+    SELECT
+      ssvid,
+      year,
+      SUM(main_fuel_consumption_low) AS main_fuel_consumption_low,
+      SUM(aux_fuel_consumption_low) AS aux_fuel_consumption_low,
+      SUM(main_fuel_consumption_low + aux_fuel_consumption_low) AS total_fuel_consumption_low,
+      SUM(main_fuel_consumption_low + aux_fuel_consumption_low)/SUM(hours) AS avg_fuel_consumption_per_hour_low,
+      SUM(main_fuel_consumption_high) AS main_fuel_consumption_high,
+      SUM(aux_fuel_consumption_high) AS aux_fuel_consumption_high,
+      SUM(main_fuel_consumption_high + aux_fuel_consumption_high) AS total_fuel_consumption_high,
+      SUM(main_fuel_consumption_high + aux_fuel_consumption_high)/SUM(hours) AS avg_fuel_consumption_per_hour_high,
+    FROM (
+      SELECT
+      ssvid,
+      year,
+      lat,
+      lon,
+      hours,
+      main_load_factor * main_sfc_low * engine_power_kw AS main_fuel_consumption_low,
+      aux_load_factor * aux_sfc * aux_engine_power_kw AS aux_fuel_consumption_low,
+      main_load_factor * main_sfc * engine_power_kw AS main_fuel_consumption_high,
+      aux_load_factor * aux_sfc * aux_engine_power_kw AS aux_fuel_consumption_high
+      FROM
+      load_factors
+    )
+    GROUP BY 1,2
+  )
+
+  #########################
+  
+  SELECT * FROM fuel_consumption"
+```
+
 
 
 
