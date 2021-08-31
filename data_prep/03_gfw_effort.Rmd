@@ -27,9 +27,95 @@ source(here::here("common.R"))
 bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
 ```
 
+# Get AIS positions
+
+Generate a table of AIS positions for all vessel-years where vessels are moving and the position has an nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. This query is 1.04 TB and costs ~ $5 to run.    
+
+```{r sql-ais-positions, eval=F}
+sql_ais_positions <- "#StandardSQL
+
+WITH 
+
+  #########################
+  # Select all vessel-years
+  
+  vessels AS (
+    SELECT 
+      ssvid,
+      year
+    FROM 
+      `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+  ),
+
+  #########################
+  # Identify good segments
+  
+  good_segments AS (
+    SELECT 
+      seg_id
+    FROM 
+     `world-fishing-827.gfw_research.pipe_v20201001_segs`
+    WHERE  good_seg
+    AND positions > 10 
+    AND NOT overlapping_and_short
+  ), 
+
+  #########################
+  # Get positions for all vessel-years
+  
+  ais_positions AS ( 
+    SELECT 
+      *
+    FROM (
+      SELECT 
+        seg_id,
+        ssvid,
+        EXTRACT(year FROM timestamp) AS year,
+        timestamp,
+        lat,
+        lon,
+        hours,
+        nnet_score,
+        speed_knots,
+        implied_speed_knots,
+        distance_from_shore_m,
+        distance_from_port_m,
+        elevation_m,
+        regions
+      FROM
+        `world-fishing-827.gfw_research.pipe_v20201001_fishing`
+      WHERE _partitiontime between '2016-01-01' and '2020-12-31'
+      AND speed_knots > 0 
+      AND nnet_score IS NOT NULL
+      AND seg_id IN (
+        SELECT
+          seg_id
+        FROM
+          good_segments)
+    )
+    JOIN vessels  
+    USING(ssvid, year)
+  )
+
+  #########################
+  
+  SELECT * FROM ais_positions"
+```
+
+```{r save-positions-to-bigquery, eval=F}
+options(scipen = 20)
+
+bq_project_query("world-fishing-827", 
+                 sql_ais_positions,
+                 destination_table = bq_table(project = "emlab-gcp",
+                                              table = "gfw_ais_positions_2016_2020",
+                                              dataset = "trawling_economics"),
+                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+```
+
 # Calculate Effort 
 
-Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2020. This query is 580 GB and costs ~$3.00 to run.  
+Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2020. This query uses the above table of AIS positions. 
 
 ```{r sql-effort, eval=F}
 sql_effort_binned <- "#StandardSQL
@@ -37,7 +123,7 @@ sql_effort_binned <- "#StandardSQL
 WITH 
 
   #########################
-  # Select all vessel-years
+  # Vessel characteristics
   
   vessels AS (
     SELECT 
@@ -51,46 +137,8 @@ WITH
   ),
   
   #########################
-  # Identify good segments
-  
-  good_segments AS (
-    SELECT 
-      seg_id
-    FROM 
-     `world-fishing-827.gfw_research.pipe_v20201001_segs`
-    WHERE  good_seg
-    AND positions > 10 
-    AND NOT overlapping_and_short
-  ), 
-  
-  #########################
-  # Get positions 
-  
-  ais_positions AS ( 
-    SELECT 
-      ssvid,
-      EXTRACT(year FROM timestamp) AS year,
-      lat,
-      lon,
-      hours,
-      nnet_score,
-      speed_knots,
-      regions,
-      elevation_m
-    FROM
-      `world-fishing-827.gfw_research.pipe_v20201001_fishing`
-    WHERE _partitiontime between '2016-01-01' and '2020-12-31'
-    AND speed_knots > 0 
-    AND nnet_score = 1
-    AND seg_id IN (
-      SELECT
-        seg_id
-      FROM
-        good_segments)  
-  ),
-  
-  #########################
-  # Bin fishing hours at 0.01x0.01 degrees
+  # Bin fishing hours at 
+  # 0.01 x 0.01 degrees
   
   fishing_hours_binned AS (
     SELECT 
@@ -124,7 +172,7 @@ WITH
         END 
         AS hours
       FROM  
-        ais_positions
+        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
       JOIN 
         vessels
       USING(ssvid, year)
@@ -154,7 +202,7 @@ WITH
   SELECT * FROM effort_binned"
 ```
 
-```{r save-to-bigquery, eval=F}
+```{r save-effort-to-bigquery, eval=F}
 options(scipen = 20)
 
 bq_project_query("emlab-gcp", 
@@ -162,6 +210,7 @@ bq_project_query("emlab-gcp",
                  destination_table = bq_table(project = "emlab-gcp",
                                               table = "gfw_binned_effort_by_ssvid",
                                               dataset = "trawling_economics"),
+                 write_disposition = 'WRITE_TRUNCATE',
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 ```
 
@@ -197,7 +246,7 @@ We have 4,921 vessels active in 2018. These are all vessels flagged to European 
 
 # Calculate Fishing Days 
 
-To compare our results to the EU Annual Economic report, we also need to calculate fishing days. Fishing days is calculated as the number of days where fishing hours is > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. The EU estimates are only for 2018, so I'll calculate fishing days per vessel in 2018 and download the results. I can then calculate the total fishing days and the average fishing days per vessel.       
+To compare our results to the EU Annual Economic report, we also need to calculate fishing days. Fishing days is calculated as the number of days where fishing hours is > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. The EU estimates are only for 2018, so I'll calculate fishing days per vessel in 2018 using the AIS positions table created above and download the results. I can then calculate the total fishing days and the average fishing days per vessel.       
 
 
 ```{r sql-fishing-days, eval=F}
@@ -219,20 +268,7 @@ WITH
   ),
   
   #########################
-  # Identify good segments
-  
-  good_segments AS (
-    SELECT 
-      seg_id
-    FROM 
-     `world-fishing-827.gfw_research.pipe_v20201001_segs`
-    WHERE  good_seg
-    AND positions > 10 
-    AND NOT overlapping_and_short
-  ), 
-  
-  #########################
-  # Get positions 
+  # Get positions for 2018
   
   ais_positions AS ( 
     SELECT 
@@ -245,15 +281,10 @@ WITH
       speed_knots,
       elevation_m
     FROM
-      `world-fishing-827.gfw_research.pipe_v20201001_fishing`
-    WHERE _partitiontime between '2018-01-01' and '2018-12-31'
+      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+    WHERE timestamp between '2018-01-01' and '2018-12-31'
     AND speed_knots > 0 
     AND nnet_score = 1
-    AND seg_id IN (
-      SELECT
-        seg_id
-      FROM
-        good_segments)  
   ),
   
   #########################
