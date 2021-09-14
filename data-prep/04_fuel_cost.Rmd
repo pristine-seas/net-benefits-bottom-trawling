@@ -85,9 +85,51 @@ bq_table(project = "emlab-gcp", dataset = "trawling_economics", table = "mgo_fue
   bq_table_upload(fields = mgo_fuel_price, values = mgo_fuel_price)
 ```
 
-# Calculate Fuel Consumption and Fuel Cost
+# AIS Gaps
 
-**Question - AIS transmission gaps? I haven't done anything to account for these yet**
+For each vessel-year find the total time of AIS gaps in hours and days for transmission gaps that are greater than 24 hours and at least 100 nm from shore. Save to BigQuery so this can be used in the fuel consumption and cost calculation.    
+
+```{r sql-ais-gaps, eval=F}
+sql_ais_gaps <- "#StandardSQL
+
+SELECT 
+  ssvid,
+  year,
+  gap_hours,
+  gap_days
+FROM (
+  SELECT
+    ssvid,
+    EXTRACT(YEAR FROM gap_start) AS year,
+    EXTRACT(YEAR FROM gap_end) AS year_end,
+    sum(gap_hours) AS gap_hours,
+    FLOOR(SUM(gap_hours) / 24) AS gap_days
+  FROM
+    `world-fishing-827.gfw_research.ais_gap_events`
+  WHERE
+    gap_hours > 24
+    AND ais_off.distance_from_shore_m > 100 * 1852
+    AND ais_on.distance_from_shore_m > 100 * 1852
+  GROUP BY
+   ssvid,
+   year,
+   year_end
+  HAVING year = year_end
+  AND year >= 2016
+  AND year_end <= 2020
+)
+JOIN (
+  SELECT 
+    *
+  FROM 
+    `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+)
+USING (ssvid, year)
+ORDER BY ssvid, year"
+```
+
+
+# Calculate Fuel Consumption and Fuel Cost
 
 Fuel consumption (C) is estimated the same way as Sala et al. 2018 following the European Environmental Agency's (EEA) methodology for estimating emissions fromm the shipping industry. The general formula to estimate fuel consumption (C) for each vessel (i) at AIS position (j) is:  
 
