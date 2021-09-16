@@ -570,35 +570,42 @@ WITH
     ROUND(total_gap_hours, 2) - ROUND(overlap_gap_hours, 2) AS adjusted_gap_hours,
     FLOOR((ROUND(total_gap_hours, 2) - ROUND(overlap_gap_hours, 2)) / 24) AS adjusted_gap_days
   FROM (
-  SELECT 
-    *
-  FROM 
-    `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
-  )
-  LEFT JOIN (
     SELECT 
       ssvid,
       year,
-      year_end,
-      SUM(gap_hours) AS total_gap_hours
-    FROM
-      ais_gaps 
-    GROUP BY 1,2,3 
-    HAVING year = year_end
-  )
-  USING (ssvid, year)
-  LEFT JOIN (
-    SELECT 
-      ssvid,
-      EXTRACT(YEAR FROM start_timestamp) AS year,
-      EXTRACT(YEAR FROM end_timestamp) AS year_end,
-      SUM(gap_hours) AS overlap_gap_hours
-    FROM 
-      filtered_port_visits 
-    GROUP BY 1,2,3
-    HAVING year = year_end
-  )
-  USING (ssvid, year, year_end)
+      IF(total_gap_hours IS NULL, 0, total_gap_hours) AS total_gap_hours,
+      IF(overlap_gap_hours IS NULL, 0, overlap_gap_hours) AS overlap_gap_hours
+    FROM (
+      SELECT 
+        *
+      FROM 
+        `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+    )
+    LEFT JOIN (
+      SELECT 
+        ssvid,
+        year,
+        year_end,
+        SUM(gap_hours) AS total_gap_hours
+      FROM
+        ais_gaps 
+      GROUP BY 1,2,3 
+      HAVING year = year_end
+    )
+    USING (ssvid, year)
+    LEFT JOIN (
+      SELECT 
+        ssvid,
+        EXTRACT(YEAR FROM start_timestamp) AS year,
+        EXTRACT(YEAR FROM end_timestamp) AS year_end,
+        SUM(gap_hours) AS overlap_gap_hours
+      FROM 
+        filtered_port_visits 
+      GROUP BY 1,2,3
+      HAVING year = year_end
+    )
+    USING (ssvid, year, year_end)
+   )
   )
 
   #########################
@@ -640,8 +647,6 @@ ggplot(adjusted_gaps) +
 ```
 
 
-
-
 # Calculate Fuel Consumption and Fuel Cost
 
 Fuel consumption (C) is estimated the same way as Sala et al. 2018 following the European Environmental Agency's (EEA) methodology for estimating emissions fromm the shipping industry. The general formula to estimate fuel consumption (C) for each vessel (i) at AIS position (j) is:  
@@ -678,6 +683,19 @@ WITH
       `emlab-gcp.trawling_economics.mgo_fuel_prices`
   ),
   
+  #########################
+  # AIS gaps by vessel-year 
+  
+  ais_gaps AS (
+    SELECT
+      ssvid,
+      year,
+      adjusted_gap_hours AS gap_hours,
+      adjusted_gap_days As gap_days
+    FROM
+      `emlab-gcp.trawling_economics.adjusted_ais_gaps_by_vessel_year`
+  ),
+
   #########################
   # Calculate load factor for 
   # all AIS positions
@@ -720,20 +738,24 @@ WITH
   # Estimate fuel consumption and cost 
   # by vessel-year from all AIS positions
 
-    fuel_cost AS (
+  fuel_cost AS (
     SELECT
       ssvid,
       year,
+      gap_hours,
+      gap_days,
       COUNT(DISTINCT date) AS days,
       COUNT(DISTINCT IF(nnet_score = 1, date, NULL)) AS fishing_days,
       SUM(main_fuel_consumption_low) AS main_fuel_consumption_low,
       SUM(aux_fuel_consumption_low) AS aux_fuel_consumption_low,
       SUM(main_fuel_consumption_low + aux_fuel_consumption_low) AS total_fuel_consumption_low,
+      SUM(main_fuel_consumption_low + aux_fuel_consumption_low) + (gap_hours*(SUM(main_fuel_consumption_low + aux_fuel_consumption_low)/SUM(hours))) AS total_fuel_consumption_with_gaps_low,
       SUM(main_fuel_consumption_low + aux_fuel_consumption_low)/SUM(hours) AS avg_fuel_consumption_per_hour_low,
       
       SUM(main_fuel_consumption_high) AS main_fuel_consumption_high,
       SUM(aux_fuel_consumption_high) AS aux_fuel_consumption_high,
       SUM(main_fuel_consumption_high + aux_fuel_consumption_high) AS total_fuel_consumption_high,
+      SUM(main_fuel_consumption_high + aux_fuel_consumption_high) + (gap_hours*(SUM(main_fuel_consumption_high + aux_fuel_consumption_high)/SUM(hours))) AS total_fuel_consumption_with_gaps_high,
       SUM(main_fuel_consumption_high + aux_fuel_consumption_high)/SUM(hours) AS avg_fuel_consumption_per_hour_high,
       
       SUM(main_fuel_cost_low) AS main_fuel_cost_low,
@@ -741,12 +763,14 @@ WITH
       SUM(main_fuel_cost_low + aux_fuel_cost_low) AS total_fuel_cost_low,
       SUM(main_fuel_cost_low + aux_fuel_cost_low)/COUNT(DISTINCT date) AS fuel_cost_per_day_low,
       SUM(main_fuel_cost_low + aux_fuel_cost_low)/SUM(hours) AS avg_fuel_cost_per_hour_low,
+      SUM(main_fuel_cost_low + aux_fuel_cost_low) + (gap_hours*(SUM(main_fuel_cost_low + aux_fuel_cost_low)/SUM(hours))) AS total_fuel_cost_with_gaps_low,
       
       SUM(main_fuel_cost_high) AS main_fuel_cost_high,
       SUM(aux_fuel_cost_high) AS aux_fuel_cost_high,
       SUM(main_fuel_cost_high + aux_fuel_cost_high) AS total_fuel_cost_high,
       SUM(main_fuel_cost_high + aux_fuel_cost_high)/COUNT(DISTINCT date) AS fuel_cost_per_day_high,
-      SUM(main_fuel_cost_high + aux_fuel_cost_high)/SUM(hours) AS avg_fuel_cost_per_hour_high
+      SUM(main_fuel_cost_high + aux_fuel_cost_high)/SUM(hours) AS avg_fuel_cost_per_hour_high,
+      SUM(main_fuel_cost_high + aux_fuel_cost_high) + (gap_hours*(SUM(main_fuel_cost_high + aux_fuel_cost_high)/SUM(hours))) AS total_fuel_cost_with_gaps_high
     FROM (
       SELECT
         ssvid,
@@ -756,6 +780,8 @@ WITH
         lon,
         nnet_score,
         hours,
+        IF(gap_hours IS NULL, 0, gap_hours) AS gap_hours,
+        IF(gap_days IS NULL, 0, gap_days) AS gap_days,
         hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_consumption_low,
         hours * aux_load_factor * aux_sfc * aux_engine_power_kw / 1000000 AS aux_fuel_consumption_low,
         price_usd_mt * hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_cost_low,
@@ -771,9 +797,15 @@ WITH
           load_factors
         LEFT JOIN fuel_price 
         USING (year)
+        FULL JOIN ais_gaps 
+        USING(ssvid, year)
       )
     )
-    GROUP BY ssvid, year
+    GROUP BY 
+      ssvid,
+      year,
+      gap_hours,
+      gap_days
   )
   
   #########################
