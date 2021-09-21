@@ -226,8 +226,9 @@ sql_2018_fleet <- "#StandardSQL
   # Select vessels of interest
   # active in 2018
   
-  SELECT
-    DISTINCT(ssvid)
+  SELECT DISTINCT
+    ssvid,
+    flag
   FROM
     `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
   WHERE 
@@ -385,6 +386,8 @@ compare_metrics <- eu_report %>%
                 eu_avg_fishing_days_per_vessel, ais_avg_fishing_days_per_vessel, percent_of_eu_avg_fishing_days)
 ```
 
+## Fleet Wide
+
 2018 large-scale fleet estimates (based on Table 2-5 in the 2020 EU Annual Economic Report):  
  - Size: 15,344 active vessels    
  - Days at Sea: 1.935 million 
@@ -413,12 +416,74 @@ kable(compare_metrics,
   kable_classic_2() 
 ```
 
-The EU Annual Economic Report doesn't specify the relative breakdown of the EU fleet by gear specification so I can't tell for sure how our fleet size compares. The number of active vessels we have is ~ 32% of the total recorded large-scale fleet size. If all types of fishing vessels fished equally then we would expect the proportion of AIS fishing days relative to EU fishing days to be similar (i.e. ~ 32%). However, I'm not sure how long/frequent tralwing trips are relative to other types of fishing trips, but the values seem within a reasonable range. The average AIS fishing days per vessel is fairly close the EU average fishing days per vessel. I think it's okay that this number is lower, but again, knowing the relative length/frequency of trawling trips relative to other types of gear might be useful in interpreting.   
+The EU Annual Economic Report doesn't specify the relative breakdown of the EU fleet by gear specification so I can't tell for sure how our fleet size compares. However, the average AIS fishing days per vessel is fairly close the EU average fishing days per vessel. 
+
+## By Country
+
+```{r fleet-size-by-country, message=F, warning=F}
+# 2018 fleet size by flag 
+fleet_by_flag <- ais_fleet_size %>% 
+  group_by(flag) %>% 
+  summarize(n_vessels_ais = n())
+
+# From Eu report data or report where data was 0
+fleet_eu_report <- data.frame(flag = fleet_by_flag$flag,
+                              n_vessels_report = c(62, 14, 7, 251, 246,
+                                                   255, 5, 52, 605, NA,
+                                                   789, 221, 163, 220, 1255,
+                                                   9, 51, 12, 310, NA,
+                                                   72, 115, 11, 191))
+
+# Combine and compare 
+compare_by_flag <- fleet_by_flag %>% 
+  left_join(fleet_eu_report, by = 'flag') %>% 
+  dplyr::mutate(fraction_in_ais = n_vessels_ais / n_vessels_report)
+```
+
+Compare our fleet size by country in 2018 to the data used to create the 2020 EU Annual Economic Report as well as numbers cited within the report. We defer the data used to create the report but when there are zero trawling vessels reported, we cross-reference with any specific numbers cited in the report.  
+
+Countries with zero trawlers in the data are: 
 
 
+**Bulgaria**
 
+Fleet size: 1025 active vessels total; 3 beam trawlers 6-12m, 11 beam tralwers 12-18m (40 pelagic trawlers?)    
 
+**Croatia**
 
+Fleet size: 6063 active vessels total; 163 demersal trawlers  
+
+**Cyprus**  
+
+Fleet size: 858 active vessels total; 7 demersal trawlers  
+
+**Finland**  
+
+Fleet size: 1,320 active vessels total; 52 trawlers  
+
+**Greece** 
+
+Fleet size: 12,811 active vessels total; 221 bottom trawlers  
+
+**Italy**
+
+Fleet size: 11,132 active vessels total; 1,255 demersal trawlers, 703 dredgers, and 51 pelagic trawlers 
+
+**Latvia** 
+
+Fleet size: 245 active vessels total; 51 pelagic trawlers 
+
+**Malta**  
+
+Fleet size: 682 active vessels total; 12 demersal trawlers   
+
+**Romania**
+
+Fleet size: 138 active vessels total; no trawlers?   
+
+**Slovenia**  
+
+Fleet size: 73 active vessels total; 11 demersal trawlers
 
 
 
