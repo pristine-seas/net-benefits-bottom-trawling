@@ -1,0 +1,120 @@
+---
+title: "Labor Cost"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+library(lubridate)
+library(kableExtra)
+library(bigrquery)
+
+source(here::here("common.R"))
+
+# Read in files (from high seas project - might need to update)
+ilo_hourly <- read_csv(file.path(emLab_project_dir, "data/01_raw/hourly_earnings_ILO_clean.csv"))
+ilo_wages  <- read_csv(file.path(emLab_project_dir, "data/01_raw/labor_cost_ILO_clean.csv"))
+eu_ref     <- read_csv(file.path(emLab_project_dir, "data/01_raw/EU_ref_info_2015.csv"))
+```
+
+In this script we look at all available sources of labor cost for fishing vessels. This is done by vessel size class and flag country, when possible. Also, because of different data sources, the final dataset will be a combination of different metrics such as : labor cost per day, labor cost per employee/crew, labor cost per year etc. 
+
+# Data sources
+
+##  EU Economic Report
+
+This is one of the most comprehensive data source where we can obtain labor cost estimates by country and vessel size class. The report contains information for the entire EU fleet, and for the Distant Water and other regions fleets. All monetary values are in Euro 2014 so we need to convert to usd 2016
+
+### all EU fleet 
+
+Calculate labor cost per day, labor cost per employee, and labor cost per full time equivalent (FTE)  
+
+```{r convert-euros, message=F, warning=F}
+# Convert Euros to 2016 dollars 
+eu_labor_cost_usd_2016 <- eu_ref %>% 
+  replace_na(list(unpaid_labor_value = 0)) %>% 
+  dplyr::select(flag_country_name, length_class, active_vessels, days_at_sea, crew_wages,
+                unpaid_labor_value, FTE_harmonised, FTE_national, total_employed, energy_costs) %>% 
+  dplyr::mutate(labor_cost_per_day = (crew_wages + unpaid_labor_value) / days_at_sea,
+                labor_cost_per_FTE = (crew_wages + unpaid_labor_value) / FTE_national,
+                labor_cost_per_employee = (crew_wages + unpaid_labor_value) / total_employed) %>% 
+  dplyr::select(flag = flag_country_name, length_class, active_vessels, days_at_sea,
+                labor_cost_per_day, labor_cost_per_FTE, labor_cost_per_employee) %>% 
+  dplyr::mutate_if(is.numeric, round) %>% 
+  # Convert to 2016 USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee, labor_cost_per_FTE), funs((./.784) / (1-0.014))) %>% 
+  ungroup()
+```
+
+```{r summarize-by-size, message=F, warning=F}
+eu_labor_cost_by_size_class_usd_2016 <- eu_labor_cost_usd_2016 %>%
+  dplyr::filter(!is.na(labor_cost_per_day)) %>% 
+  group_by(length_class) %>% 
+  summarize(w_mean_labor_cost_per_day = weighted.mean(labor_cost_per_day , w = active_vessels),
+            w_mean_labor_cost_per_FTE = weighted.mean(labor_cost_per_FTE , w = active_vessels),
+            w_mean_labor_cost_per_employee = weighted.mean(labor_cost_per_employee , w = active_vessels)) %>% 
+  mutate_if(is.numeric, funs(round)) %>% 
+  ungroup()
+```
+
+Large variability across size classes but in general larger vessels spend more on labor costs per day than smaller vessels.  
+
+## Norway 
+
+Norway reports the number of employees and compensation of employees by county using discontinued statistics from [Statistics Norway: Fisheries](https://www.ssb.no/en/statbank/table/08288/) and downloaded using the following parameters:  
+
+  - Contents: Employed persons, compenstation of employees (NOK mill)  
+  - Year: 2010-2019  
+  - Region: all counties  
+  - Industry (SIC2007): select none (aggregates across all of the fishing industry)
+
+## International labor organization
+
+The ILO makes available data on 1) average labor cost for agriculture, forestry and fishing (per hour) and 2) earnings of skilled agricultural, forestry and fishery workers (per month) for a handful of countries. Data is reported in local currency which we convert to US dollars using the exchange rate for that year and adjusting for inflation to bring to U.S dollars in 2016. 
+
+**Daily Earnings in 2016 USD**  
+
+```{r calc-daily-labor-cost, message=F, warning=F}
+# Inflation rates (same as Sala et al. 2018)
+cumm_inflation <- data_frame(year = c(2009,2010,2011,2012,2013,2014,2015,2016),
+                             cum_inf = c(0.119, 0.101, 0.0067, 0.045, 0.03, 0.0014, 0.0013,0))
+
+# Hourly earnings to daily earnings
+daily_earnings_usd_2016 <- ilo_hourly %>% 
+  pivot_longer(cols = 2:8, names_to = "year", values_to = "hourly_earnings") %>% 
+  dplyr::mutate(year = as.numeric(year)) %>% 
+  group_by(country) %>% 
+  dplyr::filter(!is.na(hourly_earnings)) %>% 
+  dplyr::filter(year == max(year)) %>% 
+  left_join(cumm_inflation, by = "year") %>% 
+  dplyr::mutate(daily_earnings_usd_2016 = (hourly_earnings * 8) / (1 - cum_inf)) %>% 
+  ungroup()
+```
+
+**Daily Labor Cost in 2016 USD**  
+
+```{r calc-daily-labor-cost, message=F, warning=F}
+# Daily labor costs
+daily_labor_cost_usd_2016 <- ilo_wages %>% 
+  pivot_longer(cols = 2:8, names_to = "year", values_to = "hourly_labor_cost") %>% 
+  dplyr::mutate(year = as.numeric(year)) %>%
+  dplyr::rename(country = Country) %>% 
+  group_by(country) %>% 
+  dplyr::filter(!is.na(hourly_labor_cost) & hourly_labor_cost > 0) %>% 
+  dplyr::filter(year == max(year)) %>% 
+  left_join(cumm_inflation, by = "year") %>% 
+  dplyr::mutate(daily_labor_cost_usd_2016 = (hourly_labor_cost * 8) / (1 - cum_inf)) %>% 
+  ungroup()
+```
+
