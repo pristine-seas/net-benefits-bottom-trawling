@@ -426,7 +426,7 @@ Countries with zero trawlers in the data are:
 
 **Bulgaria**
 
-From report: 3 beam trawlers 6-12m, 11 beam tralwers 12-18m (40 pelagic trawlers?)    
+From report: 3 beam trawlers 6-12m, 11 beam tralwers 12-18m    
 
 **Croatia**
 
@@ -446,7 +446,7 @@ From report: 221 bottom trawlers
 
 **Italy**
 
-From report: 1,255 demersal trawlers (703 dredgers, and 51 pelagic trawlers)   
+From report: 1,255 demersal trawlers (703 dredgers)   
 
 **Latvia** 
 
@@ -478,24 +478,25 @@ fleet_eu_report <- data.frame(flag = fleet_by_flag$flag,
                                                    9, 51, 12, 310, NA,
                                                    72, 115, 11, 191))
 # Eurostat tool 
-fleet_eurostat <- data.frame(flag = fleet_by_flag$flag,
-                             n_vessels_eurostat = c(65, 58, 7, 271, 337,
-                                                    922, 39, 74, 972, NA,
-                                                    1642, 252, 517, 282, 2427,
-                                                    32, 57, 15, 376, NA,
-                                                    135, 125, 17, 217))
+# fleet_eurostat <- data.frame(flag = fleet_by_flag$flag,
+#                              n_vessels_eurostat = c(65, 58, 7, 271, 337,
+#                                                     922, 39, 74, 972, NA,
+#                                                     1642, 252, 517, 282, 2427,
+#                                                     32, 57, 15, 376, NA,
+#                                                     135, 125, 17, 217))
+
 # Combine and compare 
 compare_by_flag <- fleet_by_flag %>% 
   left_join(fleet_eu_report, by = 'flag') %>% 
   dplyr::mutate(fraction_in_ais_report = n_vessels_ais / n_vessels_report) %>% 
-  left_join(fleet_eurostat, by = "flag") %>% 
-  dplyr::mutate(fraction_in_ais_eurostat = n_vessels_ais / n_vessels_eurostat)
+  # left_join(fleet_eurostat, by = "flag") %>% 
+  # dplyr::mutate(fraction_in_ais_eurostat = n_vessels_ais / n_vessels_eurostat)
 ```
 
 ```{r compare-fleet-by-country, message=F, warning=F, echo=F}
 kable(compare_by_flag,
-      col.names = c("Flag", "Number of Trawlers in AIS", "Number of Trawlers in EU Report", "Fraction of Report Trawlers in AIS", "Number of Trawlers in Eurostat", "Fraction of Eurostat Trawlers in AIS"),
-      caption = "2018 Comparison. A comparison by country of the trawling fleet size found in the AIS data to the trawling fleets reported in the data underlying the EU Annual Economic Report and the trawling fleets listed in Eurostat. The percentage columns represent the percent of each country's trawling fleet captured in the AIS data in each of the two methods. The EU Annual Economic report contains only demersal and beam trawls while the Eurostat trawling fleets include all types of trawlers. The AIS data does not contain midwater trawls (which may be included in the Eurostat estimates).",
+      col.names = c("Flag", "Number of Trawlers in AIS", "Number of Trawlers in EU Report", "Fraction of Report Trawlers in AIS"),
+      caption = "2018 Comparison. A comparison by country of the trawling fleet size found in the AIS data to the trawling fleets reported in the data underlying the EU Annual Economic Report. The percentage columns represent the percent of each country's trawling fleet captured in the AIS data. The EU Annual Economic report contains only demersal and beam trawls.",
       format = 'html') %>% 
   row_spec(0, bold = T) %>% 
   kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
@@ -503,8 +504,55 @@ kable(compare_by_flag,
   kable_classic_2() 
 ```
 
+These data may reflect an underestimate of fleet size in some cases. In particular for fleets where we appear to see more than 100% of the fleet in AIS, such as Spain, Estonia, Poland, Denmark, and the Netherlands. We are also missing data for Norway. We examine each of these in a little more detail using additional grey literature sources to try and refine our estimates of fleet size.
+
+### Spain
+
+According to a report on the Spanish fleet from the [Ministry of Agriculture, Fisheries, and Food](https://www.mapa.gob.es/es/pesca/temas/registro-flota/catalogo-flota-19-04-2021_tcm30-556538.pdf), the Spanish trawler fleet consists of 863 vessels (Table 3). 
+
+### Estonia
+
+According to the Estonian Ministry of Rural Affairs [Annual Report on the Fishing Fleet of Estonia](https://www.agri.ee/sites/default/files/content/kalandus/kalalaevastik-aastaaruanne-2018.pdf), Estonia's trawling fleet consisted of 26 vessels in 2018.  
+
+### Poland
 
 
+
+### Denmark
+
+
+### Netherlands
+
+
+### Norway
+
+According to the complete 2018 report on Fishermen, Fishing Vessels, and Licenses (downloaded [here](https://www.fiskeridir.no/English/Fisheries/Statistics/Fishermen-fishing-vessels-and-licenses)), the Norwegian trawler fleet consists of 196 vessels (Table 22). 
+
+### Revised Estimates by Country
+
+```{r revised-by-country-estimates, message=F, warning=F}
+revised_by_flag <- fleet_by_flag %>% 
+  left_join(fleet_eu_report, by = "flag") %>% 
+  dplyr::rename(n_vessels = n_vessels_report)
+  dplyr::mutate(n_vessels = case_when(flag == "ESP" ~ 863,
+                                      flag == "NOR" ~ 196,
+                                      flag == "EST" ~ 26,
+                                      TRUE ~ n_vessels)) %>% 
+  dplyr::mutate(fraction_in_ais = n_vessels_ais / n_vessels)
+```
+
+Adjusting for the above information, the revised percentage of fleets captured in AIS is shown in the Table below.  
+
+```{r revised-table, message=F, warning=F, echo=F}
+kable(revised_by_flag,
+      col.names = c("Flag", "Number of Trawlers in AIS", "Number of Trawlers in Fleet", "Fraction of Trawlers in AIS"),
+      caption = "2018 Comparison. A comparison by country of the trawling fleet size found in the AIS data to the trawling fleets reported in a combination of grey literature. Most of the estimates are derived from the EU Annual Economic Report, but revised estimates are presented for Spain and Norway. The percentage columns represent the percent of each country's trawling fleet captured in the AIS data.",
+      format = 'html') %>% 
+  row_spec(0, bold = T) %>% 
+  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
+                                full_width = F) %>% 
+  kable_classic_2() 
+```
 
 
 
