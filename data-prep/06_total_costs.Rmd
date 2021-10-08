@@ -1,0 +1,207 @@
+---
+title: "Total Costs"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+library(kableExtra)
+
+source(here::here("common.R"))
+
+# Read in fuel costs and labor costs 
+fuel_cost  <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year.csv"))
+labor_cost <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_vessel_year.csv"))
+
+# EU and Norway references for total costs
+eu_ref  <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
+nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
+```
+
+# Combine Fuel and Labor Costs
+
+```{r combine-fuel-labor-costs, message=F, warning=F}
+# Combine fuel and labor costs
+fuel_and_labor <- fuel_cost %>% 
+  left_join(labor_cost)
+
+# Summarize 
+cost_summary <- fuel_and_labor %>% 
+  group_by(year) %>% 
+  summarize(vessels = n(),
+            thousand_active_days = sum(days)/1000,
+            thousand_gap_days = sum(gap_days)/1000,
+            avg_days_per_vessel = sum(days)/n(),
+            labor_cost_per_day = mean(labor_cost_per_day),
+            mean_fuel_cost_per_day_low = mean(fuel_cost_per_day_low),
+            mean_fuel_cost_per_day_high = mean(fuel_cost_per_day_high),
+            total_labor_cost_millions = sum(total_labor_cost)/1000000,
+            total_fuel_cost_millions_low = sum(total_fuel_cost_with_gaps_low)/1000000,
+            total_fuel_cost_millions_high = sum(total_fuel_cost_with_gaps_high)/1000000) %>% 
+  mutate(total_fuel_and_labor_costs_low_bound = total_fuel_cost_millions_low + total_labor_cost_millions,
+         total_fuel_and_labor_costs_high_bound = total_fuel_cost_millions_high + total_labor_cost_millions)
+
+kable(cost_summary,
+      col.names = c("Year", "Total Number of Vessels", "Active Days (thousands)", "Gap Days (thousands)", "Average Active Days per Vessel",
+                    "Average Labor Cost per Day", "Average Fuel Cost per Day (low)", "Average Fuel Cost per Day (high)", "Total Labor Cost (millions USD)",
+                    "Total Fuel Cost Low (millions USD)", "Total Fuel Cost High (millions USD)", "Total Fuel and Labor Cost (low)", "Total Fuel and Labor Cost (high)"),
+      caption = "Fuel and Labor Costs by Year.",
+      format = 'html') %>% 
+  row_spec(0, bold = T) %>% 
+  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
+                                full_width = F) %>% 
+  kable_classic_2() 
+```
+
+# Fraction of Total Costs
+
+## EU Total Costs
+
+All costs from the EU Annual Economic Report including: energy costs, other variable costs, other non-variable costs, crew wages, unpaid labor costs, repair & maintenance costs, and rights costs (value of quota and other fishing rights)
+
+```{r eu-fraction-total-costs, message=F, warning=F}
+# All costs - note missing depreciation costs and opportunity cost of capital that were used in High Seas paper 
+eu_fraction_total_costs <- eu_ref %>% 
+  replace(is.na(.), 0) %>% 
+  group_by(flag, year, length_class, fishing_tech) %>% 
+  dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
+                  rights_cost + unpaid_labor_value + crew_wages) %>% 
+  ungroup() %>% 
+  dplyr::filter(total_costs > 0) %>% 
+  dplyr::mutate(fraction_fuel_and_labor = (crew_wages + unpaid_labor_value + energy_costs) / total_costs) %>% 
+  select(flag, year, length_class, gear_group = fishing_tech, fraction_fuel_and_labor)
+```
+
+## Norway 
+
+```{r nor-fraction-total-costs, message=F, warning=F}
+nor_fraction_total_costs <- nor_ref %>% 
+  dplyr::mutate(fraction_fuel_and_labor = (labor_cost_per_vessel + fuel_oil_cost) / total_operating_costs) %>% 
+  dplyr::select(flag, year, length_class, fraction_fuel_and_labor)
+```
+
+
+## Combine
+
+```{r combine-fraction-of-total-cost, message=F, warning=F}
+# Add to total costs
+frac_total_costs <- fuel_and_labor %>% 
+  left_join(eu_fraction_total_costs, by = c("flag", "year", "length_class", "gear_group")) %>% 
+  left_join(nor_fraction_total_costs, by = c("flag", "year", "length_class")) %>% 
+  dplyr::mutate(fraction_total_cost = if_else(is.na(fraction_fuel_and_labor.x), fraction_fuel_and_labor.y, fraction_fuel_and_labor.x)) %>% 
+  dplyr::select(-fraction_fuel_and_labor.x, -fraction_fuel_and_labor.y)
+
+# Fraction total cost that are still NA
+frac_total_cost_na <- frac_total_costs %>% 
+  dplyr::filter(is.na(fraction_total_cost))
+```
+
+## Gapfill 
+
+Gapfilling takes the same process as labor costs and uses the following ranked system:  
+
+ 1. Fill with the fraction of total cost by flag, year, and length class (an in country average by year and length)     
+ 2. Fill with the fraction of total cost by year, length class, and gear group (an EU average by year, length, and gear group)  
+ 3. Fill with the fraction of total cost by year and length class (an EU average by year and length class)  
+ 4. Fill with the fraction of total cost by length class and gear (an EU average by length class and gear)  
+ 5. Fill with the fraction of total cost by length class (an EU average by length class)   
+
+```{r gapfill-fraction-total-cost, message=F, warning=F}
+# Estimate some different averages for gap filling 
+# First order by flag-year-length class (regardless of gear group)
+fraction_costs_1st <- frac_total_costs %>% 
+  dplyr::filter(!is.na(fraction_total_cost)) %>% 
+  group_by(flag, year, length_class) %>% 
+  dplyr::summarize(avg_fraction_1st = mean(fraction_total_cost))
+  
+# Second order by year-length class-gear group (an EU average by year, length and gear)
+fraction_costs_2nd <- frac_total_costs %>% 
+  dplyr::filter(!is.na(fraction_total_cost)) %>% 
+  group_by(year, length_class, gear_group) %>% 
+  dplyr::summarize(avg_fraction_2nd = mean(fraction_total_cost))
+  
+# Third order by year-length class (an EU average by year, length class)
+fraction_costs_3rd <- frac_total_costs %>% 
+  dplyr::filter(!is.na(fraction_total_cost)) %>% 
+  group_by(year, length_class) %>% 
+  dplyr::summarize(avg_fraction_3rd = mean(fraction_total_cost))
+
+# Fourth order by gear-length class (EU average by gear & length class)
+fraction_costs_4th <- frac_total_costs %>% 
+  dplyr::filter(!is.na(fraction_total_cost)) %>% 
+  group_by(length_class, gear_group) %>% 
+  dplyr::summarize(avg_fraction_4th = mean(fraction_total_cost))
+
+# Lastly gapfill by length class (EU average by length class)
+fraction_costs_5th <- frac_total_costs %>% 
+  dplyr::filter(!is.na(fraction_total_cost)) %>% 
+  group_by(length_class) %>% 
+  dplyr::summarize(avg_fraction_5th = mean(fraction_total_cost))
+
+# Gap fill labor costs 
+gapfill_nas <- frac_total_cost_na %>% 
+  left_join(fraction_costs_1st, by = c("flag", "year", "length_class")) %>% 
+  left_join(fraction_costs_2nd, by = c("year", "length_class", "gear_group")) %>% 
+  left_join(fraction_costs_3rd, by = c("year", "length_class")) %>% 
+  left_join(fraction_costs_4th, by = c("length_class", "gear_group")) %>% 
+  left_join(fraction_costs_5th, by = "length_class") %>% 
+  # First fill in labor cost per day with 1st option
+  dplyr::mutate(fraction_total_cost_gf = avg_fraction_1st) %>% 
+  # Conditionally fill in with other options
+  dplyr::mutate(fraction_total_cost_gf = case_when(is.na(fraction_total_cost_gf) & !is.na(avg_fraction_2nd) ~ avg_fraction_2nd,
+                                               is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) &
+                                                 !is.na(avg_fraction_3rd) ~ avg_fraction_3rd,
+                                               is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) & 
+                                                 is.na(avg_fraction_3rd) & !is.na(avg_fraction_4th) ~ avg_fraction_4th, 
+                                               is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) & 
+                                                 is.na(avg_fraction_3rd) & is.na(avg_fraction_4th) &
+                                                 !is.na(avg_fraction_5th) ~ avg_fraction_5th,
+                                               TRUE ~ fraction_total_cost_gf)) %>% 
+  dplyr::select(ssvid, year, flag, length_class, fraction_total_cost_gf)
+
+# Add back into the full dataframe 
+frac_total_costs_gapfill <- frac_total_costs %>% 
+  left_join(gapfill_nas) %>% 
+  dplyr::mutate(fraction_total_cost = if_else(is.na(fraction_total_cost), fraction_total_cost_gf, fraction_total_cost)) %>% 
+  dplyr::select(-fraction_total_cost_gf)
+```
+
+## Calculate Total Costs
+
+```{r calc-total-costs, message=F, warning=F}
+total_costs <- frac_total_costs_gapfill %>%
+  dplyr::mutate(total_cost_high = (total_fuel_cost_with_gaps_high + total_labor_cost) / fraction_total_cost,
+                total_cost_low = (total_fuel_cost_with_gaps_low + total_labor_cost) / fraction_total_cost)
+
+# Summarize 
+tc_summary <- total_costs %>% 
+  group_by(year) %>% 
+  summarize(fuel_cost_millions_low = sum(total_fuel_cost_with_gaps_low)/1000000,
+            fuel_cost_millions_high = sum(total_fuel_cost_with_gaps_high)/1000000,
+            labor_cost_millions = sum(total_labor_cost)/1000000,
+            total_cost_millions_low = sum(total_cost_low)/1000000,
+            total_cost_millions_high = sum(total_cost_high)/1000000)
+
+kable(tc_summary,
+      col.names = c("Year", "Total Fuel Cost Low (millions USD)", "Total Fuel Cost High (millions USD)", "Total Labor Cost (millions USD)",
+                    "Total Cost Low (millions USD)", "Total Cost High (million USD)"),
+      caption = "Total Costs by Year.",
+      format = 'html') %>% 
+  row_spec(0, bold = T) %>% 
+  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
+                                full_width = F) %>% 
+  kable_classic_2() 
+```
+
