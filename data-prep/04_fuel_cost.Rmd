@@ -817,15 +817,38 @@ WITH
 ```{r save-fuel-cost-to-bigquery, eval=F}
 options(scipen = 20)
 
-bq_project_query("emlab-gcp", 
-                 sql_fuel_cost,
-                 destination_table = bq_table(project = "emlab-gcp",
-                                              table = "vessel_year_costs",
-                                              dataset = "trawling_economics"),
-                 write_disposition = 'WRITE_TRUNCATE',
-                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+fuel_cost <- bq_project_query("emlab-gcp", 
+                 sql_fuel_cost) %>% 
+  bq_table_download(n_max = Inf)
 ```
 
+
+## Gap Fill Fuel Costs
+
+```{r gf-fuel-costs, message=F, warning=F}
+
+# Find where estimates are missing
+fuel_cost_na <- fuel_cost %>% 
+  dplyr::filter(is.na(total_fuel_cost_low) | is.na(total_fuel_cost_high)) %>% 
+  dplyr::filter(year != 2020, # No fuel price for 2020 so these are all NA
+                days != 0 | gap_days != 0) # Cant calculate costs if days and gap days are both 0
+
+# For now exclude the 21 vessel-years that have NA costs
+fuel_costs_filtered <- fuel_cost %>% 
+  dplyr::filter(days != 0 | gap_days != 0) %>% 
+  dplyr::mutate(keep = case_when(is.na(total_fuel_cost_low) & year == 2020 ~ "yes",
+                                 is.na(total_fuel_cost_low) & year != 2020 ~ "no",
+                                 TRUE ~ "yes")) %>% 
+  dplyr::filter(keep == "yes") %>% 
+  dplyr::select(-keep)
+```
+
+All fuel cost estimates are missing for 2020 since there is no fuel price for 2020. If SAU has data for 2020 then we can estimate an MGO fuel price and calculate fuel costs. The other missing costs are for 21 vessels (7 in 2016, 1 in 2017, 2 in 2018, and 11 in 2019) that have gap hour estimates but no active AIS positions. For now we exclude these 21 vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
+
+```{r save-to-csv, message=F, warning=F}
+# Save to project drive
+write_csv(fuel_costs_filtered, file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year.csv"))
+```
 
 
 
