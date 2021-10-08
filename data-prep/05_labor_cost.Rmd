@@ -16,9 +16,7 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
-library(lubridate)
 library(kableExtra)
-library(bigrquery)
 
 source(here::here("common.R"))
 
@@ -26,7 +24,7 @@ source(here::here("common.R"))
 eu_raw_2018 <- read_csv(file.path(emLab_project_dir, "data/01_raw/2020-12_STECF_20-06_EU_Fleet_Economic_and_Transversal_data_national_level.csv"))
 ```
 
-In this script we look at all available sources of labor cost for fishing vessels. This is done by vessel size class and flag country, when possible. Also, because of different data sources, the final dataset will be a combination of different metrics such as : labor cost per day, labor cost per employee/crew, labor cost per year etc. 
+In this script we look at all available sources of labor cost for fishing vessels. This is done by vessel size class and flag country, when possible. Also, because of different data sources, the final dataset will gap fill with estimates of labor cost per day by vessel class, length class, flag, and year.  
 
 # Clean Raw Data
 
@@ -35,23 +33,49 @@ In this script we look at all available sources of labor cost for fishing vessel
 For each country, year, and demersal trawler or beam trawler size class, find: number of vessels, total vessel tonnage, days at sea, fishing days, gt fishing days, kw fishing days, fishing trips, energy consumption, energy costs, other non-variable costs, other variable costs, repair and maintenance, FTE national, engaged crew, operating subsidies, value of unpaid labor, personnel costs.  
 
 ```{r clean-raw-eu-data, message=F, warning=F}
+# Vessel length classes? 
+length_classes <- eu_raw_2018 %>% 
+  group_by(vessel_length) %>% 
+  count() # Some overlapping like 0-6 and 0-10 and 6-12 and 10-12
+
+# Length classes by flag for overlapping classes 
+length_classes_flag <- eu_raw_2018 %>% 
+  dplyr::filter(vessel_length %in% c("VL0006", "VL0010", "VL0612", "VL1012")) %>% 
+  group_by(vessel_length, country_code) %>% 
+  count() # 1 set of flags does 0-6,6-12 and another set does 0-10,10-12
+
+# What are the variables? 
+eu_vars <- eu_raw_2018 %>% 
+  distinct(variable_name)
+
+# Clean raw data 
 eu_ref_clean <- eu_raw_2018 %>% 
   dplyr::filter(fishing_tech %in% c("DTS", "TBB"),
                 year >= 2016) %>% 
   dplyr::mutate(variable_name = tolower(variable_name)) %>% 
   dplyr::filter(variable_name %in% c("number of vessels", "total vessel tonnage", "days at sea", "fishing days",
                                     "gt fishing days", "kw fishing days", "number of fishing trips", "energy consumption",
-                                    "energy cost", "other non-variable costs", "other variable costs", "repair & maintenance costs",
-                                    "fte national", "engaged crew", "personnel costs", "value of unpaid labour", "operating subsidies")) %>% 
+                                    "energy costs", "other non-variable costs", "other variable costs", "repair & maintenance costs",
+                                    "fte national", "engaged crew", "personnel costs", "value of unpaid labour", 
+                                    "value of quota and other fishing rights", "operating subsidies")) %>% 
   dplyr::mutate(variable_name = case_when(variable_name == "number of fishing trips" ~ "fishing trips",
                                           variable_name == "other non-variable costs" ~ "other non variable costs",
                                           variable_name == "repair & maintenance costs" ~ "repair maintenance costs",
                                           variable_name == "personnel costs" ~ "crew wages",
                                           variable_name == "value of unpaid labour" ~ "unpaid labor value",
+                                          variable_name == "value of quota and other fishing rights" ~ "rights cost",
                                           TRUE ~ variable_name)) %>% 
-  dplyr::mutate(variable_name = gsub(" ", "_", variable_name)) %>% 
-  dplyr::select(flag_country = country_name, year, fishing_tech, vessel_length, variable_name, value) %>% 
-  group_by(flag_country, year, fishing_tech, vessel_length, variable_name) %>% 
+  dplyr::mutate(variable_name = gsub(" ", "_", variable_name),
+                length_class = case_when(vessel_length == 'VL0006' ~ 	'[0,6)',
+                                         vessel_length == 'VL0010' ~ '[0,10)',
+                                         vessel_length == 'VL0612' ~ '[6,12)',
+                                         vessel_length == 'VL1012' ~ '[10,12)',
+                                         vessel_length == 'VL1218' ~ '[12,18)',
+                                         vessel_length == 'VL1824' ~ '[18,24)',
+                                         vessel_length == 'VL2440' ~ '[24,40)',
+                                         vessel_length == 'VL40XX' ~ '[40,200)')) %>% 
+  dplyr::select(country = country_name, flag = country_code, year, fishing_tech, length_class, variable_name, value) %>% 
+  group_by(country, flag, year, fishing_tech, length_class, variable_name) %>% 
   dplyr::mutate(value = sum(value, na.rm = TRUE)) %>% 
   ungroup() %>% 
   distinct() %>% 
@@ -61,8 +85,43 @@ eu_ref_clean <- eu_raw_2018 %>%
 eu_ref_clean[eu_ref_clean == 0] <- NA
 ```
 
-```{r save-processed-data, message=F, warning=F, eval=F}
+```{r save-processed-eu-data, message=F, warning=F, eval=F}
 write_csv(eu_ref_clean, file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
+```
+
+## Norway 
+
+The average labor wages for crew per vessel was taken from the 2016-2019 Profitability of Norwegian Fishing Fleet Reports (downloaded [here](https://www.fiskeridir.no/English/Fisheries/Statistics/Profitability-survey-of-the-fishing-fleet)) by vessel length class (Tables G23-G25), which averaged labor costs per vessel across the Norwegian fleet, divided into three length classes (less than 11 m, 11-28 m, and over 28 m). 
+
+The following additional variables are included in the report by vessel length class and were retained for future calculations: average days at sea, fuel and lubrication oil, and total operating expenses
+
+```{r create-nor-ref-data, message=F, warning=F}
+# Average labor cost and days at sea per vessel from the report
+nor_ref_2016_2019 <- data.frame(flag = rep("NOR",12),
+                                 year = rep(2016:2019, 3),
+                                 length_class = c(rep("[0,11)", 4), rep("[11,28)", 4), rep("[28,200)", 4))) %>% 
+  arrange(year) %>% 
+  dplyr::mutate(labor_cost_per_vessel = c(716603, 2390186, 17219685,
+                                          581168, 2316805, 17541429,
+                                          612835, 2259022, 19169915,
+                                          697663, 2545901, 19834773),
+                days_at_sea = c(115, 134, 193,
+                                106, 138, 198,
+                                101, 132, 210,
+                                87, 116, 190),
+                fuel_oil_cost = c(44520, 263646, 4201043,
+                                  46672, 268163, 5272205,
+                                  48866, 352178, 6769217,
+                                  55738, 332638, 6518543),
+                total_operating_costs = c(1342266, 4883883, 43076885,
+                                          1139700, 4812143, 44927328,
+                                          1190319, 5009496, 50254925,
+                                          1350159, 5568833, 52118957)) %>% 
+  dplyr::mutate(labor_cost_per_day = labor_cost_per_vessel / days_at_sea)
+```
+
+```{r save-processed-nor-data, message=F, warning=F}
+write_csv(nor_ref_2016_2019, file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
 ```
 
 # Labor Costs
@@ -72,7 +131,6 @@ The EU Annual Economic report contains information for the entire EU fleet by ve
 ### all EU fleet 
 
 Calculate labor cost per day and labor cost per employee. All values are in 2016-2018 Euros and are converted to USD using the year appropriate exchange rate. Exchange rates are the yearly average exchange rates for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the "Euro Zone" from 2016-2019.   
-
 
 ```{r convert-euros, message=F, warning=F}
 # Read in clean csv file
@@ -85,16 +143,16 @@ euro_to_dollar <- data.frame(year = 2016:2019,
 # Convert Euros to USD dollars 
 eu_labor_cost_usd <- eu_ref %>% 
   replace_na(list(unpaid_labor_value = 0)) %>% 
-  dplyr::mutate(total_labor_cost = crew_wages + unpaid_labor_value,
-                labor_cost_per_day = (crew_wages + unpaid_labor_value) / days_at_sea,
+  dplyr::mutate(labor_cost_per_day = (crew_wages + unpaid_labor_value) / days_at_sea,
                 labor_cost_per_employee = (crew_wages + unpaid_labor_value) / engaged_crew) %>% 
-  dplyr::select(flag = flag_country, length_class = vessel_length, year, days_at_sea,
-                labor_cost_per_day, labor_cost_per_employee) %>% 
+  dplyr::select(country, flag, length_class, fishing_tech, year, number_of_vessels, days_at_sea,
+                engaged_crew, labor_cost_per_day, labor_cost_per_employee) %>% 
   dplyr::mutate_if(is.numeric, round) %>% 
   left_join(euro_to_dollar, by = "year") %>% 
   # Convert to USD
-  dplyr::mutate_at(vars(total_labor_cost, labor_cost_per_day, labor_cost_per_employee), funs(./conversion)) %>% 
-  ungroup()
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(./conversion)) %>% 
+  ungroup() %>% 
+  dplyr::select(flag, year, length_class, gear_group = fishing_tech, number_of_vessels, labor_cost_per_day, labor_cost_per_employee)
 ```
 
 ```{r summarize-by-size, message=F, warning=F}
@@ -111,67 +169,204 @@ Large variability across size classes but in general larger vessels spend more o
 
 ## Norway 
 
-The average labor wages for crew per vessel was taken from the 2018 Profitability of Norwegian Fishing Fleet Report (downloaded [here](https://www.fiskeridir.no/English/Fisheries/Statistics/Profitability-survey-of-the-fishing-fleet)), which averaged labor costs per vessel across all demersal vessels in the Norwegian fleet. 
-  
+All values are in Norwegian Kroners and converted to USD using exchange rates from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the appropriate year. 
+
 ```{r nor-labor-costs, message=F, warning=F}
-# Average labor cost and days at sea per vessel from the report
-nor_labor_cost_nok <- data.frame(flag = "NOR",
-                                 year = 2018,
-                                 labor_cost_per_vessel = 2391317,
-                                 days_at_sea = 121) %>% 
-  dplyr::mutate(labor_cost_per_day = labor_cost_per_vessel / days_at_sea)
+# Read in norway ref data 
+nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
 
-# Average crew size estimated from GFW
+# Conversion rates in 2018 - 8.143
+nok_to_usd <- data.frame(year = 2016:2019,
+                          conversion = c(8.745, 8.606, 8.143, 8.802))
 
-# Convert to 2018 USD
-# Conversion rate in 2018 - 8.143
-nor_labor_cost_usd <- nor_labor_cost_nok %>% 
-  dplyr::mutate(labor_cost_per_day = labor_cost_per_day / 8.143)
-
+# Convert to USD
+nor_labor_cost_usd <- nor_ref %>% 
+  left_join(nok_to_usd, by = "year") %>% 
+  # Convert to USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(./conversion)) %>% 
+  dplyr::select(flag, year, length_class, labor_cost_per_day, labor_cost_per_vessel, total_operating_costs)
 ```
 
 
-# Compare with ILO
+# Vessel-Level Labor Costs
 
-Compare the total labor cost from the sources above with labor costs from the total crew size (estimated by vessel in GFW) and the ILO average wages for fishers and similarly skilled workers. 
+```{r add-to-fuel-costs, message=F, warning=F}
+# Read in vessel costs for ssvid, year, and gaps
+vessel_year_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year.csv"))
+
+# Vessel length from the characteristics 
+vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) %>% 
+  dplyr::select(ssvid, year, flag, gear_group, length_m)
+
+# Flags using length class 0-6 and 6-12
+flags_0_6 <- c("BGR", "CYP", "ESP", "FRA", "GRC", 
+               "HRV", "ITA", "MLT", "ROU", "SVN")
+
+# Get vessel-year data to match the length classes in EU & Norway data
+vessel_years <- vessel_year_costs %>% 
+  left_join(vessel_characteristics, by = c("ssvid", "year")) %>% 
+  dplyr::select(ssvid, year, flag, gear_group, length_m, gap_days, days) %>% 
+  dplyr::mutate(length_class = as.character(cut(length_m,  breaks = c(0,10,12,18,24,40,200), right = F))) %>%
+  # Adjust length classes to match the EU breakdown (some flags use 0-6 & 6-12 instead of 0-10 & 10-12)
+  # Adjust length classes for Norway's fleet using 0-11, 11-28, 28+
+  dplyr::mutate(length_class = case_when(flag %in% flags_0_6 & length_m < 6 ~ '[0,6)',
+                                         flag %in% flags_0_6 & (length_m >= 6 & length_m < 12) ~ '[6,12)',
+                                         flag == 'NOR' & length_m < 11 ~ '[0,11)',
+                                         flag == 'NOR' & (length_m >= 11 & length_m < 28) ~ '[11,28)',
+                                         flag == 'NOR' & length_m >= 28 ~ '[28,200)', 
+                                         TRUE ~ length_class)) %>% 
+  # Adjust gear group to match the classifications in EU data (DTS or TBB)
+  dplyr::mutate(gear_group = case_when(gear_group == 'BT' ~ "TBB",
+                                       TRUE ~ "DTS"))
 
 
+# Add labor costs per day 
+vessel_year_labor_costs <- vessel_years %>% 
+  left_join(eu_labor_cost_usd %>% 
+            select(-number_of_vessels)) %>% 
+  left_join(nor_labor_cost_usd, by = c("flag", "year", "length_class")) %>% 
+  dplyr::mutate(labor_cost_per_day = ifelse(is.na(labor_cost_per_day.x), labor_cost_per_day.y, labor_cost_per_day.x),
+                total_labor_cost = (days + gap_days) * labor_cost_per_day) %>% 
+  dplyr::select(ssvid, year, flag, length_class, gear_group, days, gap_days, total_labor_cost, labor_cost_per_day)
 
-
-The ILO makes available data on 1) average labor cost for agriculture, forestry and fishing (per hour) and 2) earnings of skilled agricultural, forestry and fishery workers (per month) for a handful of countries. Data is reported in local currency which we convert to US dollars using the exchange rate for that year and adjusting for inflation to bring to U.S dollars in 2016. 
-
-**Daily Earnings in 2016 USD**  
-
-```{r calc-daily-labor-cost, message=F, warning=F}
-# Inflation rates (same as Sala et al. 2018)
-cumm_inflation <- data_frame(year = c(2009,2010,2011,2012,2013,2014,2015,2016),
-                             cum_inf = c(0.119, 0.101, 0.0067, 0.045, 0.03, 0.0014, 0.0013,0))
-
-# Hourly earnings to daily earnings
-daily_earnings_usd_2016 <- ilo_hourly %>% 
-  pivot_longer(cols = 2:8, names_to = "year", values_to = "hourly_earnings") %>% 
-  dplyr::mutate(year = as.numeric(year)) %>% 
-  group_by(country) %>% 
-  dplyr::filter(!is.na(hourly_earnings)) %>% 
-  dplyr::filter(year == max(year)) %>% 
-  left_join(cumm_inflation, by = "year") %>% 
-  dplyr::mutate(daily_earnings_usd_2016 = (hourly_earnings * 8) / (1 - cum_inf)) %>% 
-  ungroup()
+# Check for NAs 
+labor_cost_na <- vessel_year_labor_costs %>% 
+  dplyr::filter(is.na(total_labor_cost)) 
 ```
 
-**Daily Labor Cost in 2016 USD**  
+# Gap Fill 
 
-```{r calc-daily-labor-cost, message=F, warning=F}
-# Daily labor costs
-daily_labor_cost_usd_2016 <- ilo_wages %>% 
-  pivot_longer(cols = 2:8, names_to = "year", values_to = "hourly_labor_cost") %>% 
-  dplyr::mutate(year = as.numeric(year)) %>%
-  dplyr::rename(country = Country) %>% 
-  group_by(country) %>% 
-  dplyr::filter(!is.na(hourly_labor_cost) & hourly_labor_cost > 0) %>% 
-  dplyr::filter(year == max(year)) %>% 
-  left_join(cumm_inflation, by = "year") %>% 
-  dplyr::mutate(daily_labor_cost_usd_2016 = (hourly_labor_cost * 8) / (1 - cum_inf)) %>% 
-  ungroup()
+Gapfilling uses the following ranked system:  
+
+ 1. Fill with the average labor cost per day by flag, year, and length class (an in country average by year and length)     
+ 2. Fill with the average labor cost per day by year, length class, and gear group (an EU average by year, length, and gear group)  
+ 3. Fill with the average labor cost per day by year and length class (an EU average by year and length class)  
+ 4. Fill with the average labor cost per day by length class and gear (an EU average by length class and gear)  
+ 5. Fill with the average labor cost per day by length class (an EU average by length class)   
+ 
+```{r gf-labor-cost, message=F, warning=F}
+# Estimate some different averages for gap filling 
+# First order by flag-year-length class (regardless of gear group)
+avg_labor_costs_1st <- vessel_year_labor_costs %>% 
+  dplyr::filter(!is.na(labor_cost_per_day)) %>% 
+  group_by(flag, year, length_class) %>% 
+  dplyr::summarize(avg_labor_cost_per_day_1st = mean(labor_cost_per_day))
+  
+# Second order by year-length class-gear group (an EU average by year, length and gear)
+avg_labor_costs_2nd <- vessel_year_labor_costs %>%
+  dplyr::filter(!is.na(labor_cost_per_day)) %>% 
+  group_by(year, length_class, gear_group) %>% 
+  dplyr::summarize(avg_labor_cost_per_day_2nd = mean(labor_cost_per_day))
+  
+# Third order by year-length class (an EU average by year, length class)
+avg_labor_costs_3rd <- vessel_year_labor_costs %>%
+  dplyr::filter(!is.na(labor_cost_per_day)) %>% 
+  group_by(year, length_class) %>% 
+  dplyr::summarize(avg_labor_cost_per_day_3rd = mean(labor_cost_per_day))
+
+# Fourth order by gear-length class (EU average by gear & length class)
+avg_labor_costs_4th <- vessel_year_labor_costs %>% 
+  dplyr::filter(!is.na(labor_cost_per_day)) %>% 
+  group_by(length_class, gear_group) %>% 
+  dplyr::summarize(avg_labor_cost_per_day_4th = mean(labor_cost_per_day))
+
+# Lastly gapfill by length class (EU average by length class)
+avg_labor_costs_5th <- vessel_year_labor_costs %>% 
+  dplyr::filter(!is.na(labor_cost_per_day)) %>% 
+  group_by(length_class) %>% 
+  dplyr::summarize(avg_labor_cost_per_day_5th = mean(labor_cost_per_day))
+
+# Gap fill labor costs 
+gapfill_nas <- labor_cost_na %>% 
+  left_join(avg_labor_costs_1st, by = c("flag", "year", "length_class")) %>% 
+  left_join(avg_labor_costs_2nd, by = c("year", "length_class", "gear_group")) %>% 
+  left_join(avg_labor_costs_3rd, by = c("year", "length_class")) %>% 
+  left_join(avg_labor_costs_4th, by = c("length_class", "gear_group")) %>% 
+  left_join(avg_labor_costs_5th, by = "length_class") %>% 
+  # First fill in labor cost per day with 1st option
+  dplyr::mutate(labor_cost_per_day_gf = avg_labor_cost_per_day_1st) %>% 
+  # Conditionally fill in with other options
+  dplyr::mutate(labor_cost_per_day_gf = case_when(is.na(labor_cost_per_day_gf) & !is.na(avg_labor_cost_per_day_2nd) ~ avg_labor_cost_per_day_2nd,
+                                               is.na(labor_cost_per_day_gf) & is.na(avg_labor_cost_per_day_2nd) &
+                                                 !is.na(avg_labor_cost_per_day_3rd) ~ avg_labor_cost_per_day_3rd,
+                                               is.na(labor_cost_per_day_gf) & is.na(avg_labor_cost_per_day_2nd) & 
+                                                 is.na(avg_labor_cost_per_day_3rd) & !is.na(avg_labor_cost_per_day_4th) ~ avg_labor_cost_per_day_4th, 
+                                               is.na(labor_cost_per_day_gf) & is.na(avg_labor_cost_per_day_2nd) & 
+                                                 is.na(avg_labor_cost_per_day_3rd) & is.na(avg_labor_cost_per_day_4th) &
+                                                 !is.na(avg_labor_cost_per_day_5th) ~ avg_labor_cost_per_day_5th,
+                                               TRUE ~ labor_cost_per_day_gf)) %>% 
+  # Calculate total labor cost 
+  dplyr::mutate(total_labor_cost_gf = (days + gap_days) * labor_cost_per_day_gf) %>% 
+  dplyr::select(ssvid, year, flag, length_class, days, gap_days, labor_cost_per_day_gf, total_labor_cost_gf)
+
+# Add back into the full dataframe & calculate total labor cost 
+# Get rid of any vessel-years where days and gap days are both = 0
+vessel_year_labor_costs_gapfill <- vessel_year_labor_costs %>% 
+  left_join(gapfill_nas) %>% 
+  dplyr::mutate(labor_cost_per_day = if_else(is.na(labor_cost_per_day), labor_cost_per_day_gf, labor_cost_per_day),
+                total_labor_cost = if_else(is.na(total_labor_cost), total_labor_cost_gf, total_labor_cost)) %>% 
+  dplyr::select(-labor_cost_per_day_gf, -total_labor_cost_gf)
 ```
+
+```{r save-labor-costs, message=F, warning=F}
+write_csv(vessel_year_labor_costs_gapfill, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_vessel_year.csv"))
+```
+
+
+# Summarize Labor Costs
+
+```{r}
+# Labor costs by year 
+vessel_year_labor_costs_gapfill %>% 
+  group_by(year) %>% 
+  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
+            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
+  arrange(desc(total_labor_cost)) %>% 
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Labor costs by length class 
+vessel_year_labor_costs_gapfill %>% 
+  group_by(length_class) %>% 
+  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
+            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
+  arrange(desc(avg_labor_cost_per_day)) %>% 
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Labor costs by gear
+vessel_year_labor_costs_gapfill %>% 
+  group_by(gear_group) %>% 
+  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
+            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
+  arrange(desc(avg_labor_cost_per_day)) %>% 
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Labor costs by length class & gear 
+vessel_year_labor_costs_gapfill %>% 
+  group_by(length_class, gear_group) %>% 
+  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
+            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
+  arrange(desc(avg_labor_cost_per_day)) %>% 
+  dplyr::mutate_if(is.numeric, round, 2)
+```
+
+
+```{r}
+labor_cost_per_day_boxplot <- vessel_year_labor_costs_gapfill %>% 
+  dplyr::filter(year == 2018) %>% 
+  ggplot(aes(x = fct_reorder(gear_group, labor_cost_per_day, median, na.rm = T), y = labor_cost_per_day, fill = gear_group), alpha = 0.2) +
+  geom_boxplot(show.legend = FALSE)+
+  theme_minimal()+
+  labs(x = "", 
+       title = 'Distributions of labor cost per day by gear type', 
+       y = "Labor cost per day (usd)", 
+       subtitle = "2018")+
+  theme(plot.title = element_text(hjust = -.45))+
+  ggsci::scale_fill_npg()+
+  coord_flip()
+```
+
+
+# Compare Labor Costs to ILO Estimates
+
+
 
