@@ -488,7 +488,7 @@ fleet_eu_report <- data.frame(flag = fleet_by_flag$flag,
 # Combine and compare 
 compare_by_flag <- fleet_by_flag %>% 
   left_join(fleet_eu_report, by = 'flag') %>% 
-  dplyr::mutate(fraction_in_ais_report = n_vessels_ais / n_vessels_report) %>% 
+  dplyr::mutate(fraction_in_ais_report = n_vessels_ais / n_vessels_report) 
   # left_join(fleet_eurostat, by = "flag") %>% 
   # dplyr::mutate(fraction_in_ais_eurostat = n_vessels_ais / n_vessels_eurostat)
 ```
@@ -516,13 +516,15 @@ According to the Estonian Ministry of Rural Affairs [Annual Report on the Fishin
 
 ### Poland
 
-
+According to an EU [Country Profile on Poland](https://www.eumofa.eu/documents/20178/61322/Poland.pdf/25d9d07c-3611-4a78-9c14-ba4545b15a21), 16% of the Polish fishing fleet in 2018 were trawlers. There were a total of 827 vessels in the Polish fishing fleet in 2018, making approximately 132 of them trawlers.  
 
 ### Denmark
 
+According to the [2018 Denmark Fleet Report](https://ec.europa.eu/oceans-and-fisheries/system/files/2019-09/2018-fleet-capacity-report-denmark_en.pdf), the Danish fleet consisted of 237 trawlers and 39 dredgers in 2018.  
 
 ### Netherlands
 
+According to the [2018 Netherlands Fleet report](https://ec.europa.eu/oceans-and-fisheries/system/files/2020-09/2019-fleet-capacity-report-netherlands_en.pdf) (Table 14), the Dutch trawling fleet consisted of 323 vessels in 2018.  
 
 ### Norway
 
@@ -533,10 +535,13 @@ According to the complete 2018 report on Fishermen, Fishing Vessels, and License
 ```{r revised-by-country-estimates, message=F, warning=F}
 revised_by_flag <- fleet_by_flag %>% 
   left_join(fleet_eu_report, by = "flag") %>% 
-  dplyr::rename(n_vessels = n_vessels_report)
+  dplyr::rename(n_vessels = n_vessels_report) %>% 
   dplyr::mutate(n_vessels = case_when(flag == "ESP" ~ 863,
                                       flag == "NOR" ~ 196,
                                       flag == "EST" ~ 26,
+                                      flag == "NLD" ~ 323,
+                                      flag == "DNK" ~ 276,
+                                      flag == "POL" ~ 132,
                                       TRUE ~ n_vessels)) %>% 
   dplyr::mutate(fraction_in_ais = n_vessels_ais / n_vessels)
 ```
