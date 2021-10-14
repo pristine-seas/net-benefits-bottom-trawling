@@ -435,7 +435,7 @@ ilo_hrs_clean <- ilo_hrs_worked %>%
   group_by(flag) %>% 
   summarize(avg_weekly_hours_worked = mean(weekly_hours_worked, na.rm=T))
 
-# Combine & estimate daily wages (weekly hours worked / 7 * daily wage)
+# Combine & estimate daily wages (weekly hours worked / 5 * daily wage)
 ilo_daily_wages <- ilo_hrs_clean %>% 
   left_join(ilo_wages_clean, by = "flag") %>% 
   dplyr::mutate(avg_daily_wages = (avg_weekly_hours_worked / 5) * avg_hourly_wages) %>% 
@@ -448,43 +448,43 @@ Compare the calculated estimates of labor cost (in USD/year) to an estimated lab
   - Mean weekly hours actually worked per employee by sex and economic activity - Annual; filtering for total estimates (all sexes) and the "Agriculture, Forestry, and Fisheries" sector (ISIC-REV4:A) from 2016-2019  
   
 ```{r compare-labor-costs, message=F, warning=F}
-## Estimated daily labor cost = daily wage/person * crew size
+## Estimated total labor cost = days at sea * daily wage/person * crew size
 compare_labor <- labor_cost %>% 
   left_join(vessel_years) %>% 
   dplyr::select(ssvid, year, flag, crew_size, gear_group, length_class, days, gap_days, total_labor_cost, labor_cost_per_day) %>% 
   left_join(ilo_daily_wages, by = "flag") %>% 
   dplyr::filter(!is.na(avg_daily_wages)) %>% 
-  dplyr::mutate(ilo_labor_cost_per_day = avg_daily_wages * crew_size) %>% 
+  dplyr::mutate(ilo_labor_cost = avg_daily_wages * crew_size * (days + gap_days)) %>% 
   group_by(flag) %>% 
-  summarize(avg_daily_labor_cost = mean(labor_cost_per_day, na.rm=T),
-            avg_ilo_daily_labor_cost = mean(ilo_labor_cost_per_day, na.rm=T)) %>% 
-  dplyr::mutate(calc_daily_greater_ilo = if_else(avg_daily_labor_cost > avg_ilo_daily_labor_cost, "yes", "no"))
+  summarize(avg_total_labor_cost = mean(total_labor_cost, na.rm=T),
+            avg_ilo_total_labor_cost = mean(ilo_labor_cost, na.rm=T)) %>% 
+  dplyr::mutate(calc_greater_ilo = if_else(avg_total_labor_cost > avg_ilo_total_labor_cost, "yes", "no"))
 # No estimates for: Greece, Belgium, Poland, Faroe Islands, or Romania
 
 ## Graph comparison 
 # Calculated daily labor cost vs. ILO estimated daily labor cost 
-daily_labor_cost_plot <- ggplot(compare_labor) + 
-  geom_point(aes(x = avg_daily_labor_cost, y = avg_ilo_daily_labor_cost, color = calc_daily_greater_ilo),
+total_labor_cost_plot <- ggplot(compare_labor) + 
+  geom_point(aes(x = avg_total_labor_cost, y = avg_ilo_total_labor_cost, color = calc_greater_ilo),
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,5000,1000),
-                     limits = c(0,5100)) +
+                     breaks = seq(0,1250000,250000),
+                     limits = c(0,1300000)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,5000,1000),
-                     limits = c(0,5100)) +
-  labs(x = "Average calculated daily labor cost per vessel",
-       y = "Average ILO estimated labor cost per vessel",
-       title = "Average Calculated Daily Labor Cost vs. Average ILO Estimated Daily Labor Cost",
+                     breaks = seq(0,1250000,250000),
+                     limits = c(0,1300000)) +
+  labs(x = "Average calculated total labor cost per vessel",
+       y = "Average ILO estimated total labor cost per vessel",
+       title = "Average Calculated Total Labor Cost vs. Average ILO Estimated Total Labor Cost",
        subtitle = "Aggregated by flag") + 
-  geom_text_repel(aes(x = avg_daily_labor_cost, y = avg_ilo_daily_labor_cost, label = flag)) + 
+  geom_text_repel(aes(x = avg_total_labor_cost, y = avg_ilo_total_labor_cost, label = flag)) + 
   theme_bw() + 
   theme(legend.position='none') 
 ```
 
 ```{r save-labor-cost-plot, message=F, warning=F}
-ggsave(daily_labor_cost_plot,
-       file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_calc_daily_labor_vs_avg_ilo_daily_labor.png"),
+ggsave(total_labor_cost_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_calc_total_labor_vs_avg_ilo_total_labor.png"),
        width = 8,
        height = 8)
 ```
