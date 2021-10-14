@@ -18,7 +18,7 @@ editor_options:
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
 library(kableExtra)
-library(tune)
+library(ggrepel)
 
 source(here::here("common.R"))
 
@@ -29,6 +29,10 @@ labor_cost <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/lab
 # EU and Norway references for total costs
 eu_ref  <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
 nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
+
+# ILO Labor estimates for comparison
+ilo_wages <- read_csv(file.path(emLab_project_dir, "data/01_raw/EAR_4HRL_SEX_OCU_CUR_NB_A.csv"))
+ilo_hrs_worked <- read_csv(file.path(emLab_project_dir, "data/01_raw/HOW_XEES_SEX_ECO_NB_A.csv"))
 ```
 
 # Combine Fuel and Labor Costs
@@ -210,7 +214,7 @@ kable(tc_summary,
 
 ```{r read-in-vessel-characteristics, message=F, warning=F}
 vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) %>% 
-  dplyr::select(ssvid, year, flag, gear_group, length_m)
+  dplyr::select(ssvid, year, flag, gear_group, length_m, crew_size)
 
 # Flags using length class 0-6 and 6-12
 flags_0_6 <- c("BGR", "CYP", "ESP", "FRA", "GRC", 
@@ -382,7 +386,7 @@ high_gaps_cost_plot <- ggplot(compare_fuel) +
   theme_bw()
 ```
 
-```{r save-plots, message=F, warning=F}
+```{r save-fuel-cost-plots, message=F, warning=F}
 ggsave(consumption_plot,
        file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_calc_consumption_vs_avg_reported_consumption.png"),
        width = 8,
@@ -409,8 +413,78 @@ ggsave(high_gaps_cost_plot,
        height = 8)
 ```
 
-
-
-
-
 # Compare Labor Cost Estimates
+
+```{r ilo-wages, message=F, warning=F}
+# Find average wages for fisheries & ag (OCU_ISCO08_6) 2016-2020 
+ilo_wages_clean <- ilo_wages %>% 
+  dplyr::filter(time >= 2016 & time < 2020,
+                classif1 == "OCU_ISCO08_6",
+                classif2 == "CUR_TYPE_USD",
+                sex == "SEX_T") %>% 
+  dplyr::select(flag = ref_area, year = time, hourly_wages_usd = obs_value) %>% 
+  group_by(flag) %>% 
+  summarize(avg_hourly_wages = mean(hourly_wages_usd, na.rm=T))
+
+# Find average weekly hours worked for fisheries (ECO_ISIC3_B)
+ilo_hrs_clean <- ilo_hrs_worked %>% 
+  dplyr::filter(time >= 2016 & time < 2020,
+                classif1 == "ECO_ISIC4_A",
+                sex == "SEX_T") %>% 
+  dplyr::select(flag = ref_area, year = time, weekly_hours_worked = obs_value) %>% 
+  group_by(flag) %>% 
+  summarize(avg_weekly_hours_worked = mean(weekly_hours_worked, na.rm=T))
+
+# Combine & estimate daily wages (weekly hours worked / 7 * daily wage)
+ilo_daily_wages <- ilo_hrs_clean %>% 
+  left_join(ilo_wages_clean, by = "flag") %>% 
+  dplyr::mutate(avg_daily_wages = (avg_weekly_hours_worked / 5) * avg_hourly_wages) %>% 
+  dplyr::select(flag, avg_daily_wages)
+```
+
+Compare the calculated estimates of labor cost (in USD/year) to an estimated labor cost using the crew size (from GFW), the hourly wage estimate (in USD) for fisheries, agriculture, and similarly skilled workers from the ILO, and the estimated mean hours actually worked by employees in the fisheries sector from the ILO. ILO data were downloaded from [ILOSTAT](https://ilostat.ilo.org/data/) datasets on wages and working statistics. The following two datasets are used:  
+
+  - Mean nominal hourly earnings of employees by sex and occupation - Annual; filtering for total estimates (all sexes) and occupation of "Skilled agriculture, forestry, and fisheries workers" (ISCO-08.6)   
+  - Mean weekly hours actually worked per employee by sex and economic activity - Annual; filtering for total estimates (all sexes) and the "Agriculture, Forestry, and Fisheries" sector (ISIC-REV4:A) from 2016-2019  
+  
+```{r compare-labor-costs, message=F, warning=F}
+## Estimated daily labor cost = daily wage/person * crew size
+compare_labor <- labor_cost %>% 
+  left_join(vessel_years) %>% 
+  dplyr::select(ssvid, year, flag, crew_size, gear_group, length_class, days, gap_days, total_labor_cost, labor_cost_per_day) %>% 
+  left_join(ilo_daily_wages, by = "flag") %>% 
+  dplyr::filter(!is.na(avg_daily_wages)) %>% 
+  dplyr::mutate(ilo_labor_cost_per_day = avg_daily_wages * crew_size) %>% 
+  group_by(flag) %>% 
+  summarize(avg_daily_labor_cost = mean(labor_cost_per_day, na.rm=T),
+            avg_ilo_daily_labor_cost = mean(ilo_labor_cost_per_day, na.rm=T)) %>% 
+  dplyr::mutate(calc_daily_greater_ilo = if_else(avg_daily_labor_cost > avg_ilo_daily_labor_cost, "yes", "no"))
+# No estimates for: Greece, Belgium, Poland, Faroe Islands, or Romania
+
+## Graph comparison 
+# Calculated daily labor cost vs. ILO estimated daily labor cost 
+daily_labor_cost_plot <- ggplot(compare_labor) + 
+  geom_point(aes(x = avg_daily_labor_cost, y = avg_ilo_daily_labor_cost, color = calc_daily_greater_ilo),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,5000,1000),
+                     limits = c(0,5100)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,5000,1000),
+                     limits = c(0,5100)) +
+  labs(x = "Average calculated daily labor cost per vessel",
+       y = "Average ILO estimated labor cost per vessel",
+       title = "Average Calculated Daily Labor Cost vs. Average ILO Estimated Daily Labor Cost",
+       subtitle = "Aggregated by flag") + 
+  geom_text_repel(aes(x = avg_daily_labor_cost, y = avg_ilo_daily_labor_cost, label = flag)) + 
+  theme_bw() + 
+  theme(legend.position='none') 
+```
+
+```{r save-labor-cost-plot, message=F, warning=F}
+ggsave(daily_labor_cost_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_calc_daily_labor_vs_avg_ilo_daily_labor.png"),
+       width = 8,
+       height = 8)
+```
