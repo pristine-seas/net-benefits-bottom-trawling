@@ -16,7 +16,7 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
-library(mice)
+library(missForest)
 library(kableExtra)
 
 source(here::here("common.R"))
