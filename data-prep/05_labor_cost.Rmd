@@ -16,6 +16,7 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
+library(mice)
 library(kableExtra)
 
 source(here::here("common.R"))
@@ -126,31 +127,34 @@ write_csv(nor_ref_2016_2019, file.path(emLab_project_dir, "data/02_processed/nor
 
 # Labor Costs
 
-The EU Annual Economic report contains information for the entire EU fleet by vessel size class and all monetary values are in Euros 2016-2019, we need to convert to USD 2016-2019.     
+The EU Annual Economic report contains information for the entire EU fleet by vessel size class and all monetary values are in 2015 Euros. The values provided are totals across each flag-year-length class-gear type and will need to be converted into a per vessel average value.      
 
 ### all EU fleet 
 
-Calculate labor cost per day and labor cost per employee. All values are in 2016-2018 Euros and are converted to USD using the year appropriate exchange rate. Exchange rates are the yearly average exchange rates for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the "Euro Zone" from 2016-2019.   
+Calculate labor cost per day and labor cost per employee. Labor costs are for crew wages and value of unpaid labor are totals across all vessels in each flag-year-length-gear group. To find an average per vessel estimate, the total crew wages, value of unpaid labor, and days at sea are divided by the number of vessels in each category and then labor costs are calculated. 
+
+All values are in 2015 Euros and are first inflated to 2019 Euros and then converted to 2019 USD. Inflation rates are based on the CPI using the formula $CPI_{2019}~/~CPI_{2015}$ and all CPI values are annual averages from [EuroStat](https://ec.europa.eu/eurostat/databrowser/view/PRC_HICP_AIND__custom_1465465/default/table?lang=en). This method, first inflating local currency and then converting to USD, is recommended by [Turner et al. 2019](https://www.sciencedirect.com/science/article/pii/S1098301519321497) for currency conversions where there is high use of nontradable resources (such as labor inputs). The exchange rate for 2019 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the "Euro Zone".   
 
 ```{r convert-euros, message=F, warning=F}
 # Read in clean csv file
 eu_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
 
-# Euro-dollar conversion rates by year 
-euro_to_dollar <- data.frame(year = 2016:2019,
-                             conversion = c(0.893, 0.848, 0.923, 0.940))
-
-# Convert Euros to USD dollars 
+# Inflate Euros and convert to 2019 USD dollars 
+# Inflation rate = 1.0542
+# 2019 conversion rate = 0.940
 eu_labor_cost_usd <- eu_ref %>% 
   replace_na(list(unpaid_labor_value = 0)) %>% 
+  # Convert to an average per vessel estimate 
+  dplyr::mutate_at(vars(crew_wages, unpaid_labor_value, days_at_sea), funs(. / number_of_vessels)) %>% 
   dplyr::mutate(labor_cost_per_day = (crew_wages + unpaid_labor_value) / days_at_sea,
                 labor_cost_per_employee = (crew_wages + unpaid_labor_value) / engaged_crew) %>% 
   dplyr::select(country, flag, length_class, fishing_tech, year, number_of_vessels, days_at_sea,
                 engaged_crew, labor_cost_per_day, labor_cost_per_employee) %>% 
   dplyr::mutate_if(is.numeric, round) %>% 
-  left_join(euro_to_dollar, by = "year") %>% 
-  # Convert to USD
-  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(./conversion)) %>% 
+  # Inflate to 2019 Euros 
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(. * 1.0542)) %>% 
+  # Convert to 2019 USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(./0.940)) %>%
   ungroup() %>% 
   dplyr::select(flag, year, length_class, gear_group = fishing_tech, number_of_vessels, labor_cost_per_day, labor_cost_per_employee)
 ```
@@ -169,21 +173,23 @@ Large variability across size classes but in general larger vessels spend more o
 
 ## Norway 
 
-All values are in Norwegian Kroners and converted to USD using exchange rates from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the appropriate year. 
+Costs from Norway are already average per vessel estimates. All values are in Norwegian Kroners, the same method is followed as above. The currency is first inflated to 2019 Kroners and then converted to 2019 USD. Where the inflation rate is based on the CPI using the formula $CPI_{2019}~/~CPI_{initial}$ and all CPI values are annual averages from [Statistics Norway](https://www.ssb.no/en/priser-og-prisindekser/konsumpriser/statistikk/konsumprisindeksen) Table 1.  The exchange rate for 2019 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates). 
 
 ```{r nor-labor-costs, message=F, warning=F}
 # Read in norway ref data 
 nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
 
-# Conversion rates in 2018 - 8.143
-nok_to_usd <- data.frame(year = 2016:2019,
-                          conversion = c(8.745, 8.606, 8.143, 8.802))
+# Inflation rates 
+nok_rates <- data.frame(year = 2016:2019,
+                        infl_rate = c(1.0695, 1.0502, 1.0221, 1))
 
-# Convert to USD
+# Inflate and convert to 2019 USD (conversion rate = 8.802)
 nor_labor_cost_usd <- nor_ref %>% 
-  left_join(nok_to_usd, by = "year") %>% 
-  # Convert to USD
-  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(./conversion)) %>% 
+  left_join(nok_rates, by = "year") %>% 
+  # Inflate to 2019 Kroners
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(. * infl_rate)) %>% 
+  # Convert to 2019 USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(./8.802)) %>% 
   dplyr::select(flag, year, length_class, labor_cost_per_day, labor_cost_per_vessel, total_operating_costs)
 ```
 
@@ -192,7 +198,7 @@ nor_labor_cost_usd <- nor_ref %>%
 
 ```{r add-to-fuel-costs, message=F, warning=F}
 # Read in vessel costs for ssvid, year, and gaps
-vessel_year_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year.csv"))
+vessel_year_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2019usd.csv"))
 
 # Vessel length from the characteristics 
 vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) %>% 
@@ -220,7 +226,7 @@ vessel_years <- vessel_year_costs %>%
                                        TRUE ~ "DTS"))
 
 
-# Add labor costs per day 
+# Add labor costs per day - already all in 2019 USD
 vessel_year_labor_costs <- vessel_years %>% 
   left_join(eu_labor_cost_usd %>% 
             select(-number_of_vessels)) %>% 
@@ -236,6 +242,8 @@ labor_cost_na <- vessel_year_labor_costs %>%
 
 # Gap Fill 
 
+## Method 1 
+
 Gapfilling uses the following ranked system:  
 
  1. Fill with the average labor cost per day by flag, year, and length class (an in country average by year and length)     
@@ -244,7 +252,7 @@ Gapfilling uses the following ranked system:
  4. Fill with the average labor cost per day by length class and gear (an EU average by length class and gear)  
  5. Fill with the average labor cost per day by length class (an EU average by length class)   
  
-```{r gf-labor-cost, message=F, warning=F}
+```{r gf-ranked, message=F, warning=F}
 # Estimate some different averages for gap filling 
 # First order by flag-year-length class (regardless of gear group)
 avg_labor_costs_1st <- vessel_year_labor_costs %>% 
@@ -301,72 +309,167 @@ gapfill_nas <- labor_cost_na %>%
 
 # Add back into the full dataframe & calculate total labor cost 
 # Get rid of any vessel-years where days and gap days are both = 0
-vessel_year_labor_costs_gapfill <- vessel_year_labor_costs %>% 
+vessel_year_labor_costs_gapfill_ranked <- vessel_year_labor_costs %>% 
   left_join(gapfill_nas) %>% 
+  dplyr::mutate(gapfilled = if_else(is.na(labor_cost_per_day), "Yes", "No")) %>% 
   dplyr::mutate(labor_cost_per_day = if_else(is.na(labor_cost_per_day), labor_cost_per_day_gf, labor_cost_per_day),
                 total_labor_cost = if_else(is.na(total_labor_cost), total_labor_cost_gf, total_labor_cost)) %>% 
   dplyr::select(-labor_cost_per_day_gf, -total_labor_cost_gf)
 ```
 
-```{r save-labor-costs, message=F, warning=F}
-write_csv(vessel_year_labor_costs_gapfill, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_vessel_year.csv"))
+```{r save-gf-method-1, message=F, warning=F}
+write_rds(vessel_year_labor_costs_gapfill_ranked, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfill_ranked.rds"))
 ```
 
+## Method 2
+
+A second method for gapfilling will use the `mice` package for multivariate imputation via chained equations. This will give 5 sets of potential values for each missing value and we'll use the average across these estimates to fill in missing values.
+
+```{r gf-mice, message=F, warning=F}
+vessel_year_labor_cost_per_day <- vessel_year_labor_costs %>% 
+  dplyr::select(-c("ssvid", "total_labor_cost")) %>% 
+  dplyr::mutate_at(vars(flag, gear_group, length_class), funs(factor(.)))
+
+set.seed(101)
+# Generate imputed data for labor cost per day 
+imputed_data <- missForest(as.data.frame(vessel_year_labor_cost_per_day))
+gf_results <- imputed_data$ximp %>% 
+  dplyr::rename(labor_cost_per_day_gf = labor_cost_per_day) %>% 
+  .$labor_cost_per_day_gf
+
+# Check out of box error 
+rf_error <- imputed_data$OOBerror # ~10%
+
+# Complete data 
+vessel_year_labor_costs_gapfill_rf <- vessel_year_labor_costs %>% 
+  dplyr::mutate(gapfilled = if_else(is.na(labor_cost_per_day), "Yes", "No")) %>% 
+  bind_cols(gf_results) %>% 
+  dplyr::rename(labor_cost_per_day_gf = ...11) %>% 
+  dplyr::mutate(labor_cost_per_day = if_else(is.na(labor_cost_per_day), labor_cost_per_day_gf, labor_cost_per_day)) %>% 
+  # Calculate total labor cost where NA
+  dplyr::mutate(total_labor_cost = if_else(is.na(total_labor_cost), (days + gap_days) * labor_cost_per_day_gf, total_labor_cost)) %>% 
+  dplyr::select(-labor_cost_per_day_gf)
+```
+
+```{r save-gf-method-2, message=F, warning=F}
+write_rds(vessel_year_labor_costs_gapfill_rf, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfill_rf.rds"))
+```
+
+## Compare Gap Fill Methods
+
+```{r gapfilled-data, message=F, warning=F}
+labor_ranked <- readRDS(file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfill_ranked.rds"))
+labor_rf     <- readRDS(file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfill_rf.rds"))
+```
+
+```{r compare-gf-data, message=F, warning=F}
+
+# Combine results of both methods
+compare_gf <- labor_ranked %>% 
+  dplyr::rename(total_labor_cost_ranked = total_labor_cost,
+                labor_cost_per_day_ranked = labor_cost_per_day) %>% 
+  left_join(labor_rf, by = c("ssvid", "year", "flag", "length_class", "gear_group", "days", "gap_days", "gapfilled")) %>% 
+  dplyr::rename(total_labor_cost_rf = total_labor_cost,
+                labor_cost_per_day_rf = labor_cost_per_day,
+                gapfilled_labor_cost = gapfilled) 
+
+# Graph labor costs per day ranked vs. rf 
+compare_gf_plot <- ggplot(compare_gf, aes(x=labor_cost_per_day_ranked, y=labor_cost_per_day_rf)) + 
+  geom_point(aes(color = length_class),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,15000,5000),
+                     limits = c(0,15000)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,15000,5000),
+                     limits = c(0,15000)) +
+  labs(x = "Labor Cost per Day Ranked Method",
+       y = "Labor Cost per Day RF Method",
+       color = "Length Class",
+       title = "Labor Cost per Day Gapfilled Ranked Method vs. Random Forest Method") + 
+  theme_bw() 
+```
+
+We'll need to calculate total costs and using both gapfilled methods and then compare the results.
+
+```{r save-labor-costs, message=F, warning=F}
+write_csv(compare_gf, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2019usd.csv"))
+```
 
 # Summarize Labor Costs
 
 ```{r}
 # Labor costs by year 
-vessel_year_labor_costs_gapfill %>% 
+compare_gf %>% 
   group_by(year) %>% 
-  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
-            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
-  arrange(desc(total_labor_cost)) %>% 
+  summarise(total_labor_cost_mil_usd_ranked = sum(total_labor_cost_ranked)/10^6,
+            total_labor_cost_mil_usd_rf = sum(total_labor_cost_rf)/10^6,
+            avg_labor_cost_per_day_ranked = mean(labor_cost_per_day_ranked),
+            avg_labor_cost_per_day_rf = mean(labor_cost_per_day_rf)) %>% 
   dplyr::mutate_if(is.numeric, round, 2)
 
 # Labor costs by length class 
-vessel_year_labor_costs_gapfill %>% 
+compare_gf %>% 
   group_by(length_class) %>% 
-  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
-            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
-  arrange(desc(avg_labor_cost_per_day)) %>% 
+  summarise(total_labor_cost_mil_usd_ranked = sum(total_labor_cost_ranked)/10^6,
+            total_labor_cost_mil_usd_rf = sum(total_labor_cost_rf)/10^6,
+            avg_labor_cost_per_day_ranked = mean(labor_cost_per_day_ranked),
+            avg_labor_cost_per_day_rf = mean(labor_cost_per_day_rf)) %>% 
   dplyr::mutate_if(is.numeric, round, 2)
 
 # Labor costs by gear
-vessel_year_labor_costs_gapfill %>% 
+compare_gf %>% 
   group_by(gear_group) %>% 
-  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
-            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
-  arrange(desc(avg_labor_cost_per_day)) %>% 
+  summarise(total_labor_cost_mil_usd_ranked = sum(total_labor_cost_ranked)/10^6,
+            total_labor_cost_mil_usd_rf = sum(total_labor_cost_rf)/10^6,
+            avg_labor_cost_per_day_ranked = mean(labor_cost_per_day_ranked),
+            avg_labor_cost_per_day_rf = mean(labor_cost_per_day_rf)) %>% 
   dplyr::mutate_if(is.numeric, round, 2)
 
 # Labor costs by length class & gear 
-vessel_year_labor_costs_gapfill %>% 
+compare_gf %>% 
   group_by(length_class, gear_group) %>% 
-  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
-            avg_labor_cost_per_day = mean(labor_cost_per_day)) %>% 
-  arrange(desc(avg_labor_cost_per_day)) %>% 
+  summarise(total_labor_cost_mil_usd_ranked = sum(total_labor_cost_ranked)/10^6,
+            total_labor_cost_mil_usd_rf = sum(total_labor_cost_rf)/10^6,
+            avg_labor_cost_per_day_ranked = mean(labor_cost_per_day_ranked),
+            avg_labor_cost_per_day_rf = mean(labor_cost_per_day_rf)) %>% 
   dplyr::mutate_if(is.numeric, round, 2)
 ```
 
 
 ```{r}
-labor_cost_per_day_boxplot <- vessel_year_labor_costs_gapfill %>% 
+labor_cost_per_day_ranked_boxplot <- compare_gf %>% 
   dplyr::filter(year == 2018) %>% 
-  ggplot(aes(x = fct_reorder(gear_group, labor_cost_per_day, median, na.rm = T), y = labor_cost_per_day, fill = gear_group), alpha = 0.2) +
-  geom_boxplot(show.legend = FALSE)+
+  ggplot() +
+  geom_boxplot(aes(x = fct_reorder(gear_group, labor_cost_per_day_ranked, median, na.rm = T), y = labor_cost_per_day_ranked, fill = gear_group),
+               show.legend = FALSE)+
   theme_minimal()+
   labs(x = "", 
-       title = 'Distributions of labor cost per day by gear type', 
+       title = 'Gapfilled with Ranked Method', 
        y = "Labor cost per day (usd)", 
        subtitle = "2018")+
   theme(plot.title = element_text(hjust = -.45))+
   ggsci::scale_fill_npg()+
   coord_flip()
+
+labor_cost_per_day_rf_boxplot <- compare_gf %>% 
+  dplyr::filter(year == 2018) %>% 
+  ggplot() +
+  geom_boxplot(aes(x = fct_reorder(gear_group, labor_cost_per_day_rf, median, na.rm = T), y = labor_cost_per_day_rf, fill = gear_group),
+               show.legend = FALSE)+
+  theme_minimal()+
+  labs(x = "", 
+       title = 'Gapfilled with RF', 
+       y = "Labor cost per day (usd)", 
+       subtitle = "2018")+
+  theme(plot.title = element_text(hjust = -.45))+
+  ggsci::scale_fill_npg()+
+  coord_flip()
+
+gridExtra::grid.arrange(labor_cost_per_day_ranked_boxplot, labor_cost_per_day_rf_boxplot)
 ```
 
-
-# Compare Labor Costs to ILO Estimates
 
 
 
