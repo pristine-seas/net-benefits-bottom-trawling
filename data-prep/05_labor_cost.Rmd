@@ -323,9 +323,9 @@ write_rds(vessel_year_labor_costs_gapfill_ranked, file.path(emLab_project_dir, "
 
 ## Method 2
 
-A second method for gapfilling will use the `mice` package for multivariate imputation via chained equations. This will give 5 sets of potential values for each missing value and we'll use the average across these estimates to fill in missing values.
+A second method for gapfilling will use the `missForest` package to impute missing values using a random forest trained on the observed values of the data matrix to predict the missing values.  
 
-```{r gf-mice, message=F, warning=F}
+```{r gf-missForest, message=F, warning=F}
 vessel_year_labor_cost_per_day <- vessel_year_labor_costs %>% 
   dplyr::select(-c("ssvid", "total_labor_cost")) %>% 
   dplyr::mutate_at(vars(flag, gear_group, length_class), funs(factor(.)))
