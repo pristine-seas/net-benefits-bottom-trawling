@@ -832,7 +832,7 @@ fuel_cost_na <- fuel_cost %>%
 
 
 
-## Convert Currency 
+## Convert Costs to 2019 USD 
 
 Bring all fuel costs for each vessel-year to 2019 USD. Inflation rates are based on the CPI using the formula $CPI_{2019}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://data.bls.gov/pdq/SurveyOutputServlet). 
 
