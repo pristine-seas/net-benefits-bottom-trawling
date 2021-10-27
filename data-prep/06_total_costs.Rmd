@@ -601,6 +601,50 @@ high_gaps_cost_plot <- ggplot(compare_fuel) +
        title = "Average Calculated High Fuel Cost with Gaps vs. Average Reported Fuel Cost",
        subtitle = "Aggregated by flag, year, gear type, and length class") + 
   theme_bw()
+
+## Compare total calculated fuel cost to total reported fuel cost by flag 
+total_fuel_costs_flag <- combined_fuel_costs %>% 
+  dplyr::filter(!is.na(reported_avg_energy_cost),
+                year != 2020) %>% 
+  group_by(flag) %>% 
+  summarize(total_calculated_fuel_cost_million_usd = sum(total_fuel_cost_with_gaps_low) / 1000000,
+            total_calculated_fuel_cost_low_million_usd = sum(total_fuel_cost_low) / 1000000,
+            total_reported_fuel_cost_million_usd = sum(reported_avg_energy_cost) / 1000000)
+
+# Graph it 
+total_fuel_cost_plot <- ggplot(total_fuel_costs_flag) + 
+  geom_point(aes(x=total_calculated_fuel_cost_million_usd, y=total_reported_fuel_cost_million_usd, color = flag),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,400,100),
+                     limits = c(0,420)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,400,100),
+                     limits = c(0,420)) +
+  labs(x = "Total Calculated Fuel Cost Low with Gaps (million USD)",
+       y = "Total Reported Fuel Cost (million USD)",
+       color = "Flag",
+       title = "Total Calculated Fuel Cost Low with Gaps vs. Total Reported Fuel Cost by Flag",
+       subtitle = "2016-2019") + 
+  theme_bw()
+
+total_fuel_cost_low_plot <- ggplot(total_fuel_costs_flag) + 
+  geom_point(aes(x=total_calculated_fuel_cost_low_million_usd, y=total_reported_fuel_cost_million_usd, color = flag),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,200,50),
+                     limits = c(0,235)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,200,50),
+                     limits = c(0,235)) +
+  labs(x = "Total Calculated Fuel Cost Low (million USD)",
+       y = "Total Reported Fuel Cost (million USD)",
+       color = "Flag",
+       title = "Total Calculated Fuel Cost Low vs. Total Reported Fuel Cost by Flag",
+       subtitle = "2016-2019") + 
+  theme_bw()
 ```
 
 ```{r save-fuel-cost-plots, message=F, warning=F}
@@ -626,6 +670,16 @@ ggsave(high_cost_plot,
 
 ggsave(high_gaps_cost_plot,
        file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_calc_high_cost_gaps_vs_avg_reported_cost.png"),
+       width = 8,
+       height = 8)
+
+ggsave(total_fuel_cost_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/total_calc_fuel_cost_gaps_vs_total_reported_cost_by_flag.png"),
+       width = 8,
+       height = 8)
+
+ggsave(total_fuel_cost_low_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/total_calc_fuel_cost_nogaps_vs_total_reported_cost_by_flag.png"),
        width = 8,
        height = 8)
 ```
