@@ -246,6 +246,44 @@ frac_total_cost_gf <- tc_gapfill_rank %>%
   dplyr::rename(fraction_total_cost_ranked = fraction_total_cost) %>% 
   left_join(tc_gapfill_rf) %>% 
   dplyr::rename(fraction_total_cost_rf = fraction_total_cost) 
+
+# Fraction of total cost by flag and year for both methods 
+frac_tc_year_flag <- frac_total_cost_gf %>% 
+  group_by(flag, year) %>% 
+  summarize(avg_frac_ranked = mean(fraction_total_cost_ranked),
+            avg_frac_rf = mean(fraction_total_cost_rf))
+
+# Graph comparison
+frac_by_flag_plot <- ggplot() + 
+  geom_point(data = frac_tc_year_flag, aes(x=year, y=avg_frac_ranked),
+             color = 'midnightblue',
+             alpha = 0.6) + 
+  geom_line(data = frac_tc_year_flag, aes(x=year, y=avg_frac_ranked, id=flag),
+            color = 'midnightblue',
+            alpha = 0.6) + 
+  geom_point(data = frac_tc_year_flag, aes(x=year, y=avg_frac_rf),
+             color = 'red',
+             alpha = 0.6) + 
+  geom_line(data = frac_tc_year_flag, aes(x=year, y=avg_frac_rf, id=flag),
+            color = 'red',
+            alpha = 0.6) + 
+  facet_wrap(~flag) + 
+  scale_y_continuous(expand = c(0,0),
+                     limits = c(0,1),
+                     breaks = seq(0.25,1,by=0.25)) + 
+  scale_x_continuous(expand = c(0.03,0.03)) + 
+  labs(x = "Year",
+       y = "Fraction of Total Cost",
+       title = "Fuel and Labor as a Fraction of Total Cost by Flag and Year",
+       subtitle = "Blue = Ranked gapfilling, Red = RF gapfilling") + 
+  theme_bw()
+```
+
+```{r save-fraction-plot, message=F, warning=F}
+ggsave(frac_by_flag_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/frac_tc_ranked_vs_frac_tc_rf_by_flag_year.png"),
+       width = 15,
+       height = 8)
 ```
 
 ## Calculate Total Costs
@@ -281,7 +319,115 @@ kable(tc_summary,
   kable_classic_2() 
 ```
 
-# Compare Fuel Cost Estimates
+# Cost Commparisons 
+
+## Compare Total Costs
+
+Compare the total costs from both the ranked and RF gapfill methods to the average total cost per vessel from the EU reference report and the Norway reference sheet. All values are in 2019 USD. 
+
+```{r compare-total-costs, message=F, warning=F}
+# EU average total cost per vessel 2019 USD
+eu_avg_total_cost <- eu_ref %>% 
+  replace(is.na(.), 0) %>% 
+  group_by(flag, year, length_class, fishing_tech) %>% 
+  dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
+                  rights_cost + unpaid_labor_value + crew_wages) %>% 
+  ungroup() %>% 
+  dplyr::filter(total_costs > 0) %>% 
+  dplyr::mutate(total_cost_per_vessel = total_costs / number_of_vessels) %>% 
+  # Inflate to 2019 Euros 
+  dplyr::mutate(total_cost_per_vessel_usd = total_cost_per_vessel * 1.0542) %>% 
+  # Convert to 2019 USD
+  dplyr::mutate(total_cost_per_vessel_2019usd = total_cost_per_vessel_usd / 0.940) %>%
+  dplyr::select(flag, year, length_class, gear_group = fishing_tech, total_cost_per_vessel_2019usd)
+
+# Inflation rates 
+nok_rates <- data.frame(year = 2016:2019,
+                        infl_rate = c(1.0695, 1.0502, 1.0221, 1))
+
+# Norway avg total cost per vessel 2019 USD
+nor_avg_total_cost <- nor_ref %>% 
+  left_join(nok_rates, by = "year") %>% 
+  # Inflate to 2019 Kroners
+  dplyr::mutate(total_cost_2019kroners = total_operating_costs * infl_rate) %>% 
+  # Convert to 2019 USD
+  dplyr::mutate(total_cost_2019usd = total_cost_2019kroners / 8.802) %>%
+  dplyr::select(flag, year, length_class, total_cost_2019usd)
+
+# Combine total costs
+combined_total_costs <- total_costs %>% 
+  dplyr::select(flag, year, length_class, gear_group, gapfilled_frac_tc, total_cost_low_ranked, total_cost_high_ranked, total_cost_low_rf, total_cost_high_rf) %>% 
+  left_join(eu_avg_total_cost, by = c("flag", "year", "gear_group", "length_class")) %>% 
+  left_join(nor_avg_total_cost, by = c("flag", "year", "length_class")) %>% 
+  dplyr::mutate(reported_avg_total_cost = if_else(is.na(total_cost_per_vessel_2019usd), total_cost_2019usd, total_cost_per_vessel_2019usd)) %>% 
+  dplyr::select(-total_cost_per_vessel_2019usd, -total_cost_2019usd)
+
+# Compare fuel cost & consumption by flag, year, gear group, and length
+compare_total_costs <- combined_total_costs %>% 
+  group_by(flag, year, gear_group, length_class) %>% 
+  summarize(avg_calculated_tc_ranked_low = mean(total_cost_low_ranked),
+            avg_calculated_tc_ranked_high = mean(total_cost_high_ranked),
+            avg_calculated_tc_rf_low = mean(total_cost_low_rf),
+            avg_calculated_tc_rf_high = mean(total_cost_high_rf),
+            avg_reported_total_cost = mean(reported_avg_total_cost, na.rm=T)) %>% 
+  dplyr::filter(avg_reported_total_cost > 0) %>% 
+  dplyr::mutate_at(vars(avg_calculated_tc_ranked_low, avg_calculated_tc_ranked_high, avg_calculated_tc_rf_low,
+                        avg_calculated_tc_rf_high, avg_reported_total_cost),
+                   funs(./1000000))
+
+## Graph comparisons - note can't compare ranked to rf because of missing reported total cost data 
+## these graphs will look exactly the same since all gapfilled values are filtered out due to missing reported total cost
+# Calculated total cost low vs. reported total cost
+low_tc_plot <- ggplot(compare_total_costs) + 
+  geom_point(aes(x=avg_calculated_tc_ranked_low, y = avg_reported_total_cost, color = length_class),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,40,10),
+                     limits = c(0,40.5)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,40,10),
+                     limits = c(0,40.5)) +
+  labs(x = "Average calculated low total cost per vessel (million USD)",
+       y = "Average reported total cost per vessel (million USD)",
+       color = "Length Class",
+       title = "Average Calculated Low Total Cost vs. Average Reported Total Cost",
+       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+  theme_bw()
+
+# Calculated total cost high vs. reported total cost
+high_tc_plot <- ggplot(compare_total_costs) + 
+  geom_point(aes(x=avg_calculated_tc_ranked_high, y = avg_reported_total_cost, color = length_class),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,40,10),
+                     limits = c(0,40.5)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,40,10),
+                     limits = c(0,40.5)) +
+  labs(x = "Average calculated high total cost per vessel (million USD)",
+       y = "Average reported total cost per vessel (million USD)",
+       color = "Length Class",
+       title = "Average Calculated High Total Cost vs. Average Reported Total Cost",
+       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+  theme_bw()
+
+``` 
+
+```{r save-total-cost-plots, message=F, warning=F}
+ggsave(low_tc_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_total_cost_low_vs_avg_reported_total_cost.png"),
+       width = 8,
+       height = 8)
+
+ggsave(high_tc_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_total_cost_high_vs_avg_reported_total_cost.png"),
+       width = 8,
+       height = 8)
+```
+
+## Compare Fuel Cost Estimates
 
 ```{r read-in-vessel-characteristics, message=F, warning=F}
 vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) %>% 
@@ -484,7 +630,7 @@ ggsave(high_gaps_cost_plot,
        height = 8)
 ```
 
-# Compare Labor Cost Estimates
+## Compare Labor Cost Estimates
 
 ```{r ilo-wages, message=F, warning=F}
 # Find average wages for fisheries & ag (OCU_ISCO08_6) 2016-2020 
@@ -525,62 +671,81 @@ compare_labor <- labor_cost %>%
   left_join(ilo_daily_wages, by = "flag") %>% 
   dplyr::filter(!is.na(avg_daily_wages)) %>% 
   dplyr::mutate(ilo_labor_cost = avg_daily_wages * crew_size * (days + gap_days)) %>% 
-  group_by(flag) %>% 
+  group_by(flag, gapfilled_labor_cost) %>% 
   summarize(avg_total_labor_cost_ranked = mean(total_labor_cost_ranked, na.rm=T),
             avg_total_labor_cost_rf = mean(total_labor_cost_rf, na.rm=T),
-            avg_ilo_total_labor_cost = mean(ilo_labor_cost, na.rm=T)) %>% 
-  dplyr::mutate(calc_greater_ilo_ranked = if_else(avg_total_labor_cost_ranked > avg_ilo_total_labor_cost, "yes", "no"),
-                calc_greater_ilo_rf = if_else(avg_total_labor_cost_rf > avg_ilo_total_labor_cost, "yes", "no"))
+            avg_ilo_total_labor_cost = mean(ilo_labor_cost, na.rm=T)) 
 # No estimates for: Greece, Belgium, Poland, Faroe Islands, or Romania
 
 ## Graph comparison 
 # Calculated total labor cost ranked method vs. ILO estimated total labor cost 
 total_labor_cost_ranked_plot <- ggplot(compare_labor) + 
-  geom_point(aes(x = avg_total_labor_cost_ranked, y = avg_ilo_total_labor_cost, color = calc_greater_ilo_ranked),
+  geom_point(aes(x = avg_total_labor_cost_ranked, y = avg_ilo_total_labor_cost, color = gapfilled_labor_cost),
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,1250000,250000),
-                     limits = c(0,1306546)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1635357)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,1250000,250000),
-                     limits = c(0,1306546)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1635357)) +
   labs(x = "Average calculated total labor cost per vessel (Ranked method)",
        y = "Average ILO estimated total labor cost per vessel",
+       color = "Gapfilled",
        title = "Average Calculated Total Labor Cost Ranked Method vs. Average ILO Estimated Total Labor Cost",
        subtitle = "Aggregated by flag") + 
   geom_text_repel(aes(x = avg_total_labor_cost_ranked, y = avg_ilo_total_labor_cost, label = flag)) + 
-  theme_bw() + 
-  theme(legend.position='none') 
+  theme_bw() 
 
 # Calculated total labor cost rf method vs. ILO estimated total labor cost 
 total_labor_cost_rf_plot <- ggplot(compare_labor) + 
-  geom_point(aes(x = avg_total_labor_cost_rf, y = avg_ilo_total_labor_cost, color = calc_greater_ilo_rf),
+  geom_point(aes(x = avg_total_labor_cost_rf, y = avg_ilo_total_labor_cost, color = gapfilled_labor_cost),
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,1250000,250000),
-                     limits = c(0,1306546)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1635357)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,1250000,250000),
-                     limits = c(0,1306546)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1635357)) +
   labs(x = "Average calculated total labor cost per vessel (RF method)",
        y = "Average ILO estimated total labor cost per vessel",
+       color = "Gapfilled",
        title = "Average Calculated Total Labor Cost RF Method vs. Average ILO Estimated Total Labor Cost",
        subtitle = "Aggregated by flag") + 
   geom_text_repel(aes(x = avg_total_labor_cost_rf, y = avg_ilo_total_labor_cost, label = flag)) + 
-  theme_bw() + 
-  theme(legend.position='none')  
+  theme_bw()  
 ```
 
 ```{r save-labor-cost-plot, message=F, warning=F}
 ggsave(total_labor_cost_ranked_plot,
        file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_calc_total_labor_ranked_vs_avg_ilo_total_labor.png"),
-       width = 8,
+       width = 10,
        height = 8)
 
 ggsave(total_labor_cost_rf_plot,
        file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_calc_total_labor_rf_vs_avg_ilo_total_labor.png"),
-       width = 8,
+       width = 10,
        height = 8)
 ```
+
+## Save Total Costs
+
+Based the above figures, the RF method of gapfilling seems to be more consistent across flags compared to the ranked method for determining fraction of total cost from fuel and labor. To keep things consistent, we'll use the RF gapfilled values of labor cost as well. The low fuel cost with gaps is the closest on average to the reported fuel costs so we'll use this estimate. We save the entire total costs data with all the various calculations but the analysis will use the values from the `total_cost_low_rf` column.  
+
+```{r save-total-costs, message=F, warning=F}
+# Organize the total costs data 
+final_costs_vessel_year <- total_costs %>% 
+  dplyr::select(ssvid, year, flag, length_class, gear_group, days, gap_days, aux_fuel_consumption, main_fuel_consumption_low, total_fuel_consumption_low,
+                total_fuel_consumption_with_gaps_low, avg_fuel_consumption_per_hour_low, main_fuel_consumption_high, total_fuel_consumption_high,
+                total_fuel_consumption_with_gaps_high, avg_fuel_consumption_per_hour_high, aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low,
+                fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, total_fuel_cost_with_gaps_low,  main_fuel_cost_high, total_fuel_cost_high,
+                fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high, gapfilled_labor_cost, total_labor_cost_ranked,
+                labor_cost_per_day_ranked, total_labor_cost_rf, labor_cost_per_day_rf, gapfilled_frac_tc, fraction_total_cost_ranked, fraction_total_cost_rf,
+                total_cost_low_ranked, total_cost_high_ranked, total_cost_low_rf, total_cost_high_rf)
+
+
+# Save the entire total costs data 
+write_csv(final_costs_vessel_year, file.path(emLab_project_dir, "data/vessel_year_costs_2019usd.csv"))
+```
+
