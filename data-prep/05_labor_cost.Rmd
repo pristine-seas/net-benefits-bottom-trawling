@@ -338,7 +338,7 @@ gf_results <- imputed_data$ximp %>%
   .$labor_cost_per_day_gf
 
 # Check out of box error 
-rf_error <- imputed_data$OOBerror # ~10%
+rf_error <- imputed_data$OOBerror # ~11%
 
 # Complete data 
 vessel_year_labor_costs_gapfill_rf <- vessel_year_labor_costs %>% 
