@@ -470,6 +470,29 @@ labor_cost_per_day_rf_boxplot <- compare_gf %>%
 gridExtra::grid.arrange(labor_cost_per_day_ranked_boxplot, labor_cost_per_day_rf_boxplot)
 ```
 
+## Estimate FTES
+
+An estimate of FTEs by flag, EU FTE values come from the Eu Reference Report. Norway FTE estimates are the employment estimates (unclear if this is FTE or just employment) in Table F1 in the 2016-2019 Profitability of Norwegian Fishing Fleet Reports, for the vessel category "Cod trawlers including trawlers in other bottom fisheries".    
+
+```{r estimate-ftes, message=F, warning=F}
+# EU estimate FTES - all years
+eu_ftes <- eu_ref %>% 
+  group_by(flag) %>% 
+  summarize(total_ftes = sum(fte_national, na.rm=T))
+
+# Norway estimate 
+## From Table F1 in Reports for "cod trawlers and other 
+nor_ftes <- data.frame(flag = rep("NOR", 4),
+                       year = 2016:2019,
+                       fte = c(1490, 1386, 1600, 1561)) %>% 
+  group_by(flag) %>% 
+  summarize(total_ftes = sum(fte))
+
+# Combine 
+fte_estimates <- eu_ftes %>% 
+  bind_rows(nor_ftes) %>% 
+  arrange(flag)
+```
 
 
 
