@@ -398,7 +398,7 @@ A relatively high proportion of fishing hours (~40%) occur within 10 nm of shore
 
 ## Adjusted AIS Gaps
 
-For each vessel-year find the total time of AIS gaps in hours and days for transmission gaps that are greater than 6 hours. AIS gaps are adjusted to exclude gap hours that occur for a vessel within the start and end timestamp of a documented port visit for that same vessel.   
+For each vessel-year find the total time of AIS gaps in hours and days for transmission gaps that are greater than 6 hours. AIS gaps are adjusted to exclude gap hours that occur for a vessel within the start and end timestamp of a documented port visit for that same vessel. Gap hours are also exclude if the last position before the gap and the first position after the gap are both within 1 mile (1,609 meters) of port.    
 
 ```{r sql-gap-port-overlap, eval=F}
 sql_adjusted_gaps <- "#StandardSQL
@@ -407,6 +407,8 @@ WITH
 
   #########################
   # All AIS gap events for all vessels 2016-2020
+  # Exclude any gaps where AIS off and on is
+  # within 1 mile (1609 m) of port 
   
   ais_gaps AS (
   SELECT 
@@ -429,6 +431,7 @@ WITH
     WHERE EXTRACT(YEAR FROM gap_start) = EXTRACT(YEAR FROM gap_end)
     AND EXTRACT(YEAR FROM gap_start) >= 2016
     AND EXTRACT(YEAR FROM gap_end) <= 2020
+    AND (ais_off.distance_from_port_m > 1609 AND ais_on.distance_from_port_m > 1609)
   )
   JOIN (
     SELECT 
@@ -822,7 +825,6 @@ fuel_cost <- bq_project_query("emlab-gcp",
 ## Gap Fill Fuel Costs
 
 ```{r gf-fuel-costs, message=F, warning=F}
-
 # Find where estimates are missing
 fuel_cost_na <- fuel_cost %>% 
   dplyr::filter(is.na(total_fuel_cost_low) | is.na(total_fuel_cost_high)) %>% 
@@ -847,7 +849,7 @@ fuel_cost_2019_usd <- fuel_cost %>%
   dplyr::mutate_at(vars(aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low, fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, total_fuel_cost_with_gaps_low,
                         main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high), funs(. * infl_rate))
 
-# For now exclude the 21 vessel-years that have NA costs
+# For now exclude the 17 vessel-years that have NA costs
 fuel_costs_filtered <- fuel_cost_2019_usd %>% 
   dplyr::filter(days != 0 | gap_days != 0) %>% 
   dplyr::mutate(keep = case_when(is.na(total_fuel_cost_low) & year == 2020 ~ "yes",
@@ -857,7 +859,7 @@ fuel_costs_filtered <- fuel_cost_2019_usd %>%
   dplyr::select(-keep, -infl_rate)
 ```
 
-All fuel cost estimates are missing for 2020 since there is no fuel price for 2020. If SAU has data for 2020 then we can estimate an MGO fuel price and calculate fuel costs. The other missing costs are for 21 vessels (7 in 2016, 1 in 2017, 2 in 2018, and 11 in 2019) that have gap hour estimates but no active AIS positions. For now we exclude these 21 vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
+All fuel cost estimates are missing for 2020 since there is no fuel price for 2020. If SAU has data for 2020 then we can estimate an MGO fuel price and calculate fuel costs. The other missing costs are for 17 vessels (7 in 2016, 1 in 2017, 2 in 2018, and 7 in 2019) that have gap hour estimates but no active AIS positions. For now we exclude these 17 vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
 
 ```{r save-to-csv, message=F, warning=F}
 # Save to project drive
