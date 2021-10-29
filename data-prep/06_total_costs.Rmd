@@ -800,6 +800,6 @@ final_costs_vessel_year <- total_costs %>%
 
 
 # Save the entire total costs data 
-write_csv(final_costs_vessel_year, file.path(emLab_project_dir, "data/vessel_year_costs_2019usd.csv"))
+write_csv(final_costs_vessel_year, file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2019usd.csv"))
 ```
 
