@@ -1,0 +1,99 @@
+---
+title: 'Calculate Fuel Emissions'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+
+source(here::here("common.R"))
+
+# Total Costs 
+total_costs <- read_csv(file.path(emLab_project_dir, "data/vessel_year_costs_2019usd.csv"))
+```
+
+
+# Calculate CO2 Emissions
+
+Calculate carbon emissions from fuel consumption per vessel-year. CO2 emissions are calculated for all 4 estimates of fuel consumption (low, low with gaps, high, and high with gaps). Emissions are calculated as $F_c~*~EF$, where $F_c$ is the total fuel consumption (in tons) and $EF$ is the emissions factor. The emissions factor used is 3.17 tons of CO2 per ton of fuel consumed ( [Corbett et al. 2009](https://www.sciencedirect.com/science/article/pii/S1361920909001072), [Greer et al. 2019](https://www.sciencedirect.com/science/article/pii/S0308597X1730893X#bib13)).
+
+```{r calc-emissions, message=F, warning=F}
+# Emissions factor
+ef <- 3.17
+
+# Calculate emissions
+emissions <- total_costs %>% 
+  dplyr::mutate(emissions_low = total_fuel_consumption_low * ef,
+                emissions_low_with_gaps = total_fuel_consumption_with_gaps_low * ef, 
+                emissions_high = total_fuel_consumption_high * ef, 
+                emissions_high_with_gaps = total_fuel_consumption_with_gaps_high * ef)
+  
+```
+
+```{r save-emissions, message=F, warning=F}
+# Save emissions
+write_csv(emissions, file.path(emLab_project_dir, "data/02_processed/emissions/vessel_year_fuel_emissions.csv"))
+```
+
+# Summarize Emissions
+
+Summary of emissions by year and emissions by flag.
+
+```{r emissions-summary, message=F, warning=F}
+sum_by_year <- emissions %>% 
+  dplyr::filter(year != 2020) %>% 
+  group_by(year) %>% 
+  summarize(total_emissions_low = sum(emissions_low),
+            total_emissions_low_gaps = sum(emissions_low_with_gaps),
+            total_emissions_high = sum(emissions_high),
+            total_emissions_high_gaps = sum(emissions_high_with_gaps))
+
+sum_by_flag <- emissions %>% 
+  dplyr::filter(year != 2020) %>% 
+  group_by(flag, year) %>% 
+  summarize(total_emissions_low = sum(emissions_low),
+            total_emissions_low_gaps = sum(emissions_low_with_gaps),
+            total_emissions_high = sum(emissions_high),
+            total_emissions_high_gaps = sum(emissions_high_with_gaps))
+
+# Graph by flag and year
+emissions_plot <- ggplot(sum_by_flag) + 
+  geom_point(aes(x=year, y=total_emissions_low), color = 'red') + 
+  geom_line(aes(x=year, y=total_emissions_low, id=flag), color = 'red') + 
+  geom_point(aes(x=year, y=total_emissions_low_gaps), color = 'midnightblue') + 
+  geom_line(aes(x=year, y=total_emissions_low_gaps, id=flag), color = 'midnightblue') + 
+  geom_point(aes(x=year, y=total_emissions_high), color = 'purple') + 
+  geom_line(aes(x=year, y=total_emissions_high, id=flag), color = 'purple') + 
+  geom_point(aes(x=year, y=total_emissions_high_gaps), color = 'forestgreen') + 
+  geom_line(aes(x=year, y=total_emissions_high_gaps, id=flag), color = 'forestgreen') + 
+  labs(x = "Year",
+       y = "CO2 Emissions (tons)",
+       title = "Total CO2 Emissions by Flag",
+       subtitle = "Red-low estimate, blue-low estimate with gaps, purple-high estimate, green-high estimate with gaps") + 
+  scale_x_continuous(expand = c(0.05,0.05)) + 
+  scale_y_continuous(expand =c(0,0),
+                     limits = c(0, 815000),
+                     breaks = seq(0,800000,by=200000)) + 
+  facet_wrap(~flag) + 
+  theme_bw()
+
+```
+
+```{r save-emissions-plot}
+ggsave(emissions_plot,
+       file = file.path(here::here(), "/saved-plots/emissions/emissions_by_flag_year.png"),
+       width = 15,
+       height = 8)
+```
+
