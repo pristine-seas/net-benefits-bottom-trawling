@@ -286,10 +286,105 @@ ggsave(frac_by_flag_plot,
        height = 8)
 ```
 
+### Examine Low Results
+
+The fraction of total cost for Great Britain and Denmark seem low - what expenses dominate the total costs for these countries?  
+```{r total-cost-uk-denmark, message=F, warning=F}
+# Find the fraction of total cost from different cost categories 
+uk_costs <- eu_ref %>% 
+  dplyr::filter(flag == "GBR") %>% 
+  replace(is.na(.), 0) %>% 
+  group_by(flag, year) %>% 
+  summarize(total_energy_cost = sum(energy_costs),
+            total_non_variable = sum(other_non_variable_costs),
+            total_variable = sum(other_variable_costs),
+            total_repair = sum(repair_maintenance_costs),
+            total_rights = sum(rights_cost),
+            total_labor = sum(unpaid_labor_value + crew_wages)) %>% 
+  dplyr::mutate(total_costs = total_energy_cost + total_non_variable + total_variable + total_repair + 
+                  total_rights + total_labor) %>% 
+  dplyr::mutate(percent_energy = total_energy_cost / total_costs,
+                percent_non_variable = total_non_variable / total_costs,
+                percent_variable = total_variable / total_costs,
+                percent_repair = total_repair / total_costs,
+                percent_rights = total_rights / total_costs,
+                percent_labor = total_labor / total_costs)
+
+denmark_costs <- eu_ref %>% 
+  dplyr::filter(flag == "DNK") %>% 
+  replace(is.na(.), 0) %>% 
+  group_by(flag, year) %>% 
+  summarize(total_energy_cost = sum(energy_costs),
+            total_non_variable = sum(other_non_variable_costs),
+            total_variable = sum(other_variable_costs),
+            total_repair = sum(repair_maintenance_costs),
+            total_rights = sum(rights_cost),
+            total_labor = sum(unpaid_labor_value + crew_wages)) %>% 
+  dplyr::mutate(total_costs = total_energy_cost + total_non_variable + total_variable + total_repair + 
+                  total_rights + total_labor) %>% 
+  dplyr::mutate(percent_energy = total_energy_cost / total_costs,
+                percent_non_variable = total_non_variable / total_costs,
+                percent_variable = total_variable / total_costs,
+                percent_repair = total_repair / total_costs,
+                percent_rights = total_rights / total_costs,
+                percent_labor = total_labor / total_costs)
+```
+
+The largest cost by year for both the UK fleet and Danish fleet are 'rights costs', composing ~ 50% and ~ 80% of annual total costs in the UK and Denmark, respectively. According to the EU Annual Economic Report metadata, the rights cost is the lease/rental payments for quotas or other fishing rights. 
+
+### Update
+
+Updated estimates were found for the UK fleet through the [2018](https://www.seafish.org/document/?id=0748BE36-187C-4245-BCC9-753324BD1A19) and [2019](https://www.seafish.org/document/?id=C0640CF9-A9C8-4D03-8C35-6F7A966AD056) Economics of the UK Fishing Fleet reports. Estimates for the fraction of total operating costs from fuel and labor were calculated for each trawling class using the total operating cost estimates from Table 3, the fuel cost estimates from Table 4, and the labor cost estimates for Table 5. The final fraction of fuel and labor costs in each year is an average of 8 trawling classes. The updated fraction of total costs for the UK range from 48.1% to 55.5%.  
+
+Updated estimates for Denmark were obtained through [Statistics Denmark](https://www.statbank.dk/20207) for 8 classes of trawling vessels from 2016-2019. For each class and each year all the operating costs in Section E were downloaded including: E.1 Energy; E.2 Quota rent/fish & feed; E.3 landing, sale, and distribution; E.4 Rent, use of private cars and services; E.5 Maintenance; E.6 Administration; E.7 Insurance; E.8 Wage Expenses; and E.9 Depreciation. Total operating costs were calculated as the sum of all section E costs and the fraction of fuel and labor was calculated by summing E.1 energy costs and E.8 wage expenses. The total fraction of fuel and labor is the average fraction of fuel and labor across all 8 trawling classes. The updated fraction of total costs for Denmark are still lower than most countries and range from 39.9% to 43.2%.      
+
+```{r update-frac-estimates, message=F, warning=F}
+# Denmark raw data
+denmark_raw <- read_csv(file.path(emLab_project_dir, "/data/01_raw/denmark_cost_estimates_2016_2019.csv"),
+                        col_types = "ccnnnn")
+
+denmark_frac_tc <- denmark_raw %>% 
+  pivot_longer(cols = c(3:6),
+               names_to = "year",
+               values_to = "cost_pounds") %>% 
+  dplyr::filter(Cost == "E.1 Energy, 1000 DKK" |
+                  Cost == "E.8 Wage expenses, 1000 DKK" |
+                  Cost == "Operating Costs") %>% 
+  pivot_wider(names_from = "Cost",
+              values_from = "cost_pounds") %>% 
+  dplyr::rename(energy_cost = "E.1 Energy, 1000 DKK",
+                labor_cost = "E.8 Wage expenses, 1000 DKK",
+                total_cost = "Operating Costs") %>% 
+  dplyr::filter(total_cost > 0) %>% 
+  dplyr::mutate(flag = "DNK",
+                year = as.double(year),
+                fuel_and_labor_cost = energy_cost + labor_cost) %>% 
+  dplyr::mutate(fraction_total_cost = fuel_and_labor_cost / total_cost) %>% 
+  group_by(flag, year) %>% 
+  summarize(updated_fraction_total_cost = mean(fraction_total_cost))
+
+# UK estimates
+uk_frac_tc <- data.frame(flag = rep("GBR", 4),
+                         year = 2016:2019,
+                         updated_fraction_total_cost = c(0.481, 0.533, 0.553, 0.555))
+
+# Apply updated estimates for Denmark and the UK by year
+frac_total_cost_gf_updated <- frac_total_cost_gf %>% 
+  left_join(denmark_frac_tc, by = c("year", "flag")) %>% 
+  dplyr::mutate(fraction_total_cost_ranked = if_else(!is.na(updated_fraction_total_cost), updated_fraction_total_cost, fraction_total_cost_ranked),
+                fraction_total_cost_rf = if_else(!is.na(updated_fraction_total_cost), updated_fraction_total_cost, fraction_total_cost_rf)) %>% 
+  dplyr::select(-updated_fraction_total_cost) %>% 
+  left_join(uk_frac_tc, by = c("year", "flag")) %>% 
+  dplyr::mutate(fraction_total_cost_ranked = if_else(!is.na(updated_fraction_total_cost), updated_fraction_total_cost, fraction_total_cost_ranked),
+                fraction_total_cost_rf = if_else(!is.na(updated_fraction_total_cost), updated_fraction_total_cost, fraction_total_cost_rf)) %>% 
+  dplyr::select(-updated_fraction_total_cost)
+```
+
+
 ## Calculate Total Costs
 
 ```{r calc-total-costs, message=F, warning=F}
-total_costs <- frac_total_cost_gf %>%
+total_costs <- frac_total_cost_gf_updated %>%
   dplyr::mutate(total_cost_low_ranked = (total_fuel_cost_with_gaps_low + total_labor_cost_ranked) / fraction_total_cost_ranked,
                 total_cost_high_ranked = (total_fuel_cost_with_gaps_high + total_labor_cost_ranked) / fraction_total_cost_ranked,
                 total_cost_low_rf = (total_fuel_cost_with_gaps_low + total_labor_cost_rf) / fraction_total_cost_rf,
