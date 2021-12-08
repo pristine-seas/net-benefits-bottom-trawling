@@ -1,0 +1,307 @@
+---
+title: "Fuel Cost"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+library(lubridate)
+library(kableExtra)
+library(bigrquery)
+
+source(here::here("common.R"))
+
+# Setup BQ connections
+bq_auth(email = "saraorofino@ucsb.edu")
+
+# Read in Gavin's fuel data
+fuel_gavin <- read_csv("/Volumes/GoogleDrive/Shared drives/emLab/Projects/current-projects/clean-seafood/project-materials/track-3-olivier/processed-data/fuel_prices.csv") 
+
+# Read in Juan's fuel data 
+fuel_juan <- read_csv(file.path(emLab_project_dir, "/data/01_raw/mdo_daily_fuel_prices.csv"))
+```
+
+# Compare Fuel Prices
+
+We don't have access anymore to MDO fuel prices from the Bunker Index. Here we compare the MDO fuel prices from 2013 - 2016 from the High Seas project to the four bunker price indices Gavin downloaded for the clean seafood project (MGO, IFO180, IFO380, and the Composite index).   
+
+```{r fuel-comparison, message=F, warning=F}
+# Transform MDO to match the other data
+fuel_mdo <- fuel_juan %>% 
+  dplyr::mutate(fuel_type = 'mdo') %>% 
+  dplyr::select(date, price_usd_mt = price, fuel_type)
+
+# Join fuel types for 2013-2016
+fuels_comp <- fuel_gavin %>% 
+  dplyr::filter(date >= '2013-01-01' & date <= '2016-12-31') %>% 
+  dplyr::select(date, price_usd_mt, fuel_type) %>% 
+  bind_rows(fuel_mdo)
+
+# Date vs. Price
+price_plot <- ggplot() +
+  geom_line(data = fuels_comp,
+            aes(x=date, y=price_usd_mt, group = fuel_type, color = fuel_type)) + 
+  scale_x_date(expand = c(0,0), 
+               date_breaks = "1 years",
+               date_labels = "%Y") + 
+  scale_y_continuous(expand = c(0,0), 
+                     limits = c(150, 1200),
+                     breaks = seq(300, 1200, by=300)) + 
+  scale_colour_brewer(palette = "Set1") + 
+  labs(x = "Date", 
+       y = "Fuel Price (USD / metric ton)",
+       title = "Fuel Price Comparison 2013-2016",
+       color = "Fuel Type") + 
+  theme_bw()
+
+price_plot
+```
+
+While the MGO prices are higher than MDO, given that most vessels either use MGO or MDO (and it's hard to disentangle which fraction of the fishing fleet uses MDO vs. MGO), we'll continue the analysis using the MGO prices. 
+
+```{r save-mgo-data, message=F, warning=F}
+# Save average MGO price per year 2016-2019
+mgo_fuel_price <- fuel_gavin %>% 
+  dplyr::filter(fuel_type == 'mgo' & date >= '2016-01-01') %>% 
+  dplyr::mutate(year = year(date)) %>% 
+  group_by(year) %>% 
+  summarize(price_usd_mt = round(mean(price_usd_mt), 2))
+
+# Save to project folder
+write_csv(mgo_fuel_price, file.path(emLab_project_dir, "/data/02_processed/mgo_fuel_prices_2016_2019.csv"))
+
+# Write table to Bigquery for fuel cost calculation
+bq_table(project = "emlab-gcp", dataset = "trawling_economics", table = "mgo_fuel_prices") %>% 
+  bq_table_upload(fields = mgo_fuel_price, values = mgo_fuel_price)
+```
+
+
+# Calculate Fuel Consumption and Fuel Cost
+
+Fuel consumption (C) is estimated the same way as Sala et al. 2018 following the European Environmental Agency's (EEA) methodology for estimating emissions fromm the shipping industry. The general formula to estimate fuel consumption (C) for each vessel (i) at AIS position (j) is:  
+
+$C_{i,j}~=~P_{i}~x~SFC_{i}~x~LF_{i,j}$ 
+
+where $P$ is the engine power (in kilowatts), $SFC$ is the specific fuel consumption (in grams per kilowatt-hour), and $LF$ (in percentage) is the load factor, representing the engine loading relative to its maximum continuous rate. This gives the fuel consumption in grams per hour. To get the total fuel consumption in tons, we also multiply the fuel consumption at each position by the time spent in that position (in hours) and convert grams to tons. Fuel consumption is calculated for both the main and auxillary engines. 
+
+To get total fuel cost, multiply the fuel consumption (in tons) by the global annual average price of fuel (USD / ton). The current fuel price data does not include prices for 2020, so the fuel cost for all vessels in 2020 will be `NULL`. This will be amended if the Sea Around Us subsidy data goes through 2020.    
+
+```{r sql-fuel-cost, eval=F}
+sql_fuel_cost <- "#StandardSQL
+
+WITH 
+
+  #########################
+  # Select all vessels characteristics
+  
+  vessels AS (
+    SELECT 
+      *
+    FROM 
+      `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+  ),
+  
+  #########################
+  # Annual avg. fuel prices 
+  
+  fuel_price AS (
+    SELECT
+      CAST(year AS INT64) AS year,
+      price_usd_mt
+    FROM
+      `emlab-gcp.trawling_economics.mgo_fuel_prices`
+  ),
+  
+  #########################
+  # AIS gaps by vessel-year 
+  
+  ais_gaps AS (
+    SELECT
+      ssvid,
+      year,
+      adjusted_gap_hours AS gap_hours,
+      adjusted_gap_days As gap_days
+    FROM
+      `emlab-gcp.trawling_economics.adjusted_ais_gaps_by_vessel_year`
+  ),
+
+  #########################
+  # Calculate load factor for 
+  # all AIS positions
+  
+  load_factors AS ( 
+    SELECT 
+      *,
+      CASE
+      WHEN nnet_score = 1
+      THEN 0.75
+      ELSE 0.9*((POW(implied_speed_knots/design_speed_knots, 3) + 0.285)/1.285)
+      END 
+      AS main_load_factor,
+      IF(nnet_score = 1, .5, .3) AS aux_load_factor
+    FROM (
+      SELECT
+        ssvid,
+        EXTRACT(date FROM timestamp) AS date,
+        year,
+        lat,
+        lon,
+        hours,
+        nnet_score,
+        speed_knots,
+        implied_speed_knots,
+        design_speed_knots,
+        engine_power_kw, 
+        aux_engine_power_kw,
+        main_sfc,
+        main_sfc_low,
+        aux_sfc
+      FROM
+        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+      JOIN vessels 
+      USING (ssvid, year)
+    )
+  ),
+
+  #########################
+  # Estimate fuel consumption and cost 
+  # by vessel-year from all AIS positions
+
+  fuel_cost AS (
+    SELECT
+      ssvid,
+      year,
+      gap_hours,
+      gap_days,
+      COUNT(DISTINCT date) AS days,
+      COUNT(DISTINCT IF(nnet_score = 1, date, NULL)) AS fishing_days,
+      SUM(aux_fuel_consumption) AS aux_fuel_consumption,
+      SUM(main_fuel_consumption_low) AS main_fuel_consumption_low,
+      SUM(main_fuel_consumption_low + aux_fuel_consumption) AS total_fuel_consumption_low,
+      SUM(main_fuel_consumption_low + aux_fuel_consumption) + (gap_hours*(SUM(main_fuel_consumption_low + aux_fuel_consumption)/SUM(hours))) AS total_fuel_consumption_with_gaps_low,
+      SUM(main_fuel_consumption_low + aux_fuel_consumption)/SUM(hours) AS avg_fuel_consumption_per_hour_low,
+      
+      SUM(main_fuel_consumption_high) AS main_fuel_consumption_high,
+      SUM(main_fuel_consumption_high + aux_fuel_consumption) AS total_fuel_consumption_high,
+      SUM(main_fuel_consumption_high + aux_fuel_consumption) + (gap_hours*(SUM(main_fuel_consumption_high + aux_fuel_consumption)/SUM(hours))) AS total_fuel_consumption_with_gaps_high,
+      SUM(main_fuel_consumption_high + aux_fuel_consumption)/SUM(hours) AS avg_fuel_consumption_per_hour_high,
+      
+      SUM(aux_fuel_cost) AS aux_fuel_cost,
+      SUM(main_fuel_cost_low) AS main_fuel_cost_low,
+      SUM(main_fuel_cost_low + aux_fuel_cost) AS total_fuel_cost_low,
+      SUM(main_fuel_cost_low + aux_fuel_cost)/COUNT(DISTINCT date) AS fuel_cost_per_day_low,
+      SUM(main_fuel_cost_low + aux_fuel_cost)/SUM(hours) AS avg_fuel_cost_per_hour_low,
+      SUM(main_fuel_cost_low + aux_fuel_cost) + (gap_hours*(SUM(main_fuel_cost_low + aux_fuel_cost)/SUM(hours))) AS total_fuel_cost_with_gaps_low,
+      
+      SUM(main_fuel_cost_high) AS main_fuel_cost_high,
+      SUM(main_fuel_cost_high + aux_fuel_cost) AS total_fuel_cost_high,
+      SUM(main_fuel_cost_high + aux_fuel_cost)/COUNT(DISTINCT date) AS fuel_cost_per_day_high,
+      SUM(main_fuel_cost_high + aux_fuel_cost)/SUM(hours) AS avg_fuel_cost_per_hour_high,
+      SUM(main_fuel_cost_high + aux_fuel_cost) + (gap_hours*(SUM(main_fuel_cost_high + aux_fuel_cost)/SUM(hours))) AS total_fuel_cost_with_gaps_high
+    FROM (
+      SELECT
+        ssvid,
+        date,
+        year,
+        lat,
+        lon,
+        nnet_score,
+        hours,
+        IF(gap_hours IS NULL, 0, gap_hours) AS gap_hours,
+        IF(gap_days IS NULL, 0, gap_days) AS gap_days,
+        hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_consumption_low,
+        price_usd_mt * hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_cost_low,
+        hours * main_load_factor * main_sfc * engine_power_kw / 1000000 AS main_fuel_consumption_high,
+        price_usd_mt * hours * main_load_factor * main_sfc * engine_power_kw / 1000000 AS main_fuel_cost_high,
+        hours * aux_load_factor * aux_sfc * aux_engine_power_kw / 1000000 AS aux_fuel_consumption,
+        price_usd_mt * hours * aux_load_factor * aux_sfc * aux_engine_power_kw / 1000000 AS aux_fuel_cost,
+      FROM (
+        SELECT
+          *
+        FROM
+          load_factors
+        LEFT JOIN fuel_price 
+        USING (year)
+        FULL JOIN ais_gaps 
+        USING(ssvid, year)
+      )
+    )
+    GROUP BY 
+      ssvid,
+      year,
+      gap_hours,
+      gap_days
+  )
+  
+  #########################
+  
+  SELECT * FROM fuel_cost"
+```
+
+
+```{r save-fuel-cost-to-bigquery, eval=F}
+options(scipen = 20)
+
+fuel_cost <- bq_project_query("emlab-gcp", 
+                 sql_fuel_cost) %>% 
+  bq_table_download(n_max = Inf)
+```
+
+
+## Gap Fill Fuel Costs
+
+```{r gf-fuel-costs, message=F, warning=F}
+# Find where estimates are missing
+fuel_cost_na <- fuel_cost %>% 
+  dplyr::filter(is.na(total_fuel_cost_low) | is.na(total_fuel_cost_high)) %>% 
+  dplyr::filter(year != 2020, # No fuel price for 2020 so these are all NA
+                days != 0 | gap_days != 0) # Cant calculate costs if days and gap days are both 0
+```
+
+
+
+## Convert Costs to 2019 USD 
+
+Bring all fuel costs for each vessel-year to 2019 USD. Inflation rates are based on the CPI using the formula $CPI_{2019}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://data.bls.gov/pdq/SurveyOutputServlet). 
+
+```{r convert-2019-usd, message=F, warning=F}
+# inflation rates 2016-2019
+rates <- data.frame(year = c(2016:2019),
+                    infl_rate = c(1.0652, 1.0430, 1.0181, 1))
+
+# Convert to 2019 USD
+fuel_cost_2019_usd <- fuel_cost %>% 
+  left_join(rates, by = "year") %>% 
+  dplyr::mutate_at(vars(aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low, fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, total_fuel_cost_with_gaps_low,
+                        main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high), funs(. * infl_rate))
+
+# For now exclude the 17 vessel-years that have NA costs
+fuel_costs_filtered <- fuel_cost_2019_usd %>% 
+  dplyr::filter(days != 0 | gap_days != 0) %>% 
+  dplyr::mutate(keep = case_when(is.na(total_fuel_cost_low) & year == 2020 ~ "yes",
+                                 is.na(total_fuel_cost_low) & year != 2020 ~ "no",
+                                 TRUE ~ "yes")) %>% 
+  dplyr::filter(keep == "yes") %>% 
+  dplyr::select(-keep, -infl_rate)
+```
+
+All fuel cost estimates are missing for 2020 since there is no fuel price for 2020. If SAU has data for 2020 then we can estimate an MGO fuel price and calculate fuel costs. The other missing costs are for 17 vessels (7 in 2016, 1 in 2017, 2 in 2018, and 7 in 2019) that have gap hour estimates but no active AIS positions. For now we exclude these 17 vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
+
+```{r save-to-csv, message=F, warning=F}
+# Save to project drive
+write_csv(fuel_costs_filtered, file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2019usd.csv"))
+```
+
+
+
