@@ -738,4 +738,63 @@ save_maps(plot_name = map_2018_all,
            file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2018_tenthdegree.png"))
 ```
 
+## All years
+
+```{r combine-effort, message=F, warning=F}
+# Combine annual effort by flag and grid cell 
+all_effort <- country_effort_2016 %>% 
+  bind_rows(country_effort_2017) %>% 
+  bind_rows(country_effort_2018) %>% 
+  group_by(flag, lat_bin, lon_bin) %>% 
+  summarize(total_country_effort_kwh = sum(country_effort_kwh)) %>% 
+  ungroup()
+
+# Try one more aggregate map first 
+map_effort_all_years <- basemap + 
+  geom_tile(data = all_effort, aes(x = lon_bin, y = lat_bin, fill = total_country_effort_kwh)) +  
+  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
+                       labels = scales::comma,
+                       oob = scales::squish) + 
+  labs(fill = "Total Fishing Effort (kwh)",
+       title = "Fishing Effort 2016-2018") + 
+  theme_gfw_map(theme = "dark")
+
+# Save map 
+save_maps(plot_name = map_effort_all_years,
+          file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2016_2018_tenthdegree.png"))
+```
+
 ## By Country
+
+```{r make-save-maps-by-country, message=F, warning=F}
+# List of countries
+flag_list <- all_effort %>% 
+  dplyr::select(flag) %>% 
+  distinct() %>% 
+  .$flag
+
+# Make and save an effort map for each country
+for(i in flag_list){
+  
+  flag_state <- i
+  
+  # Filter effort 
+  country_effort <- all_effort %>% 
+    dplyr::filter(flag == flag_state)
+  
+  # Make map 
+  country_map <- basemap + 
+  geom_tile(data = country_effort, aes(x = lon_bin, y = lat_bin, fill = total_country_effort_kwh)) +  
+  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
+                       labels = scales::comma,
+                       oob = scales::squish) + 
+  labs(fill = "Total Fishing Effort (kwh)",
+       title = paste(flag_state, "Fishing Effort 2016-2018", sep = " ")) + 
+  theme_gfw_map(theme = "dark") 
+  
+  # Save map 
+  save_maps(plot_name = country_map,
+            file_name = file.path(here::here(), "saved-plots/gfw-effort/", paste0("effort_map_", flag_state, "_tenthdegree.png")))
+}
+```
+
