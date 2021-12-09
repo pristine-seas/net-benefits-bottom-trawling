@@ -717,8 +717,8 @@ vessels_2018 <- vessels_of_interest %>%
 # Group by country - scale up to 1 degree 
 country_effort_2018 <- gfw_effort_18 %>% 
   left_join(vessels_2018, by = "ssvid") %>% 
-  dplyr::mutate(lat_bin = floor(lat_bin * 1) / 1,
-                lon_bin = floor(lon_bin * 1) / 1) %>% 
+  dplyr::mutate(lat_bin = floor(lat_bin * 10) / 10,
+                lon_bin = floor(lon_bin * 10) / 10) %>%
   group_by(flag, lat_bin, lon_bin) %>% 
   summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
   dplyr::filter(country_effort_kwh > 0)
@@ -733,7 +733,9 @@ map_2018_all <- basemap +
        title = "Fishing Effort 2018") + 
   theme_gfw_map(theme = "dark")
 
-map_2018_all
+# Save map 
+save_maps(plot_name = map_2018_all,
+           file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2018_tenthdegree.png"))
 ```
 
 ## By Country
