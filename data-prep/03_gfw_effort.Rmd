@@ -17,9 +17,12 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
+library(fishwatchr)
 library(DBI)
 library(bigrquery)
 library(kableExtra)
+library(rnaturalearth)
+library(rnaturalearthdata)
 
 source(here::here("common.R"))
 
@@ -559,5 +562,178 @@ kable(revised_by_flag,
   kable_classic_2() 
 ```
 
+# Effort Maps 
+
+```{r basemap, message=F, warning=F}
+# Vessel list 
+vessels_of_interest <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_byyear.rds"))
+
+# Load world map 
+world <- ne_countries(scale = "medium", returnclass = "sf")
+
+# Map 
+basemap <- ggplot() +
+  geom_sf(data = world,
+          fill = fishwatchr::gfw_palettes$map_country_dark[1],
+          color = fishwatchr::gfw_palettes$map_country_dark[2]) + 
+  coord_sf(xlim = c(-180, 180), ylim = c(-65.00, 85.00), expand = T)
+```
+
+## Annual Aggregate Effort Maps
+
+## 2016 
+
+```{r sql-effort-2016, message=F, warning=F}
+# Query effort for 2016
+sql_effort16 <- "#StandardSQL
+
+  SELECT
+    ssvid,
+    year,
+    lat_bin,
+    lon_bin,
+    fishing_effort_kwh
+ FROM
+   `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+ WHERE
+   year = 2016"
+
+gfw_effort_16 <- bq_project_query("emlab-gcp", sql_effort16) %>% 
+  bq_table_download(n_max = Inf)
+```
+
+```{r effort-map-2016, message=F, warning=F}
+# ssvid/flag for 2016
+vessels_2016 <- vessels_of_interest %>% 
+  dplyr::filter(year == 2016) %>% 
+  dplyr::select(ssvid, flag) %>% 
+  distinct()
+
+# Group by country - scale up to 0.1 degrees 
+country_effort_2016 <- gfw_effort_16 %>% 
+  left_join(vessels_2016, by = "ssvid") %>% 
+  dplyr::mutate(lat_bin = floor(lat_bin * 10) / 10,
+                lon_bin = floor(lon_bin * 10) / 10) %>%
+  group_by(flag, lat_bin, lon_bin) %>% 
+  summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
+  dplyr::filter(country_effort_kwh > 0)
+
+# Map effort 
+map_2016_all <- basemap + 
+  geom_tile(data = country_effort_2016, aes(x = lon_bin, y = lat_bin, fill = country_effort_kwh)) +  
+  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
+                       labels = scales::comma,
+                       oob = scales::squish) + 
+  labs(fill = "Total Fishing Effort (kwh)",
+       title = "Fishing Effort 2016") + 
+  theme_gfw_map(theme = "dark")
+
+# Save map 
+save_maps(plot_name = map_2016_all,
+           file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2016_tenthdegree.png"))
+```
 
 
+## 2017
+
+```{r sql-effort-2017, message=F, warning=F}
+# Query effort for 2017
+sql_effort17 <- "#StandardSQL
+
+  SELECT
+    ssvid,
+    year,
+    lat_bin,
+    lon_bin,
+    fishing_effort_kwh
+ FROM
+   `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+ WHERE
+   year = 2017"
+
+gfw_effort_17 <- bq_project_query("emlab-gcp", sql_effort17) %>% 
+  bq_table_download(n_max = Inf)
+```
+
+```{r effort-map-2017, message=F, warning=F}
+# ssvid/flag for 2017
+vessels_2017 <- vessels_of_interest %>% 
+  dplyr::filter(year == 2017) %>% 
+  dplyr::select(ssvid, flag) %>% 
+  distinct()
+
+# Group by country - scale up to 1 degree 
+country_effort_2017 <- gfw_effort_17 %>% 
+  left_join(vessels_2017, by = "ssvid") %>% 
+  dplyr::mutate(lat_bin = floor(lat_bin * 10) / 10,
+                lon_bin = floor(lon_bin * 10) / 10) %>%
+  group_by(flag, lat_bin, lon_bin) %>% 
+  summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
+  dplyr::filter(country_effort_kwh > 0)
+
+# Map effort 
+map_2017_all <- basemap + 
+  geom_tile(data = country_effort_2017, aes(x = lon_bin, y = lat_bin, fill = country_effort_kwh)) +  
+  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
+                       labels = scales::comma,
+                       oob = scales::squish) + 
+  labs(fill = "Total Fishing Effort (kwh)",
+       title = "Fishing Effort 2017") + 
+  theme_gfw_map(theme = "dark")
+
+# Save map 
+save_maps(plot_name = map_2017_all,
+           file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2017_tenthdegree.png"))
+```
+
+## 2018
+
+```{r sql-effort-2018, message=F, warning=F}
+# Query effort for 2018
+sql_effort18 <- "#StandardSQL
+
+  SELECT
+    ssvid,
+    year,
+    lat_bin,
+    lon_bin,
+    fishing_effort_kwh
+ FROM
+   `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+ WHERE
+   year = 2018"
+
+gfw_effort_18 <- bq_project_query("emlab-gcp", sql_effort18) %>% 
+  bq_table_download(n_max = Inf)
+```
+
+```{r effort-map-2018, message=F, warning=F}
+# ssvid/flag for 2018
+vessels_2018 <- vessels_of_interest %>% 
+  dplyr::filter(year == 2018) %>% 
+  dplyr::select(ssvid, flag) %>% 
+  distinct()
+
+# Group by country - scale up to 1 degree 
+country_effort_2018 <- gfw_effort_18 %>% 
+  left_join(vessels_2018, by = "ssvid") %>% 
+  dplyr::mutate(lat_bin = floor(lat_bin * 1) / 1,
+                lon_bin = floor(lon_bin * 1) / 1) %>% 
+  group_by(flag, lat_bin, lon_bin) %>% 
+  summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
+  dplyr::filter(country_effort_kwh > 0)
+
+# Map effort 
+map_2018_all <- basemap + 
+  geom_tile(data = country_effort_2018, aes(x = lon_bin, y = lat_bin, fill = country_effort_kwh)) +  
+  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
+                       labels = scales::comma,
+                       oob = scales::squish) + 
+  labs(fill = "Total Fishing Effort (kwh)",
+       title = "Fishing Effort 2018") + 
+  theme_gfw_map(theme = "dark")
+
+map_2018_all
+```
+
+## By Country
