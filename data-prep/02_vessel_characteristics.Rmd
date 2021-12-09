@@ -236,6 +236,22 @@ trawlers_adjusted <- trawlers %>%
 gear_dist <- trawlers_adjusted %>% 
   group_by(gear_group) %>% 
   summarize(n_ssvid = n_distinct(ssvid))
+
+# Vessel years 2016-2018
+trawler_vessel_years <- trawlers_adjusted %>% 
+  dplyr::filter(year < 2019) %>% 
+  dplyr::select(ssvid, year)
+
+# Check unique MMSI (updated years only 2016-2018)
+unique_mmsi_trawlers <- trawlers_adjusted %>% 
+  dplyr::filter(year < 2019) %>% 
+  dplyr::select(ssvid,flag) %>% 
+  distinct()
+
+# Count mmsi by flag (updated years only 2016-2018)
+trawlers_by_flag <- unique_mmsi_trawlers %>% 
+  group_by(flag) %>% 
+  summarize(n_vessels = n())
 ```
 
 
@@ -271,7 +287,9 @@ trawling_activity <- trawlers_adjusted %>%
 # Unique vessel-years 
 trawling_europe <- trawling_activity %>% 
   dplyr::select(ssvid, year, prop_fishing_europe) %>% 
-  distinct()
+  distinct() %>% 
+  # Updated years 2016-2018
+  dplyr::filter(year < 2019)
 
 # Compute the proportion vessels at different inclusion rules 
 inclusion_rule <- seq(0.5, 1, by = 0.05)
@@ -323,7 +341,9 @@ most_fished <- noneuropean_fishing %>%
   arrange(-total_fishing_hours) 
 ```
 
-Based on the results I'll use a 95% inclusion rule, the analysis will include European flagged vessels that fish at least 95% of the time in European waters.   
+The 10 most fished areas outside of Europe include the high seas, Senegal, Gambia, Guinea-Bissau, Mauritania, Western Sahara, Canada, Angola, and Iceland. 
+
+Based on the results I'll use a 95% inclusion rule, the analysis will include European flagged vessels that fish at least 95% of the time in European waters. This includes 79% of all vessel-years and 97% of all unique vessels flagged to European countries from 2016-2018.    
 
 ```{r finalize-vessels-of-interest}
 # List of ssvids/years for vessels meeting the inclusion rule 
@@ -342,6 +362,23 @@ bq_vessels <- vessels_of_interest %>%
   dplyr::select(ssvid, year) %>% 
   arrange(ssvid, year)
 
+### Updated counts using only 2016-2018
+# vessel-years 
+included_vessel_years_16_18 <- ssvids_to_include %>% 
+  dplyr::filter(year < 2019)
+
+# Unique mmsi
+unique_mmsi_16_18 <- included_vessel_years_16_18 %>% 
+  dplyr::select(ssvid) %>% 
+  distinct()
+
+# mmsi by flag 
+mmsi_by_flag_included <- vessels_of_interest %>% 
+  dplyr::filter(year < 2019) %>% 
+  dplyr::select(ssvid, flag) %>% 
+  distinct() %>% 
+  group_by(flag) %>% 
+  summarize(n_vessels = n())
 ```
 
 ```{r save-vessels-of-interest, eval=F}
@@ -353,6 +390,32 @@ options(scipen = 20)
 bq_table(project = "emlab-gcp", table = "vessel_ssvid_byyear", dataset = "trawling_economics") %>%
   bq_table_upload(fields = bq_vessels, values = bq_vessels)
 ```
+
+# Compare Included vs. Excluded Vessels 
+
+```{r compare-vessel-numbers, message=F, warning=F}
+# Vessels not included in the study (vessel-years 2016-2018)
+vessel_years_not_included <- setdiff(trawler_vessel_years, included_vessel_years_16_18)
+
+# Save for later
+write_rds(vessel_years_not_included, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_notincluded_byyear.rds"))
+
+# Table comparing the number of vessels per flag total vs. included 
+vessel_flags <- trawlers_by_flag %>% 
+  dplyr::rename(total_trawlers = n_vessels) %>% 
+  left_join(mmsi_by_flag_included, by = "flag") %>% 
+  dplyr::rename(included_trawlers = n_vessels) %>% 
+  dplyr::mutate(percent_included = round((included_trawlers / total_trawlers) * 100, 2)) %>% 
+  dplyr::select(flag, included_trawlers, total_trawlers, percent_included)
+
+vessel_comparison_table <- basic_table_html(input_data = vessel_flags,
+                                            column_names = c("Flag", "Number of Trawlers Included", "Total Number of Trawlers", "Percent of Trawlers Included"),
+                                            fig_caption = "")
+
+save_table(table_name = vessel_comparison_table,
+           file_name = here::here("saved-plots/vessel-characteristics/vessel_comparison_table.png"))
+```
+
 
 # Initial Characteristics 
 
