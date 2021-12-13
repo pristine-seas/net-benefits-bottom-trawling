@@ -574,8 +574,8 @@ world <- ne_countries(scale = "medium", returnclass = "sf")
 # Map 
 basemap <- ggplot() +
   geom_sf(data = world,
-          fill = fishwatchr::gfw_palettes$map_country_dark[1],
-          color = fishwatchr::gfw_palettes$map_country_dark[2]) + 
+          fill = fishwatchr::gfw_palettes$map_country_light[1],
+          color = fishwatchr::gfw_palettes$map_country_light[2]) + 
   coord_sf(xlim = c(-180, 180), ylim = c(-65.00, 85.00), expand = T)
 ```
 
@@ -600,9 +600,14 @@ sql_effort16 <- "#StandardSQL
 
 gfw_effort_16 <- bq_project_query("emlab-gcp", sql_effort16) %>% 
   bq_table_download(n_max = Inf)
+
+# Save to int folder for future reference
+write_rds(gfw_effort_16, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2016.rds"))
 ```
 
 ```{r effort-map-2016, message=F, warning=F}
+gfw_effort_16 <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2016.rds"))
+
 # ssvid/flag for 2016
 vessels_2016 <- vessels_of_interest %>% 
   dplyr::filter(year == 2016) %>% 
@@ -616,17 +621,28 @@ country_effort_2016 <- gfw_effort_16 %>%
                 lon_bin = floor(lon_bin * 10) / 10) %>%
   group_by(flag, lat_bin, lon_bin) %>% 
   summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
+  ungroup() %>% 
   dplyr::filter(country_effort_kwh > 0)
+
+# Total aggregate effort 2016
+agg_effort_2016 <- country_effort_2016 %>% 
+  group_by(lat_bin, lon_bin) %>% 
+  summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
+  ungroup() %>% 
+  mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
+         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
 
 # Map effort 
 map_2016_all <- basemap + 
-  geom_tile(data = country_effort_2016, aes(x = lon_bin, y = lat_bin, fill = country_effort_kwh)) +  
-  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
-                       labels = scales::comma,
-                       oob = scales::squish) + 
-  labs(fill = "Total Fishing Effort (kwh)",
-       title = "Fishing Effort 2016") + 
-  theme_gfw_map(theme = "dark")
+  geom_tile(data = agg_effort_2016, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
+  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
+                              trans = "log", 
+                              breaks = c(10,30,100, 300,1000),
+                              labels = c("<10","30","100", "300",">1,000"),
+                              oob = scales::squish,
+                              direction = -1) + 
+  labs(title = "Fishing Effort 2016") + 
+  theme_gfw_map(theme = "light")
 
 # Save map 
 save_maps(plot_name = map_2016_all,
@@ -653,9 +669,14 @@ sql_effort17 <- "#StandardSQL
 
 gfw_effort_17 <- bq_project_query("emlab-gcp", sql_effort17) %>% 
   bq_table_download(n_max = Inf)
+
+# Save to int folder for future reference
+write_rds(gfw_effort_17, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2017.rds"))
 ```
 
 ```{r effort-map-2017, message=F, warning=F}
+gfw_effort_17 <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2017.rds"))
+
 # ssvid/flag for 2017
 vessels_2017 <- vessels_of_interest %>% 
   dplyr::filter(year == 2017) %>% 
@@ -669,17 +690,28 @@ country_effort_2017 <- gfw_effort_17 %>%
                 lon_bin = floor(lon_bin * 10) / 10) %>%
   group_by(flag, lat_bin, lon_bin) %>% 
   summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
+  ungroup() %>% 
   dplyr::filter(country_effort_kwh > 0)
+
+# Total aggregate effort 2017
+agg_effort_2017 <- country_effort_2017 %>% 
+  group_by(lat_bin, lon_bin) %>% 
+  summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
+  ungroup() %>% 
+  mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
+         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
 
 # Map effort 
 map_2017_all <- basemap + 
-  geom_tile(data = country_effort_2017, aes(x = lon_bin, y = lat_bin, fill = country_effort_kwh)) +  
-  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
-                       labels = scales::comma,
-                       oob = scales::squish) + 
-  labs(fill = "Total Fishing Effort (kwh)",
-       title = "Fishing Effort 2017") + 
-  theme_gfw_map(theme = "dark")
+  geom_tile(data = agg_effort_2017, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
+  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
+                              trans = "log", 
+                              breaks = c(10,30,100, 300,1000),
+                              labels = c("<10","30","100", "300",">1,000"),
+                              oob = scales::squish,
+                              direction = -1) + 
+  labs(title = "Fishing Effort 2017") + 
+  theme_gfw_map(theme = "light")
 
 # Save map 
 save_maps(plot_name = map_2017_all,
@@ -705,9 +737,14 @@ sql_effort18 <- "#StandardSQL
 
 gfw_effort_18 <- bq_project_query("emlab-gcp", sql_effort18) %>% 
   bq_table_download(n_max = Inf)
+
+# Save to int folder for future reference
+write_rds(gfw_effort_18, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2018.rds"))
 ```
 
 ```{r effort-map-2018, message=F, warning=F}
+gfw_effort_18 <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2018.rds"))
+
 # ssvid/flag for 2018
 vessels_2018 <- vessels_of_interest %>% 
   dplyr::filter(year == 2018) %>% 
@@ -721,17 +758,28 @@ country_effort_2018 <- gfw_effort_18 %>%
                 lon_bin = floor(lon_bin * 10) / 10) %>%
   group_by(flag, lat_bin, lon_bin) %>% 
   summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
+  ungroup() %>% 
   dplyr::filter(country_effort_kwh > 0)
+
+# Total aggregate effort 2018
+agg_effort_2018 <- country_effort_2018 %>% 
+  group_by(lat_bin, lon_bin) %>% 
+  summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
+  ungroup() %>% 
+  mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
+         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
 
 # Map effort 
 map_2018_all <- basemap + 
-  geom_tile(data = country_effort_2018, aes(x = lon_bin, y = lat_bin, fill = country_effort_kwh)) +  
-  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
-                       labels = scales::comma,
-                       oob = scales::squish) + 
-  labs(fill = "Total Fishing Effort (kwh)",
-       title = "Fishing Effort 2018") + 
-  theme_gfw_map(theme = "dark")
+  geom_tile(data = agg_effort_2018, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
+  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
+                              trans = "log", 
+                              breaks = c(10,30,100, 300,1000),
+                              labels = c("<10","30","100", "300",">1,000"),
+                              oob = scales::squish,
+                              direction = -1) + 
+  labs(title = "Fishing Effort 2018") + 
+  theme_gfw_map(theme = "light")
 
 # Save map 
 save_maps(plot_name = map_2018_all,
@@ -742,22 +790,30 @@ save_maps(plot_name = map_2018_all,
 
 ```{r combine-effort, message=F, warning=F}
 # Combine annual effort by flag and grid cell 
-all_effort <- country_effort_2016 %>% 
+all_effort_by_country <- country_effort_2016 %>% 
   bind_rows(country_effort_2017) %>% 
   bind_rows(country_effort_2018) %>% 
   group_by(flag, lat_bin, lon_bin) %>% 
-  summarize(total_country_effort_kwh = sum(country_effort_kwh)) %>% 
-  ungroup()
+  summarize(total_country_effort_thousand_kwh = sum(country_effort_kwh) /1000) %>% 
+  ungroup() 
 
-# Try one more aggregate map first 
+# Aggregate map 
+agg_effort <- all_effort_by_country %>% 
+  group_by(lat_bin, lon_bin) %>% 
+  summarize(total_effort_kwh = sum(total_country_effort_thousand_kwh)) %>% 
+  ungroup() %>% 
+  mutate(total_effort_kwh = ifelse(total_effort_kwh > 5000, 5000, total_effort_kwh),
+         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
+  
 map_effort_all_years <- basemap + 
-  geom_tile(data = all_effort, aes(x = lon_bin, y = lat_bin, fill = total_country_effort_kwh)) +  
-  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
-                       labels = scales::comma,
-                       oob = scales::squish) + 
-  labs(fill = "Total Fishing Effort (kwh)",
-       title = "Fishing Effort 2016-2018") + 
-  theme_gfw_map(theme = "dark")
+  geom_tile(data = agg_effort, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
+  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
+                              trans = "log", 
+                              breaks = c(10,30,100, 300,1000, 5000),
+                              labels = c("<10","30","100", "300","1,000", ">5,000"),
+                              oob = scales::squish,
+                              direction = -1) + 
+  theme_gfw_map(theme = "light")
 
 # Save map 
 save_maps(plot_name = map_effort_all_years,
@@ -780,17 +836,21 @@ for(i in flag_list){
   
   # Filter effort 
   country_effort <- all_effort %>% 
-    dplyr::filter(flag == flag_state)
+    dplyr::filter(flag == flag_state) %>% 
+    dplyr::mutate(total_country_effort_thousand_kwh = ifelse(total_country_effort_thousand_kwh > 3000, 3000, total_country_effort_thousand_kwh),
+                  total_country_effort_thousand_kwh = ifelse(total_country_effort_thousand_kwh < 10, 10, total_country_effort_thousand_kwh)) 
   
   # Make map 
   country_map <- basemap + 
-  geom_tile(data = country_effort, aes(x = lon_bin, y = lat_bin, fill = total_country_effort_kwh)) +  
-  scale_fill_gradientn(colors = gfw_palette("map_effort_dark"),
-                       labels = scales::comma,
-                       oob = scales::squish) + 
-  labs(fill = "Total Fishing Effort (kwh)",
-       title = paste(flag_state, "Fishing Effort 2016-2018", sep = " ")) + 
-  theme_gfw_map(theme = "dark") 
+  geom_tile(data = country_effort, aes(x = lon_bin, y = lat_bin, fill = total_country_effort_thousand_kwh)) +  
+    viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
+                                trans = "log", 
+                                breaks = c(10,30,100, 300,1000, 3000),
+                                labels = c("<10","30","100", "300","1,000", ">3,000"),
+                                oob = scales::squish,
+                                direction = -1) + 
+  labs(title = paste(flag_state, "Fishing Effort 2016-2018", sep = " ")) + 
+  theme_gfw_map(theme = "light") 
   
   # Save map 
   save_maps(plot_name = country_map,
