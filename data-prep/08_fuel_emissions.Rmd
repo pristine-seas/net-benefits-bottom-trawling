@@ -20,7 +20,7 @@ library(tidyverse)
 source(here::here("common.R"))
 
 # Total Costs 
-total_costs <- read_csv(file.path(emLab_project_dir, "data/vessel_year_costs_2019usd.csv"))
+total_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2019usd.csv"))
 ```
 
 
@@ -52,7 +52,7 @@ Summary of emissions by year and emissions by flag.
 
 ```{r emissions-summary, message=F, warning=F}
 sum_by_year <- emissions %>% 
-  dplyr::filter(year != 2020) %>% 
+  dplyr::filter(year < 2019) %>% 
   group_by(year) %>% 
   summarize(total_emissions_low = sum(emissions_low),
             total_emissions_low_gaps = sum(emissions_low_with_gaps),
@@ -60,7 +60,7 @@ sum_by_year <- emissions %>%
             total_emissions_high_gaps = sum(emissions_high_with_gaps))
 
 sum_by_flag <- emissions %>% 
-  dplyr::filter(year != 2020) %>% 
+  dplyr::filter(year < 2019) %>% 
   group_by(flag, year) %>% 
   summarize(total_emissions_low = sum(emissions_low),
             total_emissions_low_gaps = sum(emissions_low_with_gaps),
@@ -79,9 +79,10 @@ emissions_plot <- ggplot(sum_by_flag) +
   geom_line(aes(x=year, y=total_emissions_high_gaps, id=flag), color = 'forestgreen') + 
   labs(x = "Year",
        y = "CO2 Emissions (tons)",
-       title = "Total CO2 Emissions by Flag",
+       title = "Total CO2 Emissions from Fuel by Flag",
        subtitle = "Red-low estimate, blue-low estimate with gaps, purple-high estimate, green-high estimate with gaps") + 
-  scale_x_continuous(expand = c(0.05,0.05)) + 
+  scale_x_continuous(expand = c(0.05,0.05),
+                     breaks = c(2016,2017,2018)) + 
   scale_y_continuous(expand =c(0,0),
                      limits = c(0, 815000),
                      breaks = seq(0,800000,by=200000)) + 
