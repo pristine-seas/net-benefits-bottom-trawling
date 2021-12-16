@@ -200,6 +200,11 @@ nor_labor_cost_usd <- nor_ref %>%
 # Read in vessel costs for ssvid, year, and gaps
 vessel_year_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2019usd.csv"))
 
+# Check that days + gap days isn't > 365
+check_total_days <- vessel_year_costs %>% 
+  dplyr::mutate(total_days = days + gap_days) %>% 
+  dplyr::filter(total_days > 365) # In some cases (403 or 2% of vessel years) it is
+
 # Vessel length from the characteristics 
 vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) %>% 
   dplyr::select(ssvid, year, flag, gear_group, length_m)
@@ -227,12 +232,16 @@ vessel_years <- vessel_year_costs %>%
 
 
 # Add labor costs per day - already all in 2019 USD
+# Cap total days at 365
 vessel_year_labor_costs <- vessel_years %>% 
   left_join(eu_labor_cost_usd %>% 
             select(-number_of_vessels)) %>% 
   left_join(nor_labor_cost_usd, by = c("flag", "year", "length_class")) %>% 
+  dplyr::mutate(total_days = days + gap_days) %>% 
+  # Adjust so total days isn't > 365
+  dplyr::mutate(total_days = ifelse(total_days > 365, 365, total_days)) %>% 
   dplyr::mutate(labor_cost_per_day = ifelse(is.na(labor_cost_per_day.x), labor_cost_per_day.y, labor_cost_per_day.x),
-                total_labor_cost = (days + gap_days) * labor_cost_per_day) %>% 
+                total_labor_cost = total_days * labor_cost_per_day) %>% 
   dplyr::select(ssvid, year, flag, length_class, gear_group, days, gap_days, total_labor_cost, labor_cost_per_day)
 
 # Check for NAs 
@@ -338,7 +347,7 @@ gf_results <- imputed_data$ximp %>%
   .$labor_cost_per_day_gf
 
 # Check out of box error 
-rf_error <- imputed_data$OOBerror # ~11%
+rf_error <- imputed_data$OOBerror # ~9.8%
 
 # Complete data 
 vessel_year_labor_costs_gapfill_rf <- vessel_year_labor_costs %>% 
