@@ -790,7 +790,7 @@ ggsave(total_fuel_cost_high_plot,
 ```{r ilo-wages, message=F, warning=F}
 # Find average wages for fisheries & ag (OCU_ISCO08_6) 2016-2020 
 ilo_wages_clean <- ilo_wages %>% 
-  dplyr::filter(time >= 2016 & time < 2020,
+  dplyr::filter(time >= 2016 & time < 2019,
                 classif1 == "OCU_ISCO08_6",
                 classif2 == "CUR_TYPE_USD",
                 sex == "SEX_T") %>% 
@@ -800,7 +800,7 @@ ilo_wages_clean <- ilo_wages %>%
 
 # Find average weekly hours worked for fisheries (ECO_ISIC3_B)
 ilo_hrs_clean <- ilo_hrs_worked %>% 
-  dplyr::filter(time >= 2016 & time < 2020,
+  dplyr::filter(time >= 2016 & time < 2019,
                 classif1 == "ECO_ISIC4_A",
                 sex == "SEX_T") %>% 
   dplyr::select(flag = ref_area, year = time, weekly_hours_worked = obs_value) %>% 
