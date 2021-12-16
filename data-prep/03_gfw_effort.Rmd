@@ -303,6 +303,7 @@ WITH
       flag,
       year,
       date,
+      ROUND(SUM(hours), 2) AS hours,
       ROUND(SUM(fishing_hours), 2) AS fishing_hours
     FROM (
       SELECT 
@@ -312,6 +313,7 @@ WITH
         date,
         lat,
         lon,
+        hours,
         CASE 
         WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
         THEN hours
@@ -340,13 +342,16 @@ WITH
       flag,
       year,
       COUNT(DISTINCT date) AS days,
-      SUM(fishing_days) AS total_fishing_days
+      SUM(fishing_days) AS total_fishing_days,
+      SUM(fishing_hours) AS total_fishing_hours,
+      SUM(hours) AS total_hours
     FROM (
       SELECT
         ssvid,
         flag,
         year,
         date,
+        hours,
         fishing_hours,
         CASE 
         WHEN fishing_hours >= 1
