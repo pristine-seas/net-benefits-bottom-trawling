@@ -144,12 +144,12 @@ WITH
     SELECT 
       *,
       CASE
-      WHEN nnet_score = 1
+      WHEN nnet_score = 1 AND fishing_hours > 0
       THEN 0.75
       ELSE 0.9*((POW(implied_speed_knots/design_speed_knots, 3) + 0.285)/1.285)
       END 
       AS main_load_factor,
-      IF(nnet_score = 1, .5, .3) AS aux_load_factor
+      IF(nnet_score = 1 AND fishing_hours > 0, .5, .3) AS aux_load_factor
     FROM (
       SELECT
         ssvid,
@@ -159,6 +159,16 @@ WITH
         lon,
         hours,
         nnet_score,
+        CASE 
+        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
+        THEN hours
+        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
+        THEN hours 
+        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
+        THEN hours 
+        ELSE 0
+        END 
+        AS fishing_hours,
         speed_knots,
         implied_speed_knots,
         design_speed_knots,
@@ -185,7 +195,7 @@ WITH
       gap_hours,
       gap_days,
       COUNT(DISTINCT date) AS days,
-      COUNT(DISTINCT IF(nnet_score = 1, date, NULL)) AS fishing_days,
+      COUNT(DISTINCT IF(fishing_hours > 0, date, NULL)) AS fishing_days,
       SUM(aux_fuel_consumption) AS aux_fuel_consumption,
       SUM(main_fuel_consumption_low) AS main_fuel_consumption_low,
       SUM(main_fuel_consumption_low + aux_fuel_consumption) AS total_fuel_consumption_low,
@@ -217,6 +227,7 @@ WITH
         lat,
         lon,
         nnet_score,
+        fishing_hours,
         hours,
         IF(gap_hours IS NULL, 0, gap_hours) AS gap_hours,
         IF(gap_days IS NULL, 0, gap_days) AS gap_days,
@@ -267,6 +278,8 @@ fuel_cost_na <- fuel_cost %>%
   dplyr::filter(is.na(total_fuel_cost_low) | is.na(total_fuel_cost_high)) %>% 
   dplyr::filter(year != 2020, # No fuel price for 2020 so these are all NA
                 days != 0 | gap_days != 0) # Cant calculate costs if days and gap days are both 0
+
+#15 vessel years with no fishing days and no days at sea (only gap days) - exclude these
 ```
 
 
@@ -286,7 +299,7 @@ fuel_cost_2019_usd <- fuel_cost %>%
   dplyr::mutate_at(vars(aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low, fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, total_fuel_cost_with_gaps_low,
                         main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high), funs(. * infl_rate))
 
-# For now exclude the 17 vessel-years that have NA costs
+# For now exclude the 15 vessel-years that have NA costs
 fuel_costs_filtered <- fuel_cost_2019_usd %>% 
   dplyr::filter(days != 0 | gap_days != 0) %>% 
   dplyr::mutate(keep = case_when(is.na(total_fuel_cost_low) & year == 2020 ~ "yes",
@@ -296,7 +309,7 @@ fuel_costs_filtered <- fuel_cost_2019_usd %>%
   dplyr::select(-keep, -infl_rate)
 ```
 
-All fuel cost estimates are missing for 2020 since there is no fuel price for 2020. If SAU has data for 2020 then we can estimate an MGO fuel price and calculate fuel costs. The other missing costs are for 17 vessels (7 in 2016, 1 in 2017, 2 in 2018, and 7 in 2019) that have gap hour estimates but no active AIS positions. For now we exclude these 17 vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
+All fuel cost estimates are missing for 2020 since there is no fuel price for 2020. If SAU has data for 2020 then we can estimate an MGO fuel price and calculate fuel costs. The other missing costs are for 15 vessels (6 in 2016, 1 in 2017, 2 in 2018, and 6 in 2019) that have gap hour estimates but no active AIS positions. For now we exclude these 15 vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
 
 ```{r save-to-csv, message=F, warning=F}
 # Save to project drive
