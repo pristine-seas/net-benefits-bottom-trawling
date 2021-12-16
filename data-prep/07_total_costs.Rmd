@@ -390,8 +390,9 @@ total_costs <- frac_total_cost_gf_updated %>%
                 total_cost_low_rf = (total_fuel_cost_with_gaps_low + total_labor_cost_rf) / fraction_total_cost_rf,
                 total_cost_high_rf = (total_fuel_cost_with_gaps_high + total_labor_cost_rf) / fraction_total_cost_rf) 
 
-# Summarize 
+# Summarize 2016-2018 only
 tc_summary <- total_costs %>% 
+  dplyr::filter(year < 2019) %>% 
   group_by(year) %>% 
   summarize(fuel_cost_millions_low = sum(total_fuel_cost_with_gaps_low)/1000000,
             fuel_cost_millions_high = sum(total_fuel_cost_with_gaps_high)/1000000,
@@ -458,7 +459,9 @@ combined_total_costs <- total_costs %>%
   dplyr::select(-total_cost_per_vessel_2019usd, -total_cost_2019usd)
 
 # Compare fuel cost & consumption by flag, year, gear group, and length
+# Filter for only 2016-2018
 compare_total_costs <- combined_total_costs %>% 
+  dplyr::filter(year < 2019) %>% 
   group_by(flag, year, gear_group, length_class) %>% 
   summarize(avg_calculated_tc_ranked_low = mean(total_cost_low_ranked),
             avg_calculated_tc_ranked_high = mean(total_cost_high_ranked),
@@ -478,16 +481,16 @@ low_tc_plot <- ggplot(compare_total_costs) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,40,10),
-                     limits = c(0,40.5)) +
+                     breaks = seq(0,20,5),
+                     limits = c(0,21)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,40,10),
-                     limits = c(0,40.5)) +
+                     breaks = seq(0,20,5),
+                     limits = c(0,21)) +
   labs(x = "Average calculated low total cost per vessel (million USD)",
        y = "Average reported total cost per vessel (million USD)",
        color = "Length Class",
        title = "Average Calculated Low Total Cost vs. Average Reported Total Cost",
-       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
 # Calculated total cost high vs. reported total cost
@@ -496,16 +499,16 @@ high_tc_plot <- ggplot(compare_total_costs) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,40,10),
-                     limits = c(0,40.5)) +
+                     breaks = seq(0,20,5),
+                     limits = c(0,21)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,40,10),
-                     limits = c(0,40.5)) +
+                     breaks = seq(0,20,5),
+                     limits = c(0,21)) +
   labs(x = "Average calculated high total cost per vessel (million USD)",
        y = "Average reported total cost per vessel (million USD)",
        color = "Length Class",
        title = "Average Calculated High Total Cost vs. Average Reported Total Cost",
-       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
 ``` 
@@ -593,8 +596,9 @@ combined_fuel_costs <- calc_fuel_costs %>%
   dplyr::select(-fuel_cost_2019usd, -energy_cost_usd_vessel)
 
 # Compare fuel cost & consumption by flag, year, gear group, and length
+# Filter for 2016-2018
 compare_fuel <- combined_fuel_costs %>% 
-  dplyr::filter(year != 2020) %>% 
+  dplyr::filter(year < 2019) %>% 
   group_by(flag, year, gear_group, length_class) %>% 
   summarize(avg_calculated_fuel_consumption = mean(total_fuel_consumption_with_gaps_high),
             avg_reported_consumption = mean(energy_consumption_tons_vessel, na.rm=T),
@@ -613,16 +617,16 @@ consumption_plot <- ggplot(compare_fuel) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,2500,500),
-                     limits = c(0,3000)) + 
+                     breaks = seq(0,2000,500),
+                     limits = c(0,2100)) + 
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,2500,500),
-                     limits = c(0,3000)) + 
+                     breaks = seq(0,2000,500),
+                     limits = c(0,2100)) + 
   labs(x = "Average calculated fuel consumption per vessel",
        y = "Average reported fuel consumption per vessel",
        color = "Length Class",
        title = "Average Calculated Fuel Consumption vs. Average Reported Fuel Consumption",
-       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
 # Calculated low fuel cost vs. reported fuel cost
@@ -631,16 +635,16 @@ low_cost_plot <- ggplot(compare_fuel) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2010000)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2010000)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   labs(x = "Average calculated low fuel cost per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
        title = "Average Calculated Low Fuel Cost vs. Average Reported Fuel Cost",
-       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
 # Calculated low with gaps vs. reported fuel cost
@@ -649,16 +653,16 @@ low_gaps_cost_plot <- ggplot(compare_fuel) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2010000)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2010000)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   labs(x = "Average calculated low fuel cost with gaps per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
        title = "Average Calculated Low Fuel Cost with Gaps vs. Average Reported Fuel Cost",
-       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
 # Calculated high vs. reported fuel cost
@@ -667,16 +671,16 @@ high_cost_plot <- ggplot(compare_fuel) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2010000)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2010000)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   labs(x = "Average calculated high fuel cost per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
        title = "Average Calculated High Fuel Cost vs. Average Reported Fuel Cost",
-       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
 # Calculated high with gaps vs. reported fuel cost 
@@ -685,60 +689,62 @@ high_gaps_cost_plot <- ggplot(compare_fuel) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2039847)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,2000000,250000),
-                     limits = c(0,2039846)) +
+                     breaks = seq(0,1500000,250000),
+                     limits = c(0,1510100)) +
   labs(x = "Average calculated high fuel cost with gaps per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
        title = "Average Calculated High Fuel Cost with Gaps vs. Average Reported Fuel Cost",
-       subtitle = "Aggregated by flag, year, gear type, and length class") + 
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
 ## Compare total calculated fuel cost to total reported fuel cost by flag 
+# Filter for 2016-2018
+# Use low with gaps as best estimate and high no gaps as next best estimate
 total_fuel_costs_flag <- combined_fuel_costs %>% 
   dplyr::filter(!is.na(reported_avg_energy_cost),
-                year != 2020) %>% 
+                year < 2019) %>% 
   group_by(flag) %>% 
-  summarize(total_calculated_fuel_cost_million_usd = sum(total_fuel_cost_with_gaps_low) / 1000000,
-            total_calculated_fuel_cost_low_million_usd = sum(total_fuel_cost_low) / 1000000,
+  summarize(total_calculated_fuel_cost_low_million_usd = sum(total_fuel_cost_with_gaps_low) / 1000000,
+            total_calculated_fuel_cost_high_million_usd = sum(total_fuel_cost_with_gaps_high) / 1000000,
             total_reported_fuel_cost_million_usd = sum(reported_avg_energy_cost) / 1000000)
 
 # Graph it 
-total_fuel_cost_plot <- ggplot(total_fuel_costs_flag) + 
-  geom_point(aes(x=total_calculated_fuel_cost_million_usd, y=total_reported_fuel_cost_million_usd, color = flag),
-             alpha = 0.6) + 
-  geom_abline(col = "forestgreen", lty = 2) + 
-  scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,400,100),
-                     limits = c(0,420)) +
-  scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,400,100),
-                     limits = c(0,420)) +
-  labs(x = "Total Calculated Fuel Cost Low with Gaps (million USD)",
-       y = "Total Reported Fuel Cost (million USD)",
-       color = "Flag",
-       title = "Total Calculated Fuel Cost Low with Gaps vs. Total Reported Fuel Cost by Flag",
-       subtitle = "2016-2019") + 
-  theme_bw()
-
 total_fuel_cost_low_plot <- ggplot(total_fuel_costs_flag) + 
   geom_point(aes(x=total_calculated_fuel_cost_low_million_usd, y=total_reported_fuel_cost_million_usd, color = flag),
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,200,50),
-                     limits = c(0,235)) +
+                     breaks = seq(0,350,50),
+                     limits = c(0,376)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,200,50),
-                     limits = c(0,235)) +
-  labs(x = "Total Calculated Fuel Cost Low (million USD)",
+                     breaks = seq(0,350,50),
+                     limits = c(0,376)) +
+  labs(x = "Total Calculated Fuel Cost Low with Gaps (million USD)",
        y = "Total Reported Fuel Cost (million USD)",
        color = "Flag",
-       title = "Total Calculated Fuel Cost Low vs. Total Reported Fuel Cost by Flag",
-       subtitle = "2016-2019") + 
+       title = "Total Calculated Fuel Cost Low with Gaps vs. Total Reported Fuel Cost by Flag",
+       subtitle = "2016-2018") + 
+  theme_bw()
+
+total_fuel_cost_high_plot <- ggplot(total_fuel_costs_flag) + 
+  geom_point(aes(x=total_calculated_fuel_cost_high_million_usd, y=total_reported_fuel_cost_million_usd, color = flag),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,350,50),
+                     limits = c(0,376)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,350,50),
+                     limits = c(0,376)) +
+  labs(x = "Total Calculated Fuel Cost High with Gaps (million USD)",
+       y = "Total Reported Fuel Cost (million USD)",
+       color = "Flag",
+       title = "Total Calculated Fuel Cost High with Gaps vs. Total Reported Fuel Cost by Flag",
+       subtitle = "2016-2018") + 
   theme_bw()
 ```
 
@@ -768,13 +774,13 @@ ggsave(high_gaps_cost_plot,
        width = 8,
        height = 8)
 
-ggsave(total_fuel_cost_plot,
-       file = file.path(here::here(), "/saved-plots/cost-comparisons/total_calc_fuel_cost_gaps_vs_total_reported_cost_by_flag.png"),
+ggsave(total_fuel_cost_low_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/total_calc_fuel_cost_low_gaps_vs_total_reported_cost_by_flag.png"),
        width = 8,
        height = 8)
 
-ggsave(total_fuel_cost_low_plot,
-       file = file.path(here::here(), "/saved-plots/cost-comparisons/total_calc_fuel_cost_nogaps_vs_total_reported_cost_by_flag.png"),
+ggsave(total_fuel_cost_high_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/total_calc_fuel_cost_high_gaps_vs_total_reported_cost_by_flag.png"),
        width = 8,
        height = 8)
 ```
@@ -815,7 +821,9 @@ Compare the calculated estimates of labor cost (in USD/year) to an estimated lab
   
 ```{r compare-labor-costs, message=F, warning=F}
 ## Estimated total labor cost = days at sea * daily wage/person * crew size
+# Filter only 2016-2018
 compare_labor <- labor_cost %>% 
+  dplyr::filter(year < 2019) %>% 
   left_join(vessel_years) %>% 
   left_join(ilo_daily_wages, by = "flag") %>% 
   dplyr::filter(!is.na(avg_daily_wages)) %>% 
@@ -833,16 +841,16 @@ total_labor_cost_ranked_plot <- ggplot(compare_labor) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,1500000,250000),
-                     limits = c(0,1635357)) +
+                     breaks = seq(0,3500000,500000),
+                     limits = c(0,3500000)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,1500000,250000),
-                     limits = c(0,1635357)) +
+                     breaks = seq(0,3500000,500000),
+                     limits = c(0,3500000)) +
   labs(x = "Average calculated total labor cost per vessel (Ranked method)",
        y = "Average ILO estimated total labor cost per vessel",
        color = "Gapfilled",
        title = "Average Calculated Total Labor Cost Ranked Method vs. Average ILO Estimated Total Labor Cost",
-       subtitle = "Aggregated by flag") + 
+       subtitle = "Aggregated by flag 2016-2018") + 
   geom_text_repel(aes(x = avg_total_labor_cost_ranked, y = avg_ilo_total_labor_cost, label = flag)) + 
   theme_bw() 
 
@@ -852,16 +860,16 @@ total_labor_cost_rf_plot <- ggplot(compare_labor) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,1500000,250000),
-                     limits = c(0,1635357)) +
+                     breaks = seq(0,3500000,500000),
+                     limits = c(0,3500000)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,1500000,250000),
-                     limits = c(0,1635357)) +
+                     breaks = seq(0,3500000,500000),
+                     limits = c(0,3500000)) +
   labs(x = "Average calculated total labor cost per vessel (RF method)",
        y = "Average ILO estimated total labor cost per vessel",
        color = "Gapfilled",
        title = "Average Calculated Total Labor Cost RF Method vs. Average ILO Estimated Total Labor Cost",
-       subtitle = "Aggregated by flag") + 
+       subtitle = "Aggregated by flag 2016-2018") + 
   geom_text_repel(aes(x = avg_total_labor_cost_rf, y = avg_ilo_total_labor_cost, label = flag)) + 
   theme_bw()  
 ```
