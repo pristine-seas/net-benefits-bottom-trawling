@@ -250,7 +250,7 @@ write_rds(ais_fleet_2018, file.path(emLab_project_dir, "data", "02_processed", "
 
 We have 4,921 vessels active in 2018. These are all vessels flagged to European countries (EU, UK, and Norway) who fished at least 95% of the time in European waters and have gear groups of beam trawls (BT), otter trawls (OT), or dredge-trawls (TD).   
 
-# Calculate Fishing Days 
+# Calculate Days at Sea and Fishing Days 
 
 To compare our results to the EU Annual Economic report, we also need to calculate fishing days. Fishing days is calculated as the number of days where fishing hours is > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. The EU estimates are only for 2018, so I'll calculate fishing days per vessel in 2018 using the AIS positions table created above and download the results. I can then calculate the total fishing days and the average fishing days per vessel.       
 
@@ -261,25 +261,28 @@ sql_fishing_days <- "#StandardSQL
 WITH 
 
   #########################
-  # Select all vessels active in 2018
+  # Select all vessels 2016-2018
   
   vessels AS (
     SELECT 
       ssvid,
-      gear_group
+      year,
+      gear_group,
+      flag
     FROM 
       `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
     WHERE 
-      year = 2018
+      year < 2019
   ),
   
   #########################
-  # Get positions for 2018
+  # Get positions for 2016-2018
   
   ais_positions AS ( 
     SELECT 
       ssvid,
       EXTRACT(date FROM timestamp) AS date,
+      EXTRACT(year FROM timestamp) AS year,
       lat,
       lon,
       hours,
@@ -288,9 +291,7 @@ WITH
       elevation_m
     FROM
       `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
-    WHERE timestamp between '2018-01-01' and '2018-12-31'
-    AND speed_knots > 0 
-    AND nnet_score = 1
+    WHERE timestamp between '2016-01-01' and '2018-12-31'
   ),
   
   #########################
@@ -299,11 +300,15 @@ WITH
   fishing_hours_by_day AS (
     SELECT 
       ssvid,
+      flag,
+      year,
       date,
       ROUND(SUM(fishing_hours), 2) AS fishing_hours
     FROM (
       SELECT 
         ssvid,
+        flag,
+        year,
         date,
         lat,
         lon,
@@ -321,21 +326,26 @@ WITH
         ais_positions
       JOIN 
         vessels
-      USING(ssvid)
+      USING(ssvid, year)
      )
-    GROUP BY 1,2
+    GROUP BY 1,2,3,4
   ),
   
   #########################
-  # Calculate fishing days per vessel in 2018
+  # Calculate fishing days per vessel per year
   
   fishing_days_by_vessel AS (
     SELECT 
       ssvid,
+      flag,
+      year,
+      COUNT(DISTINCT date) AS days,
       SUM(fishing_days) AS total_fishing_days
     FROM (
       SELECT
         ssvid,
+        flag,
+        year,
         date,
         fishing_hours,
         CASE 
@@ -347,7 +357,7 @@ WITH
       FROM
         fishing_hours_by_day
     )
-    GROUP BY ssvid
+    GROUP BY 1,2,3
   )
   
   #########################
@@ -355,12 +365,13 @@ WITH
   SELECT * FROM fishing_days_by_vessel"
 
 # Download vessel list
-ais_fishing_days_2018 <- bq_project_query("world-fishing-827",
-                                          sql_fishing_days) %>% 
+ais_fishing_days <- bq_project_query("world-fishing-827",
+                                     sql_fishing_days) %>% 
   bq_table_download(n_max = Inf)
 
+
 # Save to int folder for future reference
-write_rds(ais_fishing_days_2018, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days_2018.rds"))
+write_rds(ais_fishing_days, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days.rds"))
 ```
 
 # Compare to EU Annual Economic Report
@@ -368,7 +379,8 @@ write_rds(ais_fishing_days_2018, file.path(emLab_project_dir, "data", "02_proces
 ```{r compare-eu-ais-effort, message=F, warning=F}
 # Read in the AIS effort metrics
 ais_fleet_size   <- read_rds(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fleet_size_2018.rds"))
-ais_fishing_days <- read_rds(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days_2018.rds"))
+ais_fishing_days <- read_rds(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days.rds")) %>% 
+  dplyr::filter(year == 2018)
 
 # Replicate data from the 2018 EU economic report
 eu_report <- data.frame(eu_fleet_size = 15344,
