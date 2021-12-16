@@ -152,8 +152,9 @@ WITH
       gear_group,
       gear_width,
       engine_power_kw,
-      ROUND(SUM(hours), 2) AS fishing_hours,
-      ROUND(SUM(hours*speed_knots), 2) AS distance_fishing_nm
+      ROUND(sum(hours), 2) AS hours,
+      ROUND(SUM(fishing_hours), 2) AS fishing_hours,
+      ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fishing_nm
     FROM (
       SELECT 
         ssvid,
@@ -164,16 +165,17 @@ WITH
         CAST(FLOOR(lon/0.01)*0.01 AS NUMERIC) + 0.005 AS lon_bin,
         gear_group,
         ROUND(gear_width, 2) AS gear_width,
+        hours,
         CASE 
-        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000
+        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
         THEN hours
-        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100
+        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
         THEN hours 
-        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5
+        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
         THEN hours 
         ELSE 0
         END 
-        AS hours
+        AS fishing_hours
       FROM  
         `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
       JOIN 
@@ -306,11 +308,11 @@ WITH
         lat,
         lon,
         CASE 
-        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000
+        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
         THEN hours
-        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100
+        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
         THEN hours 
-        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5
+        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
         THEN hours 
         ELSE 0
         END 
@@ -630,7 +632,7 @@ agg_effort_2016 <- country_effort_2016 %>%
   summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
   ungroup() %>% 
   mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
-         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
+         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh))
 
 # Map effort 
 map_2016_all <- basemap + 
@@ -824,7 +826,7 @@ save_maps(plot_name = map_effort_all_years,
 
 ```{r make-save-maps-by-country, message=F, warning=F}
 # List of countries
-flag_list <- all_effort %>% 
+flag_list <- all_effort_by_country %>% 
   dplyr::select(flag) %>% 
   distinct() %>% 
   .$flag
@@ -835,7 +837,7 @@ for(i in flag_list){
   flag_state <- i
   
   # Filter effort 
-  country_effort <- all_effort %>% 
+  country_effort <- all_effort_by_country %>% 
     dplyr::filter(flag == flag_state) %>% 
     dplyr::mutate(total_country_effort_thousand_kwh = ifelse(total_country_effort_thousand_kwh > 3000, 3000, total_country_effort_thousand_kwh),
                   total_country_effort_thousand_kwh = ifelse(total_country_effort_thousand_kwh < 10, 10, total_country_effort_thousand_kwh)) 
