@@ -347,7 +347,7 @@ sql_adjusted_gaps <- "#StandardSQL
 WITH 
 
   #########################
-  # All AIS gap events for all vessels 2016-2020
+  # All AIS gap events 24hr+ for all vessels 2016-2020
   # Exclude any gaps where AIS off and on is
   # within 1 mile (1609 m) of port 
   
@@ -369,7 +369,8 @@ WITH
       gap_hours
     FROM
       `world-fishing-827.gfw_research.ais_gap_events`
-    WHERE EXTRACT(YEAR FROM gap_start) = EXTRACT(YEAR FROM gap_end)
+    WHERE gap_hours > 24
+    AND EXTRACT(YEAR FROM gap_start) = EXTRACT(YEAR FROM gap_end)
     AND EXTRACT(YEAR FROM gap_start) >= 2016
     AND EXTRACT(YEAR FROM gap_end) <= 2020
     AND (ais_off.distance_from_port_m > 1609 AND ais_on.distance_from_port_m > 1609)
@@ -571,7 +572,13 @@ bq_project_query("emlab-gcp",
 ```{r check-adjusted-gaps, eval=F, message=F, warning=F}
 # Download adjusted gaps table
 adjusted_gaps <- bq_table_download("emlab-gcp.trawling_economics.adjusted_ais_gaps_by_vessel_year",
-                                   max_results = Inf)
+                                   n_max = Inf)
+
+# Vessel characteristics (for flag)
+vessels <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_byyear.rds"))
+
+# Fishing days and days at sea (to compare to gap days)
+ais_fishing_days <- read_rds(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days.rds"))
 
 # Check that in every vessel year the gap hours at port don't exceed total gap hours
 in_port_exceeds_total <- adjusted_gaps %>% 
@@ -583,9 +590,25 @@ in_port_exceeds_total <- adjusted_gaps %>%
 ggplot(adjusted_gaps) + 
   geom_histogram(aes(x=adjusted_gap_days)) + 
   scale_x_continuous(expand=c(0,0)) + 
-  scale_y_continuous(expand=c(0,0), limits = c(0,6000)) + 
+  scale_y_continuous(expand=c(0,0), limits = c(0,3000)) + 
   labs(title = 'Gap Days by Vessel-Year',
        subtitle = 'Excluding Gaps Overlapping with Port Visits',
        x = 'Gaps Days') + 
   theme_bw()
+
+# Median time in gaps vs. time at sea by flag 
+gaps_flag <- vessels %>% 
+  dplyr::select(ssvid, year, flag) %>% 
+  inner_join(ais_fishing_days, by = c("ssvid", "year", "flag")) %>% 
+  inner_join(adjusted_gaps, by = c("ssvid", "year")) %>% 
+  group_by(flag) %>% 
+  summarize(median_days = median(days),
+            median_gap_days = median(adjusted_gap_days, na.rm=T)) %>% 
+  dplyr::mutate(median_prop_days_gaps = median_gap_days / median_days) # Bulgaria has higher time spent in gaps than days at sea?
+
+# Average time in gaps across all flags per year
+gap_avg_all_flags <- gaps_flag %>% 
+  group_by(year) %>% 
+  summarize(avg_prop_gaps = mean(prop_days_gaps))
+
 ```
