@@ -1,0 +1,354 @@
+---
+title: 'Revenues'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+
+source(here::here("common.R"))
+
+# SAU catch data 
+catch <- read_csv(file.path(emLab_project_dir, "data/01_raw/EuropeanFishingEntitiesEEZCatchesValues2.csv"))
+
+# EEZ table for countries in the study 
+eezs <- bq_table_download("emlab-gcp.trawling_economics.eez_index_europe",
+                          n_max = Inf)
+```
+
+# Clean Catch Data
+
+```{r clean-catch-data, message=F, warning=F}
+# Countries and iso3 codes for countries in our sample
+iso3 <- eezs %>% 
+  dplyr::select(territory, iso3, eez_id) %>% 
+  distinct()
+
+# Countries in catch data + iso3 codes
+country_lookup <- data.frame(fishing_entity = unique(catch$fishing_entity)) %>% 
+  dplyr::mutate(fishing_entity_clean = case_when(fishing_entity == "Faeroe Isl. (Denmark)" ~ "Denmark",
+                                                 fishing_entity =="Channel Isl. (UK)" ~ "United Kingdom",
+                                                 fishing_entity == "South Cyprus" ~ "Cyprus",
+                                                 TRUE ~ fishing_entity)) %>% 
+  left_join(iso3, by = c("fishing_entity_clean" = "territory")) %>% 
+  dplyr::select(-eez_id) %>% 
+  dplyr::mutate(iso3 = case_when(fishing_entity_clean == "Albania" ~ "ALB",
+                                 fishing_entity_clean == "Georgia" ~ "GEO",
+                                 fishing_entity_clean == "Greenland" ~ "GRL",
+                                 fishing_entity_clean == "Iceland" ~ "ISL",
+                                 fishing_entity_clean == "Israel" ~ "ISR",
+                                 fishing_entity_clean == "Russian Federation" ~ "RUS",
+                                 fishing_entity_clean == "Turkey" ~ "TUR",
+                                 fishing_entity_clean == "Ukraine" ~ "UKR",
+                                 fishing_entity_clean == "Montenegro" ~ "MNE",
+                                 TRUE ~ iso3)) %>% 
+  distinct()
+
+# Clean up fishing Locations + eez_id 
+eez_lookup <- data.frame(fishing_eez = unique(catch$`EEZ name`)) %>% 
+  dplyr::mutate(fishing_eez_clean = case_when(fishing_eez == "Faeroe Isl. (Denmark)" ~ "Faeroe",
+                                              fishing_eez == "Germany (North Sea)" | fishing_eez == "Germany (Baltic Sea)" ~ "Germany",
+                                              fishing_eez == "United Kingdom (UK)" | fishing_eez == "Channel Isl. (UK)" ~ "United Kingdom",
+                                              fishing_eez == "Falkland Isl. (UK)" ~ "Falkland Islands",
+                                              fishing_eez == "France (Atlantic Coast)" | fishing_eez == "Corsica (France)" | fishing_eez == "France (Mediterranean)" ~ "France",
+                                              fishing_eez == "Denmark (North Sea)" | fishing_eez == "Denmark (Baltic Sea)" ~ "Denmark",
+                                              fishing_eez == "Spain (Northwest)" | fishing_eez == "Spain (mainland, Med and Gulf of Cadiz)" | fishing_eez == "Balearic Islands (Spain)" ~ "Spain",
+                                              fishing_eez == "Italy (mainland)" | fishing_eez == "Sicily (Italy)" | fishing_eez == "Sardinia (Italy)" ~ "Italy",
+                                              fishing_eez == "Greenland (Denmark)" ~ "Greenland",
+                                              fishing_eez == "Portugal (mainland)" ~ "Portugal",
+                                              fishing_eez == "Madeira Isl. (Portugal)" ~ "Madeira",
+                                              fishing_eez == "Russia (Baltic Sea)" | fishing_eez == "Russia (Barents Sea)" | fishing_eez == "Russia (Far East)" ~ "Russia",
+                                              fishing_eez == "Svalbard Isl. (Norway)" ~ "Svalbard",
+                                              fishing_eez == "Jan Mayen Isl. (Norway)" ~ "Jan Mayen",
+                                              fishing_eez == "Sweden (Baltic)" | fishing_eez == "Sweden (West Coast)" ~ "Sweden",
+                                              fishing_eez == "Canada (East Coast)" ~ "Canada",
+                                              fishing_eez == "Cyprus (South)" ~ "Cyprus",
+                                              fishing_eez == "Greece (without Crete)" | fishing_eez == "Crete (Greece)" ~ "Greece",
+                                              fishing_eez == "USA (East Coast)" ~ "United States",
+                                              fishing_eez == "Azores Isl. (Portugal)" ~ "Azores",
+                                              fishing_eez == "St Paul & Amsterdam Isl. (France)" ~ "Amsterdam and Saint Paul Islands",
+                                              fishing_eez == "South Georgia & Sandwich Isl. (UK)" ~ "South Georgia and the South Sandwich Islands",
+                                              fishing_eez == "Morocco (Central)" | fishing_eez == "Morocco (Mediterranean)" | fishing_eez == "Morocco (South)" ~ "Morocco",
+                                              fishing_eez == "Israel (Mediterranean)" ~ "Israel",
+                                              fishing_eez == "Aruba (Netherlands)" ~ "Aruba",
+                                              fishing_eez == "Turkey (Mediterranean Sea)" | fishing_eez == "Turkey (Black Sea)" | fishing_eez == "Turkey (Marmara Sea)" ~ "Turkey",
+                                              TRUE ~ fishing_eez)) %>% 
+  distinct() %>% 
+  left_join(iso3, by = c("fishing_eez_clean" = "territory"))
+
+# List of unmatched fishing locations - will need to find these in GFW 
+unmatched_locations <- eez_lookup %>% 
+  dplyr::filter(is.na(iso3))
+
+# Find EEZs and ISO3 in GFW
+sql_eezs <- "#StandardSQL
+
+ SELECT
+   eez_id,
+   territory1 AS territory,
+   territory1_iso3 AS iso3
+ FROM
+   `world-fishing-827.gfw_research.eez_info`
+ WHERE territory1 IN ('Albania',
+ 'Gambia',
+ 'Montenegro',
+ 'Greenland',
+ 'Iceland',
+ 'Russia',
+ 'Canada',
+ 'Falkland Islands',
+ 'Benin',
+ 'Equatorial Guinea',
+ 'French Guiana',
+ 'Guinea',
+ 'Libya',
+ 'Mauritania',
+ 'Namibia',
+ 'Guinea-Bissau',
+ 'Senegal',
+ 'Sierra Leone',
+ 'Tunisia',
+ 'Amsterdam and Saint Paul Islands',
+ 'Morocco',
+ 'Georgia',
+ 'Liberia',
+ 'Somalia',
+ 'Togo',
+ 'Israel',
+ 'Angola',
+ 'Aruba',
+ 'Gabon',
+ 'United States',
+ 'Turkey',
+ 'Ukraine',
+ 'New Zealand',
+ 'South Georgia and the South Sandwich Islands')"
+
+# New EEZs
+new_eezs <- bq_project_query("emlab-gcp",
+                             sql_eezs) %>% 
+  bq_table_download(n_max = Inf)
+
+# Fill in the missing EEZs
+# Will be duplicates for joint regime areas - but these might be relevant later
+eez_lookup_filled <- eez_lookup %>% 
+  left_join(new_eezs, by = c("fishing_eez_clean" = "territory")) %>% 
+  dplyr::mutate(iso3 = ifelse(is.na(iso3.x), iso3.y, iso3.x),
+                eez_id = ifelse(is.na(eez_id.x), eez_id.y, eez_id.x)) %>% 
+  dplyr::select(fishing_eez, fishing_eez_clean, iso3, eez_id) %>% 
+  distinct()
+
+# Add iso3 for fishing nations and iso3 + eez id for fishing eezs
+catch_clean <- catch %>% 
+  inner_join(country_lookup, by = "fishing_entity") %>% 
+  dplyr::select(fishing_entity = fishing_entity_clean, fishing_entity_iso3 = iso3, eez_name = `EEZ name`, year, catch_sum, real_value) %>% 
+  left_join(eez_lookup_filled, by = c("eez_name" = "fishing_eez")) %>% 
+  dplyr::select(fishing_entity, fishing_entity_iso3, eez_name = fishing_eez_clean, eez_id, eez_iso3 = iso3, year, catch_sum, real_value) %>%
+  distinct()
+
+# Save clean catch data 
+write_csv(catch_clean, file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
+```
+
+#  Fishing Effort by Flag and EEZ
+
+Calculate fishing effort (total hours and total kilowatt hours) by flag, eez, and year
+
+```{r effort-by-eez, message=F, warning=F}
+sql_effort_by_eez <- "#StandardSQL
+
+WITH 
+
+  #########################
+  # Effort data + flag adjusted so 
+  # its not the center of the bin
+  
+  effort AS (
+    SELECT 
+      ssvid,
+      flag,
+      year,
+      lat_bin - 0.005 AS lat_bin,
+      lon_bin - 0.005 AS lon_bin,
+      fishing_hours,
+      fishing_effort_kwh,
+      distance_fishing_nm,
+      swept_area_m2 
+    FROM 
+      `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+    LEFT JOIN (
+      SELECT
+        ssvid,
+        year,
+        flag
+      FROM 
+        `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+    )
+    USING (ssvid, year)
+  ),
+
+  #########################
+  # EEZ lookup by lat/lon gridcell 
+  
+  eez_lookup AS (
+    SELECT 
+      lon_bin,
+      lat_bin,
+      eez_id,
+      eez_name,
+      eez_iso3
+    FROM (
+      SELECT 
+        CAST(SPLIT(SPLIT(gridcode, '_')[ORDINAL(1)], ':')[ORDINAL(2)] AS FLOAT64) AS lon_bin,
+        CAST(SPLIT(SPLIT(gridcode, '_')[ORDINAL(2)], ':')[ORDINAL(2)] AS FLOAT64) AS lat_bin,
+        SAFE_CAST(eez_id AS INT64) AS eez_id
+      FROM
+        `world-fishing-827.pipe_static.regions`
+      LEFT JOIN 
+      UNNEST(regions.eez) AS eez_id
+    )
+    LEFT JOIN (
+      SELECT 
+        eez_id,
+        territory1 AS eez_name,
+        territory1_iso3 AS eez_iso3
+      FROM 
+        `world-fishing-827.gfw_research.eez_info`
+    )
+    USING (eez_id)
+  ),
+  
+  #########################
+  # Add eez info to effort data
+  
+  add_eez AS (
+    SELECT 
+      *
+    FROM 
+      effort
+    LEFT JOIN eez_lookup 
+    USING (lat_bin, lon_bin)
+  ),
+
+  #########################
+  # Aggregate effort by flag
+  # EEZ and year
+
+  effort_by_flag AS (
+    SELECT 
+      flag,
+      year,
+      eez_id,
+      eez_name,
+      eez_iso3,
+      SUM(fishing_hours) AS total_fishing_hours,
+      SUM(fishing_effort_kwh) AS total_effort_kwh,
+    FROM 
+      add_eez
+    GROUP BY 1,2,3,4,5
+  ) 
+
+  #########################  
+
+  SELECT * FROM effort_by_flag"
+```
+
+
+```{r save-to-bq, message=F, warning=F}
+bq_project_query("emlab-gcp", 
+                 sql_effort_by_eez,
+                 destination_table = bq_table(project = "emlab-gcp",
+                                              table = "gfw_effort_by_flag_and_eez",
+                                              dataset = "trawling_economics"),
+                 write_disposition = 'WRITE_TRUNCATE',
+                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+```
+
+
+# Match Catch to Effort
+
+```{r match-catch-and-effort}
+# Download effort by flag and eez
+effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_effort_by_flag_and_eez",
+                            n_max = Inf)
+# Clean catch data - has some duplicate entries for joint regime areas
+catch <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
+
+# Filter catch data for only 2016-2018
+catch_filtered <- catch %>% 
+  dplyr::filter(year >= 2016) %>% 
+  # Update names to match effort
+  dplyr::select(flag = fishing_entity_iso3, year, eez_id, eez_name, eez_iso3, catch_sum, real_value)
+
+# Unique locations in the fishing effort data 
+effort_locations <- effort %>% 
+  dplyr::select(eez_id, eez_name, eez_iso3) %>% 
+  distinct()
+
+# Match catch and effort data 
+match_effort_catch <- effort %>% 
+  # Change NA locations to high seas 
+  dplyr::mutate(eez_name = ifelse(is.na(eez_name), "high_seas", eez_name),
+                eez_iso3 = ifelse(is.na(eez_iso3), "HS", eez_iso3)) %>% 
+  # Filter 2016-2018
+  dplyr::filter(year < 2019) %>% 
+  left_join(catch_filtered, by = c("flag", "year", "eez_id", "eez_name", "eez_iso3"))
+
+# List of Flags and EEZs where there is no catch data
+missing_catch <- match_effort_catch %>% 
+  dplyr::filter(is.na(catch_sum)) %>% 
+  dplyr::select(-catch_sum, -real_value) %>%
+  dplyr::rename(fishing_flag = flag) %>% 
+  arrange(fishing_flag, year, eez_id)
+
+# Total effort by hours and kwh that is missing catch 
+effort_missing <- missing_catch %>% 
+  group_by(fishing_flag, year) %>% 
+  summarize(fishing_hours_missing_catch = sum(total_fishing_hours),
+            effort_kwh_missing_catch = sum(total_effort_kwh))
+
+# Find proportion of effort by flag that is missing catch 
+prop_effort_missing_catch <- effort %>% 
+  dplyr::filter(year < 2019) %>% 
+  group_by(flag, year) %>% 
+  summarize(total_fishing_hours = sum(total_fishing_hours),
+            total_effort_kwh = sum(total_effort_kwh)) %>% 
+  ungroup() %>% 
+  left_join(effort_missing, by = c("flag" = "fishing_flag", "year")) %>% 
+  dplyr::mutate(fishing_hours_missing_catch = ifelse(is.na(fishing_hours_missing_catch), 0, fishing_hours_missing_catch),
+                effort_kwh_missing_catch = ifelse(is.na(effort_kwh_missing_catch), 0, effort_kwh_missing_catch),
+                prop_hours_missing = round(fishing_hours_missing_catch / total_fishing_hours, 3),
+                prop_effort_missing = round(effort_kwh_missing_catch / total_effort_kwh, 3)) %>% 
+  dplyr::select(flag, year, fishing_hours_missing_catch, total_fishing_hours, prop_hours_missing)
+
+# Proportion of fishing hours missing catch by year (across all flags)
+missing_by_year <- prop_effort_missing_catch %>% 
+  group_by(year) %>% 
+  summarize(fishing_hours_missing_catch = sum(fishing_hours_missing_catch),
+            total_fishing_hours = sum(total_fishing_hours)) %>% 
+  ungroup() %>% 
+  dplyr::mutate(prop_hours_missing = round(fishing_hours_missing_catch / total_fishing_hours, 3)) %>% 
+  dplyr::select(year, prop_hours_missing)
+
+```
+
+Looks like we are missing catch for ~ 8% of total effort in each year 2016-2018, however the proportion of fishing hours missing catch data varies dramatically by flag state and year. With some flags not missing any data and some flags missing all data. The proportion of fishing hours missing catch data is shown by flag and year in the figure below. Some flag states are missing very little data that it appears like 0 in the figure, however, the only flag states and year that are truly not missing any data are BGR in 2018, and SWE in both 2017 and 2018.  
+
+```{r fig-missing-catch, message=F, warning=F}
+ggplot(prop_effort_missing_catch, aes(x = year, y = prop_hours_missing)) + 
+  geom_col() + 
+  facet_wrap(~flag) + 
+  theme_basic_html()
+```
+
