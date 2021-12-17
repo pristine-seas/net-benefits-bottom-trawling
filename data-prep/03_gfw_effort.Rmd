@@ -571,14 +571,20 @@ revised_by_flag <- fleet_by_flag %>%
 Adjusting for the above information, the revised percentage of fleets captured in AIS is shown in the Table below.  
 
 ```{r revised-table, message=F, warning=F, echo=F}
-kable(revised_by_flag,
+prop_ais_table <- kable(revised_by_flag,
       col.names = c("Flag", "Number of Trawlers in AIS", "Number of Trawlers in Fleet", "Fraction of Trawlers in AIS"),
-      caption = "2018 Comparison. A comparison by country of the trawling fleet size found in the AIS data to the trawling fleets reported in a combination of grey literature. Most of the estimates are derived from the EU Annual Economic Report, but revised estimates are presented for Spain and Norway. The percentage columns represent the percent of each country's trawling fleet captured in the AIS data.",
+      caption = "2018 Comparison. A comparison by country of the trawling fleet size found in the AIS data to the trawling fleets reported in a combination of grey literature. Most of the estimates are derived from the EU Annual Economic Report, but revised estimates are presented for Spain, Norway, Estonia, Netherlands, Denmark and Poland. The percentage columns represent the percent of each country's trawling fleet captured in the AIS data.",
       format = 'html') %>% 
   row_spec(0, bold = T) %>% 
   kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
                                 full_width = F) %>% 
   kable_classic_2() 
+
+prop_ais_table
+```
+
+```{r save-table, message=F, warning=F}
+save_kable(prop_ais_table,file.path(here::here(), "saved-plots/gfw-effort/prop_active_in_ais_table.png"),density=300,zoom=4)
 ```
 
 # Effort Maps 
