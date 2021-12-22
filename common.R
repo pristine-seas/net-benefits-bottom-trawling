@@ -31,19 +31,6 @@ my_theme_map <- function(base_size = 12, base_family = "") {
           legend.title = element_text(hjust = 0.5),
           legend.margin = margin(t = 0, r = 0, b = 0, l = 0, unit ='cm'))
 }
-# Save high resolution plots
-
-save_plots <- function(plot_name, file_name){ 
-  
-  ggsave(filename = file_name,
-         plot = plot_name,
-         bg = 'transparent',
-         units = "in",
-         width = 5,
-         height = 4, 
-         dpi = 300)
-  
-}
 
 # Save high resolution maps (larger size than plots)
 
@@ -58,6 +45,46 @@ save_maps <- function(plot_name, file_name){
          dpi = 300)
   
 }
+
+# Basic plot theme 
+theme_basic_html <- function(){
+  
+  graph_theme <- ggplot2::theme_minimal() + 
+    ggplot2::theme(panel.border = element_blank(), 
+                   #panel.background = element_rect(fill = "#f7f7f7", color = NA), 
+                   panel.background = element_rect(fill = "transparent",colour = NA), 
+                   plot.background = element_rect(fill = "transparent",colour = NA),
+                   panel.grid.minor=element_blank(),
+                   # panel.grid.major=element_blank(),
+                   legend.position = "bottom", 
+                   legend.box = "vertical", 
+                   legend.key.height = unit(3, "mm"), 
+                   legend.key.width = unit(20, "mm"),
+                   legend.title.align = 0.5,
+                   legend.text = element_text(family = "Roboto", color = "#848b9b", size = 8), 
+                   legend.title = element_text(family = "Roboto Black", color = "#363c4c", size = 8), 
+                   plot.title = element_text(family = "Roboto Black", color = "#363c4c", size = 10), 
+                   plot.subtitle = element_text(family = "Roboto", color = "#363c4c", size = 10), 
+                   axis.title = element_text(family = "Roboto Black", color = "#363c4c", size = 8), 
+                   axis.text = element_text(family = "Roboto", color = "#848b9b", size = 6),
+                   axis.title.y = element_text(angle=0, vjust = 0.5))
+}
+
+
+# Save high resolution plots
+
+save_plots <- function(plot_name, file_name){ 
+  
+  ggsave(filename = file_name,
+         plot = plot_name,
+         bg = 'transparent',
+         units = "in",
+         width = 5,
+         height = 4, 
+         dpi = 300)
+  
+}
+
 
 # Basic table theme
 basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, longtable=F, digits = 3){
