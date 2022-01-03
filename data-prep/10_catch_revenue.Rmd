@@ -16,6 +16,7 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
+library(bigrquery)
 
 source(here::here("common.R"))
 
@@ -37,6 +38,7 @@ iso3 <- eezs %>%
 
 # Countries in catch data + iso3 codes
 country_lookup <- data.frame(fishing_entity = unique(catch$fishing_entity)) %>% 
+  dplyr::mutate(fishing_entity = as.character(fishing_entity)) %>% 
   dplyr::mutate(fishing_entity_clean = case_when(fishing_entity == "Faeroe Isl. (Denmark)" ~ "Denmark",
                                                  fishing_entity =="Channel Isl. (UK)" ~ "United Kingdom",
                                                  fishing_entity == "South Cyprus" ~ "Cyprus",
@@ -57,6 +59,7 @@ country_lookup <- data.frame(fishing_entity = unique(catch$fishing_entity)) %>%
 
 # Clean up fishing Locations + eez_id 
 eez_lookup <- data.frame(fishing_eez = unique(catch$`EEZ name`)) %>% 
+  dplyr::mutate(fishing_eez = as.character(fishing_eez)) %>% 
   dplyr::mutate(fishing_eez_clean = case_when(fishing_eez == "Faeroe Isl. (Denmark)" ~ "Faeroe",
                                               fishing_eez == "Germany (North Sea)" | fishing_eez == "Germany (Baltic Sea)" ~ "Germany",
                                               fishing_eez == "United Kingdom (UK)" | fishing_eez == "Channel Isl. (UK)" ~ "United Kingdom",
@@ -83,6 +86,7 @@ eez_lookup <- data.frame(fishing_eez = unique(catch$`EEZ name`)) %>%
                                               fishing_eez == "Israel (Mediterranean)" ~ "Israel",
                                               fishing_eez == "Aruba (Netherlands)" ~ "Aruba",
                                               fishing_eez == "Turkey (Mediterranean Sea)" | fishing_eez == "Turkey (Black Sea)" | fishing_eez == "Turkey (Marmara Sea)" ~ "Turkey",
+                                              fishing_eez == "Somalia" ~ "Federal Republic of Somalia",
                                               TRUE ~ fishing_eez)) %>% 
   distinct() %>% 
   left_join(iso3, by = c("fishing_eez_clean" = "territory"))
@@ -123,7 +127,7 @@ sql_eezs <- "#StandardSQL
  'Morocco',
  'Georgia',
  'Liberia',
- 'Somalia',
+ 'Federal Republic of Somalia',
  'Togo',
  'Israel',
  'Angola',
@@ -141,13 +145,21 @@ new_eezs <- bq_project_query("emlab-gcp",
   bq_table_download(n_max = Inf)
 
 # Fill in the missing EEZs
-# Will be duplicates for joint regime areas - but these might be relevant later
+# Remove the 8 joint regime areas 
 eez_lookup_filled <- eez_lookup %>% 
   left_join(new_eezs, by = c("fishing_eez_clean" = "territory")) %>% 
   dplyr::mutate(iso3 = ifelse(is.na(iso3.x), iso3.y, iso3.x),
                 eez_id = ifelse(is.na(eez_id.x), eez_id.y, eez_id.x)) %>% 
   dplyr::select(fishing_eez, fishing_eez_clean, iso3, eez_id) %>% 
-  distinct()
+  distinct() %>% 
+  dplyr::filter(eez_id != 48943 & 
+                  eez_id != 48966 &
+                  eez_id != 48976 & 
+                  eez_id != 48967 & 
+                  eez_id != 48975 &
+                  eez_id != 48977 &
+                  eez_id != 48964 &
+                  eez_id != 48978)
 
 # Add iso3 for fishing nations and iso3 + eez id for fishing eezs
 catch_clean <- catch %>% 
@@ -155,7 +167,12 @@ catch_clean <- catch %>%
   dplyr::select(fishing_entity = fishing_entity_clean, fishing_entity_iso3 = iso3, eez_name = `EEZ name`, year, catch_sum, real_value) %>% 
   left_join(eez_lookup_filled, by = c("eez_name" = "fishing_eez")) %>% 
   dplyr::select(fishing_entity, fishing_entity_iso3, eez_name = fishing_eez_clean, eez_id, eez_iso3 = iso3, year, catch_sum, real_value) %>%
-  distinct()
+  distinct() %>% 
+  # Aggregate by flag, year, eez id 
+  group_by(fishing_entity, fishing_entity_iso3, eez_name, eez_id, eez_iso3, year) %>% 
+  summarize(catch_sum = sum(catch_sum),
+            real_value = sum(real_value))
+
 
 # Save clean catch data 
 write_csv(catch_clean, file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
@@ -282,10 +299,11 @@ bq_project_query("emlab-gcp",
 # Download effort by flag and eez
 effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_effort_by_flag_and_eez",
                             n_max = Inf)
+
 # Clean catch data - has some duplicate entries for joint regime areas
 catch <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
 
-# Filter catch data for only 2016-2018
+# Filter catch data 2016-2018
 catch_filtered <- catch %>% 
   dplyr::filter(year >= 2016) %>% 
   # Update names to match effort
@@ -296,59 +314,130 @@ effort_locations <- effort %>%
   dplyr::select(eez_id, eez_name, eez_iso3) %>% 
   distinct()
 
-# Match catch and effort data 
-match_effort_catch <- effort %>% 
-  # Change NA locations to high seas 
-  dplyr::mutate(eez_name = ifelse(is.na(eez_name), "high_seas", eez_name),
-                eez_iso3 = ifelse(is.na(eez_iso3), "HS", eez_iso3)) %>% 
+# See if any of these are in the effort locations
+# There is effort in 6 of the 7 joint regime areas 
+effort_joint_regimes <- effort_locations %>% 
+  dplyr::filter(eez_id %in% c(48967, 48966, 48976, 48977, 48943, 48975, 48964, 48978))
+
+# Update effort data - combine hours in joint regime areas 
+update_effort <- effort %>% 
   # Filter 2016-2018
-  dplyr::filter(year < 2019) %>% 
-  left_join(catch_filtered, by = c("flag", "year", "eez_id", "eez_name", "eez_iso3"))
-
-# List of Flags and EEZs where there is no catch data
-missing_catch <- match_effort_catch %>% 
-  dplyr::filter(is.na(catch_sum)) %>% 
-  dplyr::select(-catch_sum, -real_value) %>%
-  dplyr::rename(fishing_flag = flag) %>% 
-  arrange(fishing_flag, year, eez_id)
-
-# Total effort by hours and kwh that is missing catch 
-effort_missing <- missing_catch %>% 
-  group_by(fishing_flag, year) %>% 
-  summarize(fishing_hours_missing_catch = sum(total_fishing_hours),
-            effort_kwh_missing_catch = sum(total_effort_kwh))
-
-# Find proportion of effort by flag that is missing catch 
-prop_effort_missing_catch <- effort %>% 
-  dplyr::filter(year < 2019) %>% 
-  group_by(flag, year) %>% 
+  dplyr::filter(year < 2019) %>%
+  # Change NA locations to high seas 
+  dplyr::mutate(eez_id = ifelse(is.na(eez_id), 0000, eez_id),
+                eez_name = ifelse(is.na(eez_name), "high_seas", eez_name),
+                eez_iso3 = ifelse(is.na(eez_iso3), "HS", eez_iso3)) %>% 
+  # Change joint regime areas to main eez code 
+  dplyr::mutate(eez_id = case_when(eez_id == 48964 ~ 8371,
+                                   eez_id == 48966 | eez_id == 48976 ~ 5677,
+                                   eez_id == 48967 ~ 5696,
+                                   eez_id == 48975 ~ 5680, 
+                                   eez_id == 48977 ~ 5686,
+                                   TRUE ~ eez_id)) %>% 
+  # Aggregate effort from joint regime areas 
+  group_by(flag, year, eez_id, eez_name, eez_iso3) %>% 
   summarize(total_fishing_hours = sum(total_fishing_hours),
-            total_effort_kwh = sum(total_effort_kwh)) %>% 
-  ungroup() %>% 
-  left_join(effort_missing, by = c("flag" = "fishing_flag", "year")) %>% 
-  dplyr::mutate(fishing_hours_missing_catch = ifelse(is.na(fishing_hours_missing_catch), 0, fishing_hours_missing_catch),
-                effort_kwh_missing_catch = ifelse(is.na(effort_kwh_missing_catch), 0, effort_kwh_missing_catch),
-                prop_hours_missing = round(fishing_hours_missing_catch / total_fishing_hours, 3),
-                prop_effort_missing = round(effort_kwh_missing_catch / total_effort_kwh, 3)) %>% 
-  dplyr::select(flag, year, fishing_hours_missing_catch, total_fishing_hours, prop_hours_missing)
+            total_effort_kwh = sum(total_effort_kwh))
 
-# Proportion of fishing hours missing catch by year (across all flags)
-missing_by_year <- prop_effort_missing_catch %>% 
-  group_by(year) %>% 
-  summarize(fishing_hours_missing_catch = sum(fishing_hours_missing_catch),
-            total_fishing_hours = sum(total_fishing_hours)) %>% 
-  ungroup() %>% 
-  dplyr::mutate(prop_hours_missing = round(fishing_hours_missing_catch / total_fishing_hours, 3)) %>% 
-  dplyr::select(year, prop_hours_missing)
+  
+# Match catch and effort data 
+match_effort_catch <- update_effort %>% 
+  dplyr::filter(total_fishing_hours > 0) %>% 
+  left_join(catch_filtered, by = c("flag", "year", "eez_id", "eez_name", "eez_iso3")) %>% 
+  dplyr::mutate(catch_match = ifelse(is.na(catch_sum), "no_catch", "matched_catch"))
 
 ```
 
-Looks like we are missing catch for ~ 8% of total effort in each year 2016-2018, however the proportion of fishing hours missing catch data varies dramatically by flag state and year. With some flags not missing any data and some flags missing all data. The proportion of fishing hours missing catch data is shown by flag and year in the figure below. Some flag states are missing very little data that it appears like 0 in the figure, however, the only flag states and year that are truly not missing any data are BGR in 2018, and SWE in both 2017 and 2018.  
 
-```{r fig-missing-catch, message=F, warning=F}
-ggplot(prop_effort_missing_catch, aes(x = year, y = prop_hours_missing)) + 
-  geom_col() + 
-  facet_wrap(~flag) + 
-  theme_basic_html()
+# Catch and Effort Summary 
+
+```{r catch-effort-summary}
+# Total catch by flag year 
+total_catch <- catch_filtered %>% 
+  group_by(flag, year) %>% 
+  summarize(total_catch = sum(catch_sum))
+
+# Matched catch and fishing hours by flag year
+matched_catch <- match_effort_catch %>% 
+  dplyr::filter(catch_match == "matched_catch") %>% 
+  group_by(flag, year) %>% 
+  summarize(matched_fishing_hours = sum(total_fishing_hours),
+            matched_catch = sum(catch_sum))
+
+# Unmatched effort (effort with no catch)
+unmatched_effort <- match_effort_catch %>% 
+  dplyr::filter(catch_match == "no_catch") %>% 
+  group_by(flag, year) %>% 
+  summarize(fishing_hours_missing_catch = sum(total_fishing_hours))
+
+# Unmatched catch 
+unmatched_catch <- catch_filtered %>%
+  left_join(match_effort_catch) %>% 
+  # Filter out matched and no catch
+  dplyr::filter(is.na(catch_match)) %>% 
+  group_by(flag, year) %>% 
+  summarize(unmatched_catch = sum(catch_sum))
+
+
+# Create a summary of effort and catch 
+catch_effort_summary <- update_effort %>% 
+  group_by(flag, year) %>% 
+  # Total fishing hours 
+  summarize(total_fishing_hours = sum(total_fishing_hours)) %>% 
+  # Add total catch 
+  left_join(total_catch, by = c("flag", "year")) %>% 
+  # Add matched fishing hours and matched catch 
+  left_join(matched_catch, by = c("flag", "year")) %>% 
+  # Add unmatched fishing hours 
+  left_join(unmatched_effort, by = c("flag", "year")) %>% 
+  # Add unmatched catch 
+  left_join(unmatched_catch, by = c("flag", "year")) 
+
+# Graph a summary of fishing hours
+fishing_hours_data <- catch_effort_summary %>% 
+  pivot_longer(cols = c("matched_fishing_hours", "fishing_hours_missing_catch"),
+               names_to = "fishing_hours_status",
+               values_to = "fishing_hours") %>% 
+  dplyr::mutate(fishing_hours_status = ifelse(fishing_hours_status == "matched_fishing_hours", "matched", "unmatched"),
+                fishing_hours = ifelse(is.na(fishing_hours), 0, fishing_hours)) %>% 
+  dplyr::mutate(prop_hours = fishing_hours / total_fishing_hours)
+
+
+fishing_hours_plot <-  ggplot(fishing_hours_data) + 
+  geom_col(aes(x=year, y=prop_hours, fill=fishing_hours_status)) +
+  scale_fill_manual(values = c("steelblue2", "orange2")) +
+  labs(x = "Year",
+       y = "Proportion of Fishing Hours",
+       fill = " ") + 
+  theme_basic_html() + 
+  facet_wrap(~flag) 
+
+
+# Graph summary of catch 
+catch_sum_data <- catch_effort_summary %>% 
+  pivot_longer(cols = c("matched_catch", "unmatched_catch"),
+               names_to = "catch_status",
+               values_to = "catch_sum") %>% 
+  dplyr::mutate(catch_status = ifelse(catch_status == "matched_catch", "matched", "unmatched"),
+                catch_sum = ifelse(is.na(catch_sum), 0, catch_sum),
+                total_catch = ifelse(is.na(total_catch), 0, total_catch)) %>% 
+  dplyr::mutate(prop_catch = catch_sum / total_catch) %>% 
+  dplyr::mutate(prop_catch = ifelse(is.nan(prop_catch), 0, prop_catch))
+
+catch_plot <-  ggplot(catch_sum_data) + 
+  geom_col(aes(x=year, y=prop_catch, fill=catch_status)) +
+  scale_fill_manual(values = c("steelblue2", "orange2")) +
+  labs(x = "Year",
+       y = "Proportion of Catch",
+       fill = " ") + 
+  theme_basic_html() + 
+  facet_wrap(~flag)
+
+# Save plots
+save_plots(plot_name = fishing_hours_plot, 
+           file_name = file.path(here::here(), "saved-plots", "catch-revenue", "effort_summary.png"))
+
+save_plots(plot_name = catch_plot,
+           file_name = file.path(here::here(), "saved-plots", "catch-revenue", "catch_summary.png"))
 ```
 

@@ -46,7 +46,8 @@ save_maps <- function(plot_name, file_name){
   
 }
 
-# Basic plot theme
+
+# Basic plot theme 
 theme_basic_html <- function(){
   
   graph_theme <- ggplot2::theme_minimal() + 
@@ -83,6 +84,7 @@ save_plots <- function(plot_name, file_name){
          dpi = 300)
   
 }
+
 
 # Basic table theme
 basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, longtable=F, digits = 3){
