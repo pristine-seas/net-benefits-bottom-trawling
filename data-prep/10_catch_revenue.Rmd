@@ -17,6 +17,7 @@ editor_options:
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
 library(bigrquery)
+library(purrr)
 
 source(here::here("common.R"))
 
@@ -328,12 +329,14 @@ update_effort <- effort %>%
                 eez_name = ifelse(is.na(eez_name), "high_seas", eez_name),
                 eez_iso3 = ifelse(is.na(eez_iso3), "HS", eez_iso3)) %>% 
   # Change joint regime areas to main eez code 
+  # Change the Faroe Islands flag to Denmark (but leave unique fishing locations)
   dplyr::mutate(eez_id = case_when(eez_id == 48964 ~ 8371,
                                    eez_id == 48966 | eez_id == 48976 ~ 5677,
                                    eez_id == 48967 ~ 5696,
                                    eez_id == 48975 ~ 5680, 
                                    eez_id == 48977 ~ 5686,
-                                   TRUE ~ eez_id)) %>% 
+                                   TRUE ~ eez_id),
+                flag = ifelse(flag == "FRO", "DNK", flag)) %>% 
   # Aggregate effort from joint regime areas 
   group_by(flag, year, eez_id, eez_name, eez_iso3) %>% 
   summarize(total_fishing_hours = sum(total_fishing_hours),
@@ -391,10 +394,13 @@ catch_effort_summary <- update_effort %>%
   # Add unmatched fishing hours 
   left_join(unmatched_effort, by = c("flag", "year")) %>% 
   # Add unmatched catch 
-  left_join(unmatched_catch, by = c("flag", "year")) 
+  left_join(unmatched_catch, by = c("flag", "year")) %>% 
+  dplyr::mutate(prop_effort_matched = matched_fishing_hours / total_fishing_hours,
+                prop_catch_matched = matched_catch / total_catch)
 
 # Graph a summary of fishing hours
 fishing_hours_data <- catch_effort_summary %>% 
+  dplyr::select(-prop_effort_matched, -prop_catch_matched) %>% 
   pivot_longer(cols = c("matched_fishing_hours", "fishing_hours_missing_catch"),
                names_to = "fishing_hours_status",
                values_to = "fishing_hours") %>% 
@@ -415,6 +421,7 @@ fishing_hours_plot <-  ggplot(fishing_hours_data) +
 
 # Graph summary of catch 
 catch_sum_data <- catch_effort_summary %>% 
+  dplyr::select(-prop_effort_matched, -prop_catch_matched) %>%
   pivot_longer(cols = c("matched_catch", "unmatched_catch"),
                names_to = "catch_status",
                values_to = "catch_sum") %>% 
@@ -440,4 +447,210 @@ save_plots(plot_name = fishing_hours_plot,
 save_plots(plot_name = catch_plot,
            file_name = file.path(here::here(), "saved-plots", "catch-revenue", "catch_summary.png"))
 ```
+
+Main conclusions from the graphs:  
+
+ 1. Probably just have to exclude countries that have no catch data (i.e. Bulgaria 2016, Latvia 2018, Finland all years)  
+ 2. We might also need to exclude countries where we have mostly unmatched fishing hours, but all the catch data is matched to fishing effort (i.e. Bulgaria 2016, Cyprus & Latvia all years) - in these cases the catch data reflects a really small proportion of the overall effort and therefore might be a strong underestimate of catch/revenue relative to the calculated costs. Alternatively, we could try and retain only the costs for fishing effort that occurred in EEZs where the catch data matches the effort data, but this might be challenging.  
+ 3. Further investigation is needed into countries where most of the fishing effort is unmatched and the catch is also mostly unmatched (i.e. Malta, Lithuania, Poland - see below)   
+ 
+Flag states missing catch all together in SAU: Bulgaria (2016), Latvia (2018), Finland (2016-2018)  
+Flag states where all catch is in EEZs where we have no effort: Lithuania (2016-2018) and Poland (2018)    
+Flag states where < 50% of the catch is in EEZs where we have no effort: Malta (2016-2018), Poland (2016-2017), Estonia (2016-2017), Greece (2018), and France (2016-2017)   
+
+All in all the above represent 19 flag-years, or ~28% of all flag-years, where we matched less than 50% of the catch to apparent GFW effort.  
+
+# Less than 50% of Catch Matched
+
+Double check which EEZs there is catch for countries where we have less than half of the catch matched to effort   
+
+```{r catch-no-effort}
+# Where does SAU have catch for LTU, MLT, POL, EST, GRC, and FRA
+catch_locations <- catch_filtered %>% 
+  dplyr::filter(flag %in% c("LTU", "MLT", "POL", "EST", "GRC", "FRA")) %>% 
+  arrange(flag, year)
+
+# Add to effort for the same countries 
+compare_w_effort <- update_effort %>% 
+  dplyr::filter(flag %in% c("LTU", "MLT", "POL", "EST", "GRC", "FRA")) %>%
+  full_join(catch_locations, by = c("flag", "year", "eez_id", "eez_name", "eez_iso3"))
+
+# Where does SAU have catch that we have no effort?
+catch_no_effort <- compare_w_effort %>% 
+  dplyr::filter(is.na(total_fishing_hours) & !is.na(catch_sum)) %>% 
+  arrange(flag, year) 
+
+# Where do we have effort with no catch?
+effort_no_catch <- compare_w_effort %>% 
+  dplyr::filter(is.na(catch_sum) & !is.na(total_fishing_hours),
+                total_fishing_hours > 0) %>% 
+  arrange(flag, year) # Like a lot of places
+```
+
+Places where there is catch data but no effort data:  
+
+ *Estonia*
+ - 2016/2017: Canada (8493) 
+ 
+*France*
+  - 2016: Germany (5669), Greenland (8438), Iceland (5680), Libya (8372), Sweden (5694)  
+  - 2017: Germany (5669), Greenland (8438), Guinea (8472), Guinea-Bissau (8471), Iceland (5680), Libya (8372), Sweden (5694)
+ 
+*Greece*
+  - 2018: Somalia (8350), Gambia (8370), Guinea (8472), Guinea-Bissau (8471), Liberia (8391), Sierra Leone (8390), and Togo (8392) 
+  
+*Lithuania*  
+ - 2016: None  
+ - 2017: France (5677), Mauritania (8369), Morocco (8367), Spain (5693), and UK (5696)   
+ - 2018: France (5677), Faeroe Islands (8435), Ireland (5681), Madeira (8363), Morocco (8367), Portugal (5688), Spain (5693), and UK (5696) 
+ 
+*Malta*  
+ - 2016: Guinea (8472), Libya (8372), and Tunisia (8366)     
+ - 2017/2018: Guinea (8472)   
+  
+*Poland* 
+ - 2016/2017: None   
+ - 2018: Morocco (8367) and Guinea-Bissau (8471)   
+
+
+```{r compare-presence}
+sql_ais_activity <- "#StandardSQL
+
+  SELECT 
+    flag,
+    year,
+    eez_id,
+    nnet_score,
+    COUNT(ssvid) AS n_vessels,
+    SUM(hours) AS total_hours
+  FROM (
+    SELECT 
+      ssvid,
+      year,
+      eez_id,
+      nnet_score,
+      hours
+    FROM 
+      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+    LEFT JOIN 
+    UNNEST(regions.eez) AS eez_id
+    WHERE eez_id IN('8493',
+    '5669',
+    '8438',
+    '5680',
+    '8372',
+    '5694',
+    '8472',
+    '8471',
+    '8350',
+    '8370',
+    '8391',
+    '8390',
+    '8392',
+    '5677',
+    '8369',
+    '8367',
+    '8363',
+    '5693',
+    '5696',
+    '8435',
+    '5681',
+    '5688',
+    '8366')
+  ) 
+  JOIN (
+    SELECT 
+      ssvid,
+      year,
+      flag
+    FROM 
+      `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+  )
+  USING (ssvid, year)
+  WHERE flag IN ('EST', 'FRA', 'GRC', 'MLT', 'LTU', 'POL')
+  GROUP BY 1,2,3,4"
+```
+
+```{r run-query-ais-compare}
+ais_presence <- bq_project_query("emlab-gcp",
+                                 sql_ais_activity) %>% 
+  bq_table_download(n_max = Inf)
+
+compare_ais <- ais_presence %>% 
+  dplyr::filter(year < 2019) %>% 
+  dplyr::mutate(eez_id = as.double(eez_id)) %>% 
+  inner_join(compare_w_effort, by = c("flag", "year", "eez_id")) %>% 
+  arrange(flag, year) # nothing
+```
+
+There are no matches between the AIS positions and the list of locations where SAU has catch data. This tells me that we don't even detect vessel presence in those years and EEZs. 
+ 
+ 
+# Determine Inclusion
+
+Let's examine some different inclusion cutoffs, i.e. only including flag-years where x% of effort is matched to catch data and that matched catch reflects x% of the total country SAU catch. There are 23 fishing flags (Faroe Islands and Denmark are considered 1 flag) represented in the data, each for 3 years from 2016-2018 (69 flag-years total). 
+
+
+```{r catch-inclusion}
+# Proportions for inclusion
+cutoffs <- list(
+  effort_inclusion = seq(0.5, 1, by = 0.05),
+  catch_inclusion = seq(0.5, 1, by = 0.05)
+)
+
+# Generate combinations
+inclusion_rules <- cutoffs %>% 
+  cross()
+
+# Function to find the number of flag-years and proportion of total included at each cutoff 
+# Using the catch_effort_summary df
+calc_inclusion <- function(e_cutoff, c_cutoff, input_data = catch_effort_summary){
+  
+  # Results dataframe
+  results <- data.frame(prop_cutoff_effort = NA,
+                        prop_cutoff_catch = NA,
+                        n_flag_years = NA,
+                        proportion_flag_years = NA)
+  
+  # Flag-years above cutoff 
+  flag_years <- input_data %>% 
+    dplyr::filter(prop_effort_matched >= e_cutoff & 
+                    prop_catch_matched >= c_cutoff) %>% 
+    distinct()
+  
+  # Calculate proportion
+  prop <- round((nrow(flag_years) / nrow(input_data)), 4)
+  
+  # Store results
+  results$prop_cutoff_effort <- e_cutoff
+  results$prop_cutoff_catch <- c_cutoff
+  results$n_flag_years <- nrow(flag_years)
+  results$proportion_flag_years <- prop
+  
+  return(results)
+}
+
+# Calculate inclusion rule for all combinations of the two cutoffs 
+inclusion_results <- lapply(1:length(inclusion_rules), function(x) 
+  calc_inclusion(e_cutoff = inclusion_rules[[x]]$effort_inclusion,
+                 c_cutoff = inclusion_rules[[x]]$catch_inclusion))
+
+inclusion_results_df <- bind_rows(inclusion_results)
+
+# Graph it
+inclusion_graph <- inclusion_results_df %>% 
+  dplyr::mutate(prop_cutoff_catch = as.factor(prop_cutoff_catch),
+                prop_cutoff_effort = as.factor(prop_cutoff_effort)) %>% 
+  ggplot() + 
+  geom_point(aes(x=prop_cutoff_catch, y=proportion_flag_years)) + 
+  geom_line(aes(x=prop_cutoff_catch, y=proportion_flag_years,
+                color=prop_cutoff_effort, group=prop_cutoff_effort)) + 
+  labs(x = "Minimum Proportion of Catch in EEZs with Effort",
+       y = "Proportion of Flag Years Included",
+       color = "Minimum Proportion of Fishing Effort with Catch") + 
+  theme_basic_html()
+# Note: 50 & 55% effort cutoffs yield the exact same results (one line hidden under the 55% line)
+# And 65,70,75% effort cutoffs also yield exact same results (two lines hidden under the 75% line)
+```
+
 
