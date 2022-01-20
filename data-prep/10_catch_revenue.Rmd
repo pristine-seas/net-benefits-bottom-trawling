@@ -595,7 +595,7 @@ Let's examine some different inclusion cutoffs, i.e. only including flag-years w
 # Proportions for inclusion
 cutoffs <- list(
   effort_inclusion = seq(0.5, 1, by = 0.05),
-  catch_inclusion = seq(0.5, 1, by = 0.05)
+  catch_inclusion = seq(0, 1, by = 0.05)
 )
 
 # Generate combinations
@@ -637,17 +637,29 @@ inclusion_results <- lapply(1:length(inclusion_rules), function(x)
 
 inclusion_results_df <- bind_rows(inclusion_results)
 
-# Graph it
-inclusion_graph <- inclusion_results_df %>% 
+# Graph just effort cutoff
+inclusion_effort_graph <- inclusion_results_df %>% 
+  # No catch cutoff 
+  dplyr::filter(prop_cutoff_catch == 0) %>% 
+  dplyr::mutate(prop_cutoff_effort = as.factor(prop_cutoff_effort)) %>% 
+  ggplot(aes(x=prop_cutoff_effort, y=proportion_flag_years)) + 
+  geom_point() + 
+  geom_line(aes(group=1)) + 
+  labs(x = "Minimum Proportion of Fishing Effort with Catch",
+       y = "Proportion of Flag Years Included") + 
+  theme_basic_html()
+
+# Graph effort and catch cutoff 
+inclusion_both_graph <- inclusion_results_df %>% 
   dplyr::mutate(prop_cutoff_catch = as.factor(prop_cutoff_catch),
                 prop_cutoff_effort = as.factor(prop_cutoff_effort)) %>% 
   ggplot() + 
-  geom_point(aes(x=prop_cutoff_catch, y=proportion_flag_years)) + 
-  geom_line(aes(x=prop_cutoff_catch, y=proportion_flag_years,
-                color=prop_cutoff_effort, group=prop_cutoff_effort)) + 
-  labs(x = "Minimum Proportion of Catch in EEZs with Effort",
+  geom_point(aes(x=prop_cutoff_effort, y=proportion_flag_years)) + 
+  geom_line(aes(x=prop_cutoff_effort, y=proportion_flag_years,
+                color=prop_cutoff_catch, group=prop_cutoff_catch)) + 
+  labs(x = "Minimum Proportion of Fishing Effort with Catch",
        y = "Proportion of Flag Years Included",
-       color = "Minimum Proportion of Fishing Effort with Catch") + 
+       color = "Minimum Proportion of Catch in EEZs with Effort") + 
   theme_basic_html()
 # Note: 50 & 55% effort cutoffs yield the exact same results (one line hidden under the 55% line)
 # And 65,70,75% effort cutoffs also yield exact same results (two lines hidden under the 75% line)
