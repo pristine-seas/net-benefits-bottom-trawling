@@ -397,8 +397,13 @@ bq_table(project = "emlab-gcp", table = "vessel_ssvid_byyear", dataset = "trawli
 # Vessels not included in the study (vessel-years 2016-2018)
 vessel_years_not_included <- setdiff(trawler_vessel_years, included_vessel_years_16_18)
 
+# Need flag, gear group, and engine power for these vessels too to compare with catch in the revenue rmd (as of 1/24/22)
+not_included <- vessel_years_not_included %>% 
+  inner_join(trawlers_adjusted) %>% 
+  dplyr::select(ssvid, year, flag, gear_group, engine_kw)
+
 # Save for later
-write_rds(vessel_years_not_included, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_notincluded_byyear.rds"))
+write_rds(not_included, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_notincluded_byyear.rds"))
 
 # Table comparing the number of vessels per flag total vs. included 
 vessel_flags <- trawlers_by_flag %>% 
