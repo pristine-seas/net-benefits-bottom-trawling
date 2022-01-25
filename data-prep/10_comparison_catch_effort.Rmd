@@ -383,9 +383,7 @@ for(i in fishing_flags){
 
 ## Catch and Effort Comparison
 
-In general there is not a big difference between effort by flag, year, and EEZ between vessels included in our analysis and all European-flagged bottom trawlers. This make sense as the vessels included in the analysis already made up 95% or more of all vessel-years and all unique vessels. 
-
-These plots compare the effort (as calculated for vessels included in the analysis) to the catch by flag, year, and EEZ.  
+These plots compare the effort for all European-flagged bottom trawlers to the catch by flag, year, and EEZ.  
 <br>  
 
 ```{r catch-effort-comparisons, message=F, warning=F, echo=F}
@@ -404,7 +402,7 @@ for(i in fishing_flags){
   
   # Effort vs. catch comparison by EEZ
   effort_catch_plot <- graph_df %>% 
-    dplyr::filter(var_type != 'prop_eez_all') %>% 
+    dplyr::filter(var_type != 'prop_eez_analysis') %>% 
     ggplot() +
     geom_col(aes(x=fct_rev(eez_iso3), y=proportions, fill=var_type),
              position = 'dodge') + 
