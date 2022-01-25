@@ -1,0 +1,429 @@
+---
+title: "Compare Catch and Effort"
+output:
+  bookdown::html_document2:
+    number_sections: no
+    toc: yes
+    toc_depth: 3
+    toc_float: yes
+---
+
+```{r setup, message=F, warning=F, include=F}
+library(tidyverse)
+library(bigrquery)
+
+source(here::here("common.R"))
+```
+ 
+
+The mismatches in catch and effort could be because we are only looking at bottom trawlers that spend 95% or more of their fishing hours fishing in European EEZs. This query gathers gridded effort by flag, year, and EEZ for all European flagged bottom trawlers regardless of how much time they spend fishing in Europe. We recalculate fishing effort by flag, year, and EEZ for all European flagged trawlers (excluding mid-water trawlers). 
+
+This list includes 15,513 vessel-years from 5,818 unique vessels. Our initial vessel list already included ~95% of all vessel-years (14,706) and ~97% of all unique vessels (5,652) flagged to European countries from 2016-2018. 
+
+```{r updated-vessel-list, include=F, message=F, warning=F, eval=F}
+current_vessels <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_byyear.rds"))
+excluded_vessels <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_notincluded_byyear.rds"))
+
+# Combine to make a master list 
+all_vessels <- current_vessels %>% 
+  dplyr::filter(year < 2019) %>% 
+  dplyr::select(ssvid, year, flag, gear_group, engine_kw) %>% 
+  bind_rows(excluded_vessels) %>% 
+  distinct()
+
+# Check number of unique vessels
+all_unique <- all_vessels %>% 
+  dplyr::select(ssvid) %>% 
+  distinct()
+
+# Upload to BigQuery
+bq_table(project = "emlab-gcp", table = "check_all_ssvids_byyear", dataset = "trawling_economics") %>%
+  bq_table_upload(fields = all_vessels, values = all_vessels,
+                  write_disposition = 'WRITE_TRUNCATE')
+```
+
+```{r all-vessels-effort-by-eez, message=F, warning=F, eval=F, include=F}
+sql_effort_all <- "#StandardSQL
+
+WITH 
+
+  #########################
+  # Select all vessel-years
+  
+  vessels AS (
+    SELECT 
+      *
+    FROM 
+      `emlab-gcp.trawling_economics.check_all_ssvids_byyear`
+  ),
+
+  #########################
+  # Identify good segments
+  
+  good_segments AS (
+    SELECT 
+      seg_id
+    FROM 
+     `world-fishing-827.gfw_research.pipe_v20201001_segs`
+    WHERE  good_seg
+    AND positions > 10 
+    AND NOT overlapping_and_short
+  ), 
+
+  #########################
+  # Get positions for all vessel-years
+  
+  ais_positions AS ( 
+    SELECT 
+      *
+    FROM (
+      SELECT 
+        seg_id,
+        ssvid,
+        EXTRACT(year FROM timestamp) AS year,
+        timestamp,
+        lat,
+        lon,
+        hours,
+        nnet_score,
+        speed_knots,
+        implied_speed_knots,
+        distance_from_shore_m,
+        distance_from_port_m,
+        elevation_m,
+        regions
+      FROM
+        `world-fishing-827.gfw_research.pipe_v20201001_fishing`
+      WHERE _partitiontime between '2016-01-01' and '2018-12-31'
+      AND speed_knots > 0 
+      AND nnet_score IS NOT NULL
+      AND seg_id IN (
+        SELECT
+          seg_id
+        FROM
+          good_segments)
+    )
+    JOIN vessels  
+    USING(ssvid, year)
+  ),
+
+  #########################
+  # Bin fishing hours at 
+  # 0.01 x 0.01 degrees - same method
+  # as original effort query
+  
+  fishing_hours_binned AS (
+    SELECT 
+      ssvid,
+      flag,
+      year,
+      engine_kw,
+      lat_bin,
+      lon_bin,
+      ROUND(sum(hours), 2) AS hours,
+      ROUND(SUM(fishing_hours), 2) AS fishing_hours
+    FROM (
+      SELECT 
+        ssvid,
+        flag,
+        year,
+        speed_knots,
+        engine_kw,
+        CAST(FLOOR(lat/0.01)*0.01 AS NUMERIC) + 0.005 AS lat_bin,
+        CAST(FLOOR(lon/0.01)*0.01 AS NUMERIC) + 0.005 AS lon_bin,
+        gear_group,
+        hours,
+        CASE 
+        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
+        THEN hours
+        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
+        THEN hours 
+        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
+        THEN hours 
+        ELSE 0
+        END 
+        AS fishing_hours
+      FROM  
+        ais_positions
+     )
+    GROUP BY 1,2,3,4,5,6
+  ),
+  
+  #########################
+  # Calculate effort  
+  
+  effort_binned AS (
+    SELECT 
+      ssvid,
+      flag,
+      year,
+      lat_bin,
+      lon_bin,
+      fishing_hours,
+      ROUND(fishing_hours * engine_kw, 2) AS fishing_effort_kwh
+    FROM 
+      fishing_hours_binned
+  ),
+  
+  #########################
+  # Effort data using same method
+  # as query above (not center of gridcell)
+  
+  effort AS (
+    SELECT 
+      ssvid,
+      flag,
+      year,
+      lat_bin - 0.005 AS lat_bin,
+      lon_bin - 0.005 AS lon_bin,
+      fishing_hours,
+      fishing_effort_kwh
+    FROM 
+      effort_binned
+  ),
+
+  #########################
+  # EEZ lookup by lat/lon gridcell 
+  
+  eez_lookup AS (
+    SELECT 
+      lon_bin,
+      lat_bin,
+      eez_id,
+      eez_name,
+      eez_iso3
+    FROM (
+      SELECT 
+        CAST(SPLIT(SPLIT(gridcode, '_')[ORDINAL(1)], ':')[ORDINAL(2)] AS FLOAT64) AS lon_bin,
+        CAST(SPLIT(SPLIT(gridcode, '_')[ORDINAL(2)], ':')[ORDINAL(2)] AS FLOAT64) AS lat_bin,
+        SAFE_CAST(eez_id AS INT64) AS eez_id
+      FROM
+        `world-fishing-827.pipe_static.regions`
+      LEFT JOIN 
+      UNNEST(regions.eez) AS eez_id
+    )
+    LEFT JOIN (
+      SELECT 
+        eez_id,
+        territory1 AS eez_name,
+        territory1_iso3 AS eez_iso3
+      FROM 
+        `world-fishing-827.gfw_research.eez_info`
+    )
+    USING (eez_id)
+  ),
+  
+  #########################
+  # Add eez info to effort data
+  
+  add_eez AS (
+    SELECT 
+      *
+    FROM 
+      effort
+    LEFT JOIN eez_lookup 
+    USING (lat_bin, lon_bin)
+  ),
+
+  #########################
+  # Aggregate effort by flag
+  # EEZ and year
+
+  effort_by_flag AS (
+    SELECT 
+      flag,
+      year,
+      eez_id,
+      eez_name,
+      eez_iso3,
+      SUM(fishing_hours) AS total_fishing_hours,
+      SUM(fishing_effort_kwh) AS total_effort_kwh
+    FROM 
+      add_eez
+    GROUP BY 1,2,3,4,5
+  ) 
+
+  #########################  
+
+  SELECT * FROM effort_by_flag"
+```
+
+
+```{r save-expanded-effort-by-eez, message=F, warning=F, include=F, eval=F}
+bq_project_query("emlab-gcp", 
+                 sql_effort_all,
+                 destination_table = bq_table(project = "emlab-gcp",
+                                              table = "check_all_gfw_effort_by_flag_and_eez",
+                                              dataset = "trawling_economics"),
+                 write_disposition = 'WRITE_TRUNCATE',
+                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+```
+
+# Comparisons by Flag
+
+```{r compare-catch-both-efforts, message=F, warning=F, include=F}
+# Download original effort used in analysis by flag and eez
+effort_analysis <- bq_table_download("emlab-gcp.trawling_economics.gfw_effort_by_flag_and_eez",
+                                     n_max = Inf)
+
+# Download all effort by flag and eez
+effort_all <- bq_table_download("emlab-gcp.trawling_economics.check_all_gfw_effort_by_flag_and_eez",
+                                n_max = Inf)
+
+# Clean catch data - has some duplicate entries for joint regime areas
+catch <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
+
+# Filter catch data 2016-2018
+catch_filtered <- catch %>% 
+  dplyr::filter(year >= 2016) %>% 
+  # Update names to match effort
+  dplyr::select(flag = fishing_entity_iso3, year, eez_id, eez_name, eez_iso3, catch_sum, real_value)
+
+# Combine both sets of effort data - combine hours in joint regime areas
+combined_effort <- effort_analysis %>% 
+  dplyr::filter(year < 2019) %>% 
+  dplyr::rename(analysis_fishing_hours = total_fishing_hours,
+                analysis_effort_kwh = total_effort_kwh) %>% 
+  full_join(effort_all) %>% 
+  dplyr::rename(all_fishing_hours = total_fishing_hours,
+                all_effort_kwh = total_effort_kwh) %>% 
+  # Keep only hours > 0 
+  dplyr::filter(all_fishing_hours >0 | analysis_fishing_hours > 0) %>% 
+  # Change NA locations to high seas 
+  dplyr::mutate(eez_id = ifelse(is.na(eez_id), 0000, eez_id),
+                eez_name = ifelse(is.na(eez_name), "high_seas", eez_name),
+                eez_iso3 = ifelse(is.na(eez_iso3), "HS", eez_iso3)) %>% 
+  # Change joint regime areas to main eez code 
+  # Change the Faeroe Islands flag to Denmark (but leave unique fishing locations)
+  dplyr::mutate(eez_id = case_when(eez_id == 48964 ~ 8371,
+                                   eez_id == 48966 | eez_id == 48976 ~ 5677,
+                                   eez_id == 48967 ~ 5696,
+                                   eez_id == 48975 ~ 5680, 
+                                   eez_id == 48977 ~ 5686,
+                                   TRUE ~ eez_id),
+                flag = ifelse(flag == "FRO", "DNK", flag)) %>% 
+  # Aggregate effort from joint regime areas 
+  group_by(flag, year, eez_id, eez_name, eez_iso3) %>% 
+  summarize(eez_analysis_hours = sum(analysis_fishing_hours),
+            eez_analysis_effort = sum(analysis_effort_kwh),
+            eez_all_hours = sum(all_fishing_hours),
+            eez_all_effort = sum(all_effort_kwh)) %>% 
+  ungroup()
+  
+
+# Check unique locations in the combined fishing effort data 
+combined_locations <- combined_effort %>% 
+  dplyr::select(eez_id, eez_name, eez_iso3) %>% 
+  distinct()
+
+# Match catch to combined effort 
+match_combined_effort_catch <- combined_effort %>% 
+  left_join(catch_filtered, by = c("flag", "year", "eez_id", "eez_name", "eez_iso3")) %>% 
+  dplyr::mutate(catch_match = ifelse(is.na(catch_sum), "no_catch", "matched_catch"))
+
+# Catch and effort proportions by flag, year, and EEZ for graphing
+combined_props <- match_combined_effort_catch %>% 
+  group_by(flag, year) %>% 
+  dplyr::mutate(total_analysis_hours = sum(eez_analysis_hours, na.rm=T),
+                total_all_hours = sum(eez_all_hours, na.rm=T),
+                total_flag_catch = sum(catch_sum, na.rm=T)) %>% 
+  ungroup() %>% 
+  dplyr::mutate(prop_eez_analysis = eez_analysis_hours / total_analysis_hours,
+                prop_eez_all = eez_all_hours / total_all_hours,
+                prop_eez_catch = catch_sum / total_flag_catch) %>% 
+  dplyr::select(flag, year, eez_iso3, prop_eez_analysis, prop_eez_all, prop_eez_catch) %>% 
+  pivot_longer(cols = c("prop_eez_analysis", "prop_eez_all", "prop_eez_catch"),
+               names_to = "var_type",
+               values_to = "proportions")
+```
+
+## Effort Comparison
+
+This plot displays the proportion of total effort in each EEZ by flag and year for both vessels included in the analysis and for all European-flagged bottom trawlers.  
+<br>  
+
+```{r effort-comparison, echo=F}
+# All fishing flags 
+fishing_flags <- unique(combined_props$flag)
+
+for(i in fishing_flags){
+  
+  # Flag name for title
+  flag_state <- i
+  
+  # Filter data 
+  graph_df <- combined_props %>% 
+    dplyr::filter(flag == flag_state) %>% 
+    dplyr::mutate(proportions = ifelse(is.na(proportions), 0, proportions))
+  
+  # Effort comparison by EEZ
+  effort_plot <- graph_df %>% 
+    dplyr::filter(var_type != 'prop_eez_catch') %>% 
+    ggplot() +
+    geom_col(aes(x=fct_rev(eez_iso3), y=proportions, fill=var_type),
+             position = 'dodge') + 
+    scale_fill_manual(labels = c("All Vessel Fishing Hours",
+                                 "Analysis Vessel Fishing Hours"),
+                      values = c("firebrick2", "darkgoldenrod2")) + 
+    scale_y_continuous(breaks = c(0.25,0.5,0.75,1),
+                       expand = c(0,0),
+                       limits = c(0,1)) + 
+    scale_x_discrete(expand = c(0,0)) + 
+    labs(x = 'EEZ',
+         y = 'Proportion',
+         fill = '',
+         title = flag_state) + 
+    facet_wrap(~year) + 
+    coord_flip() + 
+    theme_basic_html()
+  
+  print(effort_plot)
+}
+```
+
+## Catch and Effort Comparison
+
+In general there is not a big difference between effort by flag, year, and EEZ between vessels included in our analysis and all European-flagged bottom trawlers. This make sense as the vessels included in the analysis already made up 95% or more of all vessel-years and all unique vessels. 
+
+These plots compare the effort (as calculated for vessels included in the analysis) to the catch by flag, year, and EEZ.  
+<br>  
+
+```{r catch-effort-comparisons, message=F, warning=F, echo=F}
+# All fishing flags 
+fishing_flags <- unique(combined_props$flag)
+
+for(i in fishing_flags){
+  
+  # Flag name for title
+  flag_state <- i
+  
+  # Filter data 
+  graph_df <- combined_props %>% 
+    dplyr::filter(flag == flag_state) %>% 
+    dplyr::mutate(proportions = ifelse(is.na(proportions), 0, proportions))
+  
+  # Effort vs. catch comparison by EEZ
+  effort_catch_plot <- graph_df %>% 
+    dplyr::filter(var_type != 'prop_eez_all') %>% 
+    ggplot() +
+    geom_col(aes(x=fct_rev(eez_iso3), y=proportions, fill=var_type),
+             position = 'dodge') + 
+    scale_fill_manual(labels = c("Fishing Hours",
+                                 "Catch"),
+                      values = c("steelblue2", "orange2")) + 
+    scale_y_continuous(breaks = c(0.25,0.5,0.75,1),
+                       expand = c(0,0),
+                       limits = c(0,1)) + 
+    scale_x_discrete(expand = c(0,0)) + 
+    labs(x = 'EEZ',
+         y = 'Proportion',
+         fill = '',
+         title = flag_state) + 
+    facet_wrap(~year) + 
+    coord_flip() +
+    theme_basic_html()
+  
+  print(effort_catch_plot)
+}
+```
+

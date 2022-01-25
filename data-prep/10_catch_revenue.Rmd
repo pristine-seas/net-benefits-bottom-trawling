@@ -460,7 +460,7 @@ Flag states where < 50% of the catch is in EEZs where we have no effort: Malta (
 
 All in all the above represent 19 flag-years, or ~28% of all flag-years, where we matched less than 50% of the catch to apparent GFW effort.  
 
-# Less than 50% of Catch Matched
+## Less than 50% of Catch Matched
 
 Double check which EEZs there is catch for countries where we have less than half of the catch matched to effort   
 
@@ -584,8 +584,7 @@ compare_ais <- ais_presence %>%
 ```
 
 There are no matches between the AIS positions and the list of locations where SAU has catch data. This tells me that we don't even detect vessel presence in those years and EEZs. 
- 
- 
+
 # Determine Inclusion
 
 Let's examine some different inclusion cutoffs, i.e. only including flag-years where x% of effort is matched to catch data and that matched catch reflects x% of the total country SAU catch. There are 23 fishing flags (Faroe Islands and Denmark are considered 1 flag) represented in the data, each for 3 years from 2016-2018 (69 flag-years total). 
