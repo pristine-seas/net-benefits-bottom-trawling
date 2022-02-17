@@ -86,8 +86,8 @@ WITH
         elevation_m,
         regions
       FROM
-        `world-fishing-827.gfw_research.pipe_v20201001_fishing`
-      WHERE _partitiontime between '2016-01-01' and '2020-12-31'
+        `world-fishing-827.gfw_research.pipe_v20201001`
+      WHERE _partitiontime between '2016-01-01' and '2018-12-31'
       AND speed_knots > 0 
       AND nnet_score IS NOT NULL
       AND seg_id IN (
@@ -108,17 +108,17 @@ WITH
 ```{r save-positions-to-bigquery, eval=F}
 options(scipen = 20)
 
-bq_project_query("world-fishing-827", 
+bq_project_query("emlab-gcp", 
                  sql_ais_positions,
                  destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw_ais_positions_2016_2020",
+                                              table = "gfw_ais_positions_2016_2018",
                                               dataset = "trawling_economics"),
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 ```
 
 # Calculate Effort 
 
-Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2020. This query uses the above table of AIS positions. 
+Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2018. This query uses the above table of AIS positions. 
 
 ```{r sql-effort, eval=F}
 sql_effort_binned <- "#StandardSQL
@@ -177,7 +177,7 @@ WITH
         END 
         AS fishing_hours
       FROM  
-        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
       JOIN 
         vessels
       USING(ssvid, year)
@@ -219,6 +219,12 @@ bq_project_query("emlab-gcp",
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 ```
 
+# Restricted Effort 
+
+To ease the process of matching effort and catch data, we are only analyzing costs for effort that occurs in the EU, Norway, UK, and Russia (i.e. any effort occurring in the `europe_eez_index` and Russia).  
+
+
+
 # Fleet Size
 
 To compare to the EU Annual Economic Report we need an estimate of fleet size. The latest estimates in the report are for 2018. Here we download the list of vessels from our vessels of interest table that were active in 2018.  
@@ -240,7 +246,7 @@ sql_2018_fleet <- "#StandardSQL
     year = 2018"
 
 # Download vessel list
-ais_fleet_2018 <- bq_project_query("world-fishing-827",
+ais_fleet_2018 <- bq_project_query("emlab-gcp",
                                    sql_2018_fleet) %>% 
   bq_table_download(n_max = Inf)
 
@@ -248,7 +254,7 @@ ais_fleet_2018 <- bq_project_query("world-fishing-827",
 write_rds(ais_fleet_2018, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fleet_size_2018.rds"))
 ```
 
-We have 4,921 vessels active in 2018. These are all vessels flagged to European countries (EU, UK, and Norway) who fished at least 95% of the time in European waters and have gear groups of beam trawls (BT), otter trawls (OT), or dredge-trawls (TD).   
+We have 5,159 vessels active in 2018. These are all vessels flagged to European countries (EU, UK, and Norway) and have gear groups of beam trawls (BT), otter trawls (OT), or dredge-trawls (TD).   
 
 # Calculate Days at Sea and Fishing Days 
 
@@ -271,8 +277,6 @@ WITH
       flag
     FROM 
       `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
-    WHERE 
-      year < 2019
   ),
   
   #########################
@@ -290,8 +294,7 @@ WITH
       speed_knots,
       elevation_m
     FROM
-      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
-    WHERE timestamp between '2016-01-01' and '2018-12-31'
+      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
   ),
   
   #########################
@@ -370,7 +373,7 @@ WITH
   SELECT * FROM fishing_days_by_vessel"
 
 # Download vessel list
-ais_fishing_days <- bq_project_query("world-fishing-827",
+ais_fishing_days <- bq_project_query("emlab-gcp",
                                      sql_fishing_days) %>% 
   bq_table_download(n_max = Inf)
 
