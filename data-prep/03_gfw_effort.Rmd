@@ -648,8 +648,8 @@ world <- ne_countries(scale = "medium", returnclass = "sf")
 basemap <- ggplot() +
   geom_sf(data = world,
           fill = fishwatchr::gfw_palettes$map_country_light[1],
-          color = fishwatchr::gfw_palettes$map_country_light[2]) + 
-  coord_sf(xlim = c(-30, 60), ylim = c(35, 82), expand = T)
+          color = fishwatchr::gfw_palettes$map_country_light[2]) +
+  coord_sf(xlim = c(-180, 180), ylim = c(28, 82), expand = T)
 ```
 
 ## Annual Aggregate Effort Maps
@@ -703,7 +703,11 @@ agg_effort_2016 <- country_effort_2016 %>%
   summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
   ungroup() %>% 
   mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
-         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh))
+         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) %>% 
+  # Adjust lon to 0-360
+  mutate(lon_bin = ifelse(lon_bin < 0,
+                      lon_bin + 180,
+                      lon_bin - 180) + 180)
 
 # Map effort 
 map_2016_all <- basemap + 
