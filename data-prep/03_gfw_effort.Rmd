@@ -116,12 +116,13 @@ bq_project_query("emlab-gcp",
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 ```
 
-# Calculate Effort 
 
-Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2018. This query uses the above table of AIS positions. 
+# Calculate Effort in European EEZs 
 
-```{r sql-effort, eval=F}
-sql_effort_binned <- "#StandardSQL
+To ease the process of matching effort and catch data, we are only analyzing costs for effort that occurs in the EU, Norway, UK, and Russia (i.e. any effort occurring in the `europe_eez_index` and Russia). Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2018 for effort in the EU, UK, Norway, and Russia. This query uses the above table of AIS positions.  
+
+```{r sql-europe-effort, eval=F}
+sql_effort_europe <- "#StandardSQL
 
 WITH 
 
@@ -138,53 +139,101 @@ WITH
     FROM 
       `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
   ),
+
+  #########################
+  # EEZs of interest + Russia
   
+  eezs AS (
+    SELECT 
+      *
+    FROM 
+      `emlab-gcp.trawling_economics.eez_index_europe`
+    UNION ALL
+    SELECT 
+      eez_id,
+      reporting_name,
+      territory1 AS territory,
+      territory1_iso3 AS iso3,
+      eez_type
+    FROM 
+      `world-fishing-827.gfw_research.eez_info`
+    WHERE territory1_iso3 = 'RUS'
+  ),
+
+  #########################
+  # Fishing hours by eez 
+
+  fishing_hours AS (
+    SELECT 
+      ssvid,
+      year,
+      speed_knots,
+      engine_power_kw,
+      CAST(FLOOR(lat/0.01)*0.01 AS NUMERIC) + 0.005 AS lat_bin,
+      CAST(FLOOR(lon/0.01)*0.01 AS NUMERIC) + 0.005 AS lon_bin,
+      gear_group,
+      ROUND(gear_width, 2) AS gear_width,
+      hours,
+      CASE 
+      WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
+      THEN hours
+      WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
+      THEN hours 
+      WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
+      THEN hours 
+      ELSE 0
+      END 
+      AS fishing_hours,
+      SAFE_CAST(eez_id AS INT64) AS eez_id
+    FROM  
+      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
+    LEFT JOIN 
+    UNNEST(regions.eez) AS eez_id
+    JOIN 
+      vessels
+    USING(ssvid, year)
+  ),
+
+  #########################
+  # Restrict to EEZs on list
+  fishing_hours_europe AS (
+    SELECT 
+      *
+    FROM 
+      fishing_hours
+    JOIN (
+      SELECT 
+        eez_id,
+        iso3 AS eez_iso3
+      FROM 
+        eezs
+    )
+    USING (eez_id)
+  ),
+
   #########################
   # Bin fishing hours at 
-  # 0.01 x 0.01 degrees
-  
+  # 0.01 x 0.01 degrees 
+
   fishing_hours_binned AS (
     SELECT 
       ssvid,
       year,
       lat_bin,
       lon_bin,
+      eez_id,
+      eez_iso3,
       gear_group,
       gear_width,
       engine_power_kw,
       ROUND(sum(hours), 2) AS hours,
       ROUND(SUM(fishing_hours), 2) AS fishing_hours,
       ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fishing_nm
-    FROM (
-      SELECT 
-        ssvid,
-        year,
-        speed_knots,
-        engine_power_kw,
-        CAST(FLOOR(lat/0.01)*0.01 AS NUMERIC) + 0.005 AS lat_bin,
-        CAST(FLOOR(lon/0.01)*0.01 AS NUMERIC) + 0.005 AS lon_bin,
-        gear_group,
-        ROUND(gear_width, 2) AS gear_width,
-        hours,
-        CASE 
-        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
-        THEN hours
-        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
-        THEN hours 
-        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
-        THEN hours 
-        ELSE 0
-        END 
-        AS fishing_hours
-      FROM  
-        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
-      JOIN 
-        vessels
-      USING(ssvid, year)
-     )
-    GROUP BY 1,2,3,4,5,6,7
+    FROM 
+      fishing_hours_europe
+    GROUP BY 1,2,3,4,5,6,7,8,9
   ),
-  
+
   #########################
   # Calculate effort and area swept 
   
@@ -194,6 +243,8 @@ WITH
       year,
       lat_bin,
       lon_bin,
+      eez_id,
+      eez_iso3,
       fishing_hours,
       ROUND(fishing_hours * engine_power_kw, 2) AS fishing_effort_kwh,
       distance_fishing_nm,
@@ -211,19 +262,13 @@ WITH
 options(scipen = 20)
 
 bq_project_query("emlab-gcp", 
-                 sql_effort_binned,
+                 sql_effort_europe,
                  destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw_binned_effort_by_ssvid",
+                                              table = "gfw_binned_effort_europe_by_ssvid",
                                               dataset = "trawling_economics"),
                  write_disposition = 'WRITE_TRUNCATE',
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 ```
-
-# Restricted Effort 
-
-To ease the process of matching effort and catch data, we are only analyzing costs for effort that occurs in the EU, Norway, UK, and Russia (i.e. any effort occurring in the `europe_eez_index` and Russia).  
-
-
 
 # Fleet Size
 
@@ -604,7 +649,7 @@ basemap <- ggplot() +
   geom_sf(data = world,
           fill = fishwatchr::gfw_palettes$map_country_light[1],
           color = fishwatchr::gfw_palettes$map_country_light[2]) + 
-  coord_sf(xlim = c(-180, 180), ylim = c(-65.00, 85.00), expand = T)
+  coord_sf(xlim = c(-30, 60), ylim = c(35, 82), expand = T)
 ```
 
 ## Annual Aggregate Effort Maps
@@ -622,7 +667,7 @@ sql_effort16 <- "#StandardSQL
     lon_bin,
     fishing_effort_kwh
  FROM
-   `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+   `emlab-gcp.trawling_economics.gfw_binned_effort_europe_by_ssvid`
  WHERE
    year = 2016"
 
@@ -670,7 +715,7 @@ map_2016_all <- basemap +
                               oob = scales::squish,
                               direction = -1) + 
   labs(title = "Fishing Effort 2016") + 
-  theme_gfw_map(theme = "light")
+  theme_gfw_map(theme = "light") 
 
 # Save map 
 save_maps(plot_name = map_2016_all,
@@ -691,7 +736,7 @@ sql_effort17 <- "#StandardSQL
     lon_bin,
     fishing_effort_kwh
  FROM
-   `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+   `emlab-gcp.trawling_economics.gfw_binned_effort_europe_by_ssvid`
  WHERE
    year = 2017"
 
@@ -759,7 +804,7 @@ sql_effort18 <- "#StandardSQL
     lon_bin,
     fishing_effort_kwh
  FROM
-   `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+   `emlab-gcp.trawling_economics.gfw_binned_effort_europe_by_ssvid`
  WHERE
    year = 2018"
 
