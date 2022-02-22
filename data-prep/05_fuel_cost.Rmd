@@ -95,7 +95,7 @@ $C_{i,j}~=~P_{i}~x~SFC_{i}~x~LF_{i,j}$
 
 where $P$ is the engine power (in kilowatts), $SFC$ is the specific fuel consumption (in grams per kilowatt-hour), and $LF$ (in percentage) is the load factor, representing the engine loading relative to its maximum continuous rate. This gives the fuel consumption in grams per hour. To get the total fuel consumption in tons, we also multiply the fuel consumption at each position by the time spent in that position (in hours) and convert grams to tons. Fuel consumption is calculated for both the main and auxiliary engines. 
 
-To get total fuel cost, multiply the fuel consumption (in tons) by the global annual average price of fuel (USD / ton). The current fuel price data does not include prices for 2020, so the fuel cost for all vessels in 2020 will be `NULL`. This will be amended if the Sea Around Us subsidy data goes through 2020.    
+To get total fuel cost, multiply the fuel consumption (in tons) by the global annual average price of fuel (USD / ton). Fuel costs are calculated for 2016-2018.    
 
 ```{r sql-fuel-cost, eval=F}
 sql_fuel_cost <- "#StandardSQL
@@ -178,7 +178,7 @@ WITH
         main_sfc_low,
         aux_sfc
       FROM
-        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+        `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
       JOIN vessels 
       USING (ssvid, year)
     )
@@ -275,11 +275,8 @@ fuel_cost <- bq_project_query("emlab-gcp",
 ```{r gf-fuel-costs, message=F, warning=F}
 # Find where estimates are missing
 fuel_cost_na <- fuel_cost %>% 
-  dplyr::filter(is.na(total_fuel_cost_low) | is.na(total_fuel_cost_high)) %>% 
-  dplyr::filter(year != 2020, # No fuel price for 2020 so these are all NA
-                days != 0 | gap_days != 0) # Cant calculate costs if days and gap days are both 0
-
-#15 vessel years with no fishing days and no days at sea (only gap days) - exclude these
+  dplyr::filter(is.na(total_fuel_cost_low) & is.na(total_fuel_cost_high)) 
+#4 vessel years with NA costs - exclude these later
 ```
 
 
@@ -288,8 +285,6 @@ fuel_cost_na <- fuel_cost %>%
 
 Bring all fuel costs for each vessel-year to 2018 USD. Inflation rates are based on the CPI using the formula $CPI_{2018}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://www.bls.gov/cpi/data.htm). 
 
-*1.20.22 - updated years for the study are only 2016-2018 so we filter the final data set to only include these years*  
-
 ```{r convert-2018-usd, message=F, warning=F}
 # inflation rates 2016-2018
 rates <- data.frame(year = c(2016:2018),
@@ -297,18 +292,17 @@ rates <- data.frame(year = c(2016:2018),
 
 # Convert to 2018 USD
 fuel_cost_2018_usd <- fuel_cost %>% 
-  dplyr::filter(year < 2019) %>% 
   left_join(rates, by = "year") %>% 
   dplyr::mutate_at(vars(aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low, fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, total_fuel_cost_with_gaps_low,
                         main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high), funs(. * infl_rate))
 
-# For now exclude the 15 vessel-years that have NA costs
+# For now exclude the 4 vessel-years that have NA costs
 fuel_costs_filtered <- fuel_cost_2018_usd %>% 
   dplyr::filter(!is.na(total_fuel_cost_low)) %>% 
   dplyr::select(-infl_rate)
 ```
 
-SAU catch data only goes through 2018 so we exclude 2019 and 2020 cost estimates. The other missing costs are for 15 vessels (8 in 2016, 3 in 2017, 3 in 2018) that have gap hour estimates but no active AIS positions. For now we exclude these 15 vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
+The other missing costs are for 4 vessels (2 in 2016, 1 in 2017, 1 in 2018) that have gap hour estimates but no active AIS positions. For now we exclude these vessel-years since the labor costs are based annually the total costs for these vessel-years might not be accurate. 
 
 ```{r save-to-csv, message=F, warning=F}
 # Save to project drive

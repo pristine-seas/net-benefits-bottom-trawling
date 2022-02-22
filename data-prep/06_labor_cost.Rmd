@@ -207,7 +207,7 @@ vessel_year_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/co
 # Check that days + gap days isn't > 365
 check_total_days <- vessel_year_costs %>% 
   dplyr::mutate(total_days = days + gap_days) %>% 
-  dplyr::filter(total_days > 365) # In some cases (287 or 2% of vessel years) it is
+  dplyr::filter(total_days > 365) # In some cases (310 or 2% of vessel years) it is
 
 # Vessel length from the characteristics 
 vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) %>% 
@@ -351,7 +351,7 @@ gf_results <- imputed_data$ximp %>%
   .$labor_cost_per_day_gf
 
 # Check out of box error 
-rf_error <- imputed_data$OOBerror # ~9.4%
+rf_error <- imputed_data$OOBerror # ~9.8%
 
 # Complete data 
 vessel_year_labor_costs_gapfill_rf <- vessel_year_labor_costs %>% 

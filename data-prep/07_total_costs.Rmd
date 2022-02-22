@@ -274,7 +274,8 @@ frac_by_flag_plot <- ggplot() +
   scale_y_continuous(expand = c(0,0),
                      limits = c(0,1),
                      breaks = seq(0.25,1,by=0.25)) + 
-  scale_x_continuous(expand = c(0.03,0.03)) + 
+  scale_x_continuous(expand = c(0.03,0.03),
+                     breaks = c(2016,2017,2018)) + 
   labs(x = "Year",
        y = "Fraction of Total Cost",
        title = "Fuel and Labor as a Fraction of Total Cost by Flag and Year",
@@ -624,10 +625,10 @@ consumption_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,2000,500),
-                     limits = c(0,2100)) + 
+                     limits = c(0,2300)) + 
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,2000,500),
-                     limits = c(0,2100)) + 
+                     limits = c(0,2300)) + 
   labs(x = "Average calculated fuel consumption per vessel",
        y = "Average reported fuel consumption per vessel",
        color = "Length Class",
@@ -678,10 +679,10 @@ high_cost_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1500000)) +
+                     limits = c(0,1702000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1500000)) +
+                     limits = c(0,1702000)) +
   labs(x = "Average calculated high fuel cost per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
@@ -696,10 +697,10 @@ high_gaps_cost_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1500000)) +
+                     limits = c(0,1702000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1500000)) +
+                     limits = c(0,1702000)) +
   labs(x = "Average calculated high fuel cost with gaps per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
@@ -713,7 +714,7 @@ total_fuel_costs_flag <- combined_fuel_costs %>%
   dplyr::filter(!is.na(reported_avg_energy_cost)) %>% 
   group_by(flag) %>% 
   summarize(total_calculated_fuel_cost_low_million_usd = sum(total_fuel_cost_with_gaps_low) / 1000000,
-            total_calculated_fuel_cost_high_million_usd = sum(total_fuel_cost_with_gaps_high) / 1000000,
+            total_calculated_fuel_cost_high_million_usd = sum(total_fuel_cost_high) / 1000000,
             total_reported_fuel_cost_million_usd = sum(reported_avg_energy_cost) / 1000000)
 
 # Graph it 
@@ -722,11 +723,11 @@ total_fuel_cost_low_plot <- ggplot(total_fuel_costs_flag) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,380)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,380)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   labs(x = "Total Calculated Fuel Cost Low with Gaps (million USD)",
        y = "Total Reported Fuel Cost (million USD)",
        color = "Flag",
@@ -739,11 +740,11 @@ total_fuel_cost_high_plot <- ggplot(total_fuel_costs_flag) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,380)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,380)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   labs(x = "Total Calculated Fuel Cost High with Gaps (million USD)",
        y = "Total Reported Fuel Cost (million USD)",
        color = "Flag",
