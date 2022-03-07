@@ -282,11 +282,52 @@ WITH
       total_effort
     USING(ssvid, year)
     WHERE eez_fishing_hours > 0
+  ),
+  
+  #########################
+  # EEZs of interest + Russia
+  
+  eezs AS (
+    SELECT 
+      *
+    FROM 
+      `emlab-gcp.trawling_economics.eez_index_europe`
+    UNION ALL
+    SELECT 
+      eez_id,
+      reporting_name,
+      territory1 AS territory,
+      territory1_iso3 AS iso3,
+      eez_type
+    FROM 
+      `world-fishing-827.gfw_research.eez_info`
+    WHERE territory1_iso3 = 'RUS'
+  ),
+  
+  #########################
+  # Add EEZ name  
+  
+  eez_info AS (
+    SELECT
+      ssvid,
+      year,
+      eez_id,
+      iso3 AS eez_iso3,
+      eez_fishing_hours,
+      eez_effort_kwh,
+      total_fishing_hours,
+      total_effort_kwh, 
+      frac_hours_eez,
+      frac_effort_eez
+    FROM 
+      frac_effort
+    LEFT JOIN eezs
+    USING (eez_id)
   )
   
   #########################
   
-  SELECT * FROM frac_effort"
+  SELECT * FROM eez_info"
 ```
 
 ```{r save-frac-effort-to-bigquery, eval=F}
