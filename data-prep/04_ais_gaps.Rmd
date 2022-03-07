@@ -347,7 +347,7 @@ sql_adjusted_gaps <- "#StandardSQL
 WITH 
 
   #########################
-  # All AIS gap events 24hr+ for all vessels 2016-2020
+  # All AIS gap events 24hr+ for all vessels 2016-2018
   # Exclude any gaps where AIS off and on is
   # within 1 mile (1609 m) of port 
   
@@ -421,7 +421,7 @@ WITH
           `world-fishing-827.gfw_research.port_visits_no_overlapping_short_seg_v20210226`
         WHERE 
           EXTRACT(DATE FROM start_timestamp) >= '2016-01-01' 
-          AND EXTRACT(DATE FROM end_timestamp) <= '2020-12-31'
+          AND EXTRACT(DATE FROM end_timestamp) <= '2018-12-31'
       ) a
       JOIN (
         SELECT 
@@ -597,18 +597,22 @@ ggplot(adjusted_gaps) +
   theme_bw()
 
 # Median time in gaps vs. time at sea by flag 
-gaps_flag <- vessels %>% 
+gaps_df <- vessels %>% 
   dplyr::select(ssvid, year, flag) %>% 
   inner_join(ais_fishing_days, by = c("ssvid", "year", "flag")) %>% 
-  inner_join(adjusted_gaps, by = c("ssvid", "year")) %>% 
+  inner_join(adjusted_gaps, by = c("ssvid", "year"))
+
+gaps_flag <- gaps_df %>% 
   group_by(flag) %>% 
   summarize(median_days = median(days),
             median_gap_days = median(adjusted_gap_days, na.rm=T)) %>% 
   dplyr::mutate(median_prop_days_gaps = median_gap_days / median_days) # Bulgaria has higher time spent in gaps than days at sea?
 
-# Average time in gaps across all flags per year
-gap_avg_all_flags <- gaps_flag %>% 
+# Overall time in gaps per year
+gap_avg_yr <- gaps_df %>% 
   group_by(year) %>% 
-  summarize(avg_prop_gaps = mean(prop_days_gaps))
+  summarize(total_days = sum(days),
+            total_gap_days = sum(adjusted_gap_days, na.rm=T)) %>% 
+  dplyr::mutate(prop_gaps = total_gap_days / total_days) 
 
 ```

@@ -133,16 +133,18 @@ The EU Annual Economic report contains information for the entire EU fleet by ve
 
 Calculate labor cost per day and labor cost per employee. Labor costs are for crew wages and value of unpaid labor are totals across all vessels in each flag-year-length-gear group. To find an average per vessel estimate, the total crew wages, value of unpaid labor, and days at sea are divided by the number of vessels in each category and then labor costs are calculated. 
 
-All values are in 2015 Euros and are first inflated to 2019 Euros and then converted to 2019 USD. Inflation rates are based on the CPI using the formula $CPI_{2019}~/~CPI_{2015}$ and all CPI values are annual averages from [EuroStat](https://ec.europa.eu/eurostat/databrowser/view/PRC_HICP_AIND__custom_1465465/default/table?lang=en). This method, first inflating local currency and then converting to USD, is recommended by [Turner et al. 2019](https://www.sciencedirect.com/science/article/pii/S1098301519321497) for currency conversions where there is high use of nontradable resources (such as labor inputs). The exchange rate for 2019 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the "Euro Zone".   
+All values are in 2015 Euros and are first inflated to 2018 Euros and then converted to 2018 USD. Inflation rates are based on the CPI using the formula $CPI_{2018}~/~CPI_{2015}$ and all CPI values are annual averages from [EuroStat](https://ec.europa.eu/eurostat/databrowser/view/PRC_HICP_AIND__custom_1465465/default/table?lang=en). This method, first inflating local currency and then converting to USD, is recommended by [Turner et al. 2019](https://www.sciencedirect.com/science/article/pii/S1098301519321497) for currency conversions where there is high use of nontradable resources (such as labor inputs). The exchange rate for 2018 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the "Euro Zone".   
 
+*1.20.22 - updated years for the study are only 2016-2018 so we filter the final data set to only include these years*    
 ```{r convert-euros, message=F, warning=F}
 # Read in clean csv file
 eu_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
 
-# Inflate Euros and convert to 2019 USD dollars 
-# Inflation rate = 1.0542
-# 2019 conversion rate = 0.940
+# Inflate Euros and convert to 2018 USD dollars 
+# Inflation rate = 1.0389
+# 2018 conversion rate = 0.848
 eu_labor_cost_usd <- eu_ref %>% 
+  dplyr::filter(year < 2019) %>% 
   replace_na(list(unpaid_labor_value = 0)) %>% 
   # Convert to an average per vessel estimate 
   dplyr::mutate_at(vars(crew_wages, unpaid_labor_value, days_at_sea), funs(. / number_of_vessels)) %>% 
@@ -151,10 +153,10 @@ eu_labor_cost_usd <- eu_ref %>%
   dplyr::select(country, flag, length_class, fishing_tech, year, number_of_vessels, days_at_sea,
                 engaged_crew, labor_cost_per_day, labor_cost_per_employee) %>% 
   dplyr::mutate_if(is.numeric, round) %>% 
-  # Inflate to 2019 Euros 
-  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(. * 1.0542)) %>% 
-  # Convert to 2019 USD
-  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(./0.940)) %>%
+  # Inflate 2015 Euros to 2018 Euros 
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(. * 1.0389)) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), funs(./0.848)) %>%
   ungroup() %>% 
   dplyr::select(flag, year, length_class, gear_group = fishing_tech, number_of_vessels, labor_cost_per_day, labor_cost_per_employee)
 ```
@@ -173,23 +175,25 @@ Large variability across size classes but in general larger vessels spend more o
 
 ## Norway 
 
-Costs from Norway are already average per vessel estimates. All values are in Norwegian Kroners, the same method is followed as above. The currency is first inflated to 2019 Kroners and then converted to 2019 USD. Where the inflation rate is based on the CPI using the formula $CPI_{2019}~/~CPI_{initial}$ and all CPI values are annual averages from [Statistics Norway](https://www.ssb.no/en/priser-og-prisindekser/konsumpriser/statistikk/konsumprisindeksen) Table 1.  The exchange rate for 2019 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates). 
+Costs from Norway are already average per vessel estimates. All values are in Norwegian Kroners, the same method is followed as above. The currency is first inflated to 2018 Kroners and then converted to 2018 USD. Where the inflation rate is based on the CPI using the formula $CPI_{2018}~/~CPI_{initial}$ and all CPI values are annual averages from [Statistics Norway](https://www.ssb.no/en/priser-og-prisindekser/konsumpriser/statistikk/konsumprisindeksen) Table 1.  The exchange rate for 2018 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates). 
 
+*1.20.22 - updated years for the study are only 2016-2018 so we filter the final data set to only include these years*  
 ```{r nor-labor-costs, message=F, warning=F}
 # Read in norway ref data 
 nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
 
 # Inflation rates 
-nok_rates <- data.frame(year = 2016:2019,
-                        infl_rate = c(1.0695, 1.0502, 1.0221, 1))
+nok_rates <- data.frame(year = 2016:2018,
+                        infl_rate = c(1.0463, 1.0274, 1))
 
-# Inflate and convert to 2019 USD (conversion rate = 8.802)
+# Inflate and convert to 2018 USD (conversion rate = 8.143)
 nor_labor_cost_usd <- nor_ref %>% 
+  dplyr::filter(year < 2019) %>% 
   left_join(nok_rates, by = "year") %>% 
-  # Inflate to 2019 Kroners
+  # Inflate to 2018 Kroners
   dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(. * infl_rate)) %>% 
-  # Convert to 2019 USD
-  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(./8.802)) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(./8.143)) %>% 
   dplyr::select(flag, year, length_class, labor_cost_per_day, labor_cost_per_vessel, total_operating_costs)
 ```
 
@@ -198,12 +202,12 @@ nor_labor_cost_usd <- nor_ref %>%
 
 ```{r add-to-fuel-costs, message=F, warning=F}
 # Read in vessel costs for ssvid, year, and gaps
-vessel_year_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2019usd.csv"))
+vessel_year_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2018usd.csv"))
 
 # Check that days + gap days isn't > 365
 check_total_days <- vessel_year_costs %>% 
   dplyr::mutate(total_days = days + gap_days) %>% 
-  dplyr::filter(total_days > 365) # In some cases (403 or 2% of vessel years) it is
+  dplyr::filter(total_days > 365) # In some cases (310 or 2% of vessel years) it is
 
 # Vessel length from the characteristics 
 vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) %>% 
@@ -231,7 +235,7 @@ vessel_years <- vessel_year_costs %>%
                                        TRUE ~ "DTS"))
 
 
-# Add labor costs per day - already all in 2019 USD
+# Add labor costs per day - already all in 2018 USD
 # Cap total days at 365
 vessel_year_labor_costs <- vessel_years %>% 
   left_join(eu_labor_cost_usd %>% 
@@ -372,7 +376,6 @@ labor_rf     <- readRDS(file.path(emLab_project_dir, "data/02_processed/costs/la
 ```
 
 ```{r compare-gf-data, message=F, warning=F}
-
 # Combine results of both methods
 compare_gf <- labor_ranked %>% 
   dplyr::rename(total_labor_cost_ranked = total_labor_cost,
@@ -403,7 +406,7 @@ compare_gf_plot <- ggplot(compare_gf, aes(x=labor_cost_per_day_ranked, y=labor_c
 We'll need to calculate total costs and using both gapfilled methods and then compare the results.
 
 ```{r save-labor-costs, message=F, warning=F}
-write_csv(compare_gf, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2019usd.csv"))
+write_csv(compare_gf, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2018usd.csv"))
 ```
 
 # Summarize Labor Costs

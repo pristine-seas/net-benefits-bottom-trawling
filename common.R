@@ -40,8 +40,8 @@ save_maps <- function(plot_name, file_name){
          plot = plot_name,
          bg = 'transparent',
          units = "in",
-         width = 8,
-         height = 6, 
+         width = 7,
+         height = 7, 
          dpi = 300)
   
 }

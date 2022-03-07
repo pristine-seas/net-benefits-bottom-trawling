@@ -24,8 +24,8 @@ library(ggrepel)
 source(here::here("common.R"))
 
 # Read in fuel costs and labor costs 
-fuel_cost  <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2019usd.csv"))
-labor_cost <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2019usd.csv"))
+fuel_cost  <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2018usd.csv"))
+labor_cost <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2018usd.csv"))
 
 # EU and Norway references for total costs
 eu_ref  <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
@@ -79,13 +79,15 @@ kable(cost_summary,
 
 # Fraction of Total Costs
 
+*1.20.22 - updated years for the study are only 2016-2018 so we filter the final data set to only include these years*  
 ## EU Total Costs
 
 All costs from the EU Annual Economic Report including: energy costs, other variable costs, other non-variable costs, crew wages, unpaid labor costs, repair & maintenance costs, and rights costs (value of quota and other fishing rights)
 
 ```{r eu-fraction-total-costs, message=F, warning=F}
 # All costs - note missing depreciation costs and opportunity cost of capital that were used in High Seas paper 
-eu_fraction_total_costs <- eu_ref %>% 
+eu_fraction_total_costs <- eu_ref %>%
+  dplyr::filter(year < 2019) %>% 
   replace(is.na(.), 0) %>% 
   group_by(flag, year, length_class, fishing_tech) %>% 
   dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
@@ -100,6 +102,7 @@ eu_fraction_total_costs <- eu_ref %>%
 
 ```{r nor-fraction-total-costs, message=F, warning=F}
 nor_fraction_total_costs <- nor_ref %>% 
+  dplyr::filter(year < 2019) %>% 
   dplyr::mutate(fraction_fuel_and_labor = (labor_cost_per_vessel + fuel_oil_cost) / total_operating_costs) %>% 
   dplyr::select(flag, year, length_class, fraction_fuel_and_labor)
 ```
@@ -271,7 +274,8 @@ frac_by_flag_plot <- ggplot() +
   scale_y_continuous(expand = c(0,0),
                      limits = c(0,1),
                      breaks = seq(0.25,1,by=0.25)) + 
-  scale_x_continuous(expand = c(0.03,0.03)) + 
+  scale_x_continuous(expand = c(0.03,0.03),
+                     breaks = c(2016,2017,2018)) + 
   labs(x = "Year",
        y = "Fraction of Total Cost",
        title = "Fuel and Labor as a Fraction of Total Cost by Flag and Year",
@@ -292,7 +296,8 @@ The fraction of total cost for Great Britain and Denmark seem low - what expense
 ```{r total-cost-uk-denmark, message=F, warning=F}
 # Find the fraction of total cost from different cost categories 
 uk_costs <- eu_ref %>% 
-  dplyr::filter(flag == "GBR") %>% 
+  dplyr::filter(flag == "GBR",
+                year < 2019) %>% 
   replace(is.na(.), 0) %>% 
   group_by(flag, year) %>% 
   summarize(total_energy_cost = sum(energy_costs),
@@ -311,7 +316,8 @@ uk_costs <- eu_ref %>%
                 percent_labor = total_labor / total_costs)
 
 denmark_costs <- eu_ref %>% 
-  dplyr::filter(flag == "DNK") %>% 
+  dplyr::filter(flag == "DNK",
+                year < 2019) %>% 
   replace(is.na(.), 0) %>% 
   group_by(flag, year) %>% 
   summarize(total_energy_cost = sum(energy_costs),
@@ -334,9 +340,9 @@ The largest cost by year for both the UK fleet and Danish fleet are 'rights cost
 
 ### Update
 
-Updated estimates were found for the UK fleet through the [2018](https://www.seafish.org/document/?id=0748BE36-187C-4245-BCC9-753324BD1A19) and [2019](https://www.seafish.org/document/?id=C0640CF9-A9C8-4D03-8C35-6F7A966AD056) Economics of the UK Fishing Fleet reports. Estimates for the fraction of total operating costs from fuel and labor were calculated for each trawling class using the total operating cost estimates from Table 3, the fuel cost estimates from Table 4, and the labor cost estimates for Table 5. The final fraction of fuel and labor costs in each year is an average of 8 trawling classes. The updated fraction of total costs for the UK range from 48.1% to 55.5%.  
+Updated estimates for Denmark were obtained through [Statistics Denmark](https://www.statbank.dk/20207) for 8 classes of trawling vessels from 2016-2018. For each class and each year all the operating costs in Section E were downloaded including: E.1 Energy; E.2 Quota rent/fish & feed; E.3 landing, sale, and distribution; E.4 Rent, use of private cars and services; E.5 Maintenance; E.6 Administration; E.7 Insurance; E.8 Wage Expenses; and E.9 Depreciation. Total operating costs were calculated as the sum of all section E costs and the fraction of fuel and labor was calculated by summing E.1 energy costs and E.8 wage expenses. The total fraction of fuel and labor is the average fraction of fuel and labor across all 8 trawling classes. The updated fraction of total costs for Denmark are still lower than most countries and range from 39.9% to 43.2%. 
 
-Updated estimates for Denmark were obtained through [Statistics Denmark](https://www.statbank.dk/20207) for 8 classes of trawling vessels from 2016-2019. For each class and each year all the operating costs in Section E were downloaded including: E.1 Energy; E.2 Quota rent/fish & feed; E.3 landing, sale, and distribution; E.4 Rent, use of private cars and services; E.5 Maintenance; E.6 Administration; E.7 Insurance; E.8 Wage Expenses; and E.9 Depreciation. Total operating costs were calculated as the sum of all section E costs and the fraction of fuel and labor was calculated by summing E.1 energy costs and E.8 wage expenses. The total fraction of fuel and labor is the average fraction of fuel and labor across all 8 trawling classes. The updated fraction of total costs for Denmark are still lower than most countries and range from 39.9% to 43.2%.      
+Updated estimates were found for the UK fleet through the [2018](https://www.seafish.org/document/?id=0748BE36-187C-4245-BCC9-753324BD1A19) and [2019](https://www.seafish.org/document/?id=C0640CF9-A9C8-4D03-8C35-6F7A966AD056) Economics of the UK Fishing Fleet reports. Estimates for the fraction of total operating costs from fuel and labor were calculated for each trawling class using the total operating cost estimates from Table 3, the fuel cost estimates from Table 4, and the labor cost estimates for Table 5. The final fraction of fuel and labor costs in each year is an average of 8 trawling classes. The updated fraction of total costs for the UK range from 48.1% to 55.5%.  
 
 ```{r update-frac-estimates, message=F, warning=F}
 # Denmark raw data
@@ -361,12 +367,13 @@ denmark_frac_tc <- denmark_raw %>%
                 fuel_and_labor_cost = energy_cost + labor_cost) %>% 
   dplyr::mutate(fraction_total_cost = fuel_and_labor_cost / total_cost) %>% 
   group_by(flag, year) %>% 
-  summarize(updated_fraction_total_cost = mean(fraction_total_cost))
+  summarize(updated_fraction_total_cost = mean(fraction_total_cost)) %>% 
+  dplyr::filter(year < 2019)
 
 # UK estimates
-uk_frac_tc <- data.frame(flag = rep("GBR", 4),
-                         year = 2016:2019,
-                         updated_fraction_total_cost = c(0.481, 0.533, 0.553, 0.555))
+uk_frac_tc <- data.frame(flag = rep("GBR", 3),
+                         year = 2016:2018,
+                         updated_fraction_total_cost = c(0.481, 0.533, 0.553))
 
 # Apply updated estimates for Denmark and the UK by year
 frac_total_cost_gf_updated <- frac_total_cost_gf %>% 
@@ -390,9 +397,8 @@ total_costs <- frac_total_cost_gf_updated %>%
                 total_cost_low_rf = (total_fuel_cost_with_gaps_low + total_labor_cost_rf) / fraction_total_cost_rf,
                 total_cost_high_rf = (total_fuel_cost_with_gaps_high + total_labor_cost_rf) / fraction_total_cost_rf) 
 
-# Summarize 2016-2018 only
+# Summarize
 tc_summary <- total_costs %>% 
-  dplyr::filter(year < 2019) %>% 
   group_by(year) %>% 
   summarize(fuel_cost_millions_low = sum(total_fuel_cost_with_gaps_low)/1000000,
             fuel_cost_millions_high = sum(total_fuel_cost_with_gaps_high)/1000000,
@@ -419,11 +425,12 @@ kable(tc_summary,
 
 ## Compare Total Costs
 
-Compare the total costs from both the ranked and RF gapfill methods to the average total cost per vessel from the EU reference report and the Norway reference sheet. All values are in 2019 USD. 
+Compare the total costs from both the ranked and RF gapfill methods to the average total cost per vessel from the EU reference report and the Norway reference sheet. All values are in 2018 USD. Inflation rates and conversion rates are the same as those used in `06_labor_costs`.   
 
 ```{r compare-total-costs, message=F, warning=F}
-# EU average total cost per vessel 2019 USD
+# EU average total cost per vessel 2018 USD
 eu_avg_total_cost <- eu_ref %>% 
+  dplyr::filter(year < 2019) %>% 
   replace(is.na(.), 0) %>% 
   group_by(flag, year, length_class, fishing_tech) %>% 
   dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
@@ -431,37 +438,36 @@ eu_avg_total_cost <- eu_ref %>%
   ungroup() %>% 
   dplyr::filter(total_costs > 0) %>% 
   dplyr::mutate(total_cost_per_vessel = total_costs / number_of_vessels) %>% 
-  # Inflate to 2019 Euros 
-  dplyr::mutate(total_cost_per_vessel_usd = total_cost_per_vessel * 1.0542) %>% 
-  # Convert to 2019 USD
-  dplyr::mutate(total_cost_per_vessel_2019usd = total_cost_per_vessel_usd / 0.940) %>%
-  dplyr::select(flag, year, length_class, gear_group = fishing_tech, total_cost_per_vessel_2019usd)
+  # Inflate 2015 Euros to 2018 Euros 
+  dplyr::mutate(total_cost_per_vessel_2018euro = total_cost_per_vessel * 1.0389) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate(total_cost_per_vessel_2018usd = total_cost_per_vessel_2018euro / 0.848) %>%
+  dplyr::select(flag, year, length_class, gear_group = fishing_tech, total_cost_per_vessel_2018usd)
 
 # Inflation rates 
-nok_rates <- data.frame(year = 2016:2019,
-                        infl_rate = c(1.0695, 1.0502, 1.0221, 1))
+nok_rates <- data.frame(year = 2016:2018,
+                        infl_rate = c(1.0463, 1.0274, 1))
 
-# Norway avg total cost per vessel 2019 USD
+# Norway avg total cost per vessel 2018 USD
 nor_avg_total_cost <- nor_ref %>% 
+  dplyr::filter(year < 2019) %>% 
   left_join(nok_rates, by = "year") %>% 
-  # Inflate to 2019 Kroners
-  dplyr::mutate(total_cost_2019kroners = total_operating_costs * infl_rate) %>% 
-  # Convert to 2019 USD
-  dplyr::mutate(total_cost_2019usd = total_cost_2019kroners / 8.802) %>%
-  dplyr::select(flag, year, length_class, total_cost_2019usd)
+  # Inflate to 2018 Kroners
+  dplyr::mutate(total_cost_2018kroners = total_operating_costs * infl_rate) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate(total_cost_2018usd = total_cost_2018kroners / 8.143) %>%
+  dplyr::select(flag, year, length_class, total_cost_2018usd)
 
 # Combine total costs
 combined_total_costs <- total_costs %>% 
   dplyr::select(flag, year, length_class, gear_group, gapfilled_frac_tc, total_cost_low_ranked, total_cost_high_ranked, total_cost_low_rf, total_cost_high_rf) %>% 
   left_join(eu_avg_total_cost, by = c("flag", "year", "gear_group", "length_class")) %>% 
   left_join(nor_avg_total_cost, by = c("flag", "year", "length_class")) %>% 
-  dplyr::mutate(reported_avg_total_cost = if_else(is.na(total_cost_per_vessel_2019usd), total_cost_2019usd, total_cost_per_vessel_2019usd)) %>% 
-  dplyr::select(-total_cost_per_vessel_2019usd, -total_cost_2019usd)
+  dplyr::mutate(reported_avg_total_cost = if_else(is.na(total_cost_per_vessel_2018usd), total_cost_2018usd, total_cost_per_vessel_2018usd)) %>% 
+  dplyr::select(-total_cost_per_vessel_2018usd, -total_cost_2018usd)
 
 # Compare fuel cost & consumption by flag, year, gear group, and length
-# Filter for only 2016-2018
 compare_total_costs <- combined_total_costs %>% 
-  dplyr::filter(year < 2019) %>% 
   group_by(flag, year, gear_group, length_class) %>% 
   summarize(avg_calculated_tc_ranked_low = mean(total_cost_low_ranked),
             avg_calculated_tc_ranked_high = mean(total_cost_high_ranked),
@@ -482,10 +488,10 @@ low_tc_plot <- ggplot(compare_total_costs) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,20,5),
-                     limits = c(0,21)) +
+                     limits = c(0,23)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,20,5),
-                     limits = c(0,21)) +
+                     limits = c(0,23)) +
   labs(x = "Average calculated low total cost per vessel (million USD)",
        y = "Average reported total cost per vessel (million USD)",
        color = "Length Class",
@@ -500,10 +506,10 @@ high_tc_plot <- ggplot(compare_total_costs) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,20,5),
-                     limits = c(0,21)) +
+                     limits = c(0,23)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,20,5),
-                     limits = c(0,21)) +
+                     limits = c(0,23)) +
   labs(x = "Average calculated high total cost per vessel (million USD)",
        y = "Average reported total cost per vessel (million USD)",
        color = "Length Class",
@@ -537,6 +543,7 @@ flags_0_6 <- c("BGR", "CYP", "ESP", "FRA", "GRC",
 
 # Get vessel-year data to match the length classes in EU & Norway data
 vessel_years <- vessel_characteristics %>% 
+  dplyr::filter(year < 2019) %>% 
   dplyr::mutate(length_class = as.character(cut(length_m,  breaks = c(0,10,12,18,24,40,200), right = F))) %>%
   # Adjust length classes to match the EU breakdown (some flags use 0-6 & 6-12 instead of 0-10 & 10-12)
   # Adjust length classes for Norway's fleet using 0-11, 11-28, 28+
@@ -553,26 +560,27 @@ vessel_years <- vessel_characteristics %>%
   dplyr::select(-length_m)
 ```
 
-Compare fuel cost and consumption estimates for the trawling fleet to cost estimates provided in reports from the EU and Norway. The calculated fuel consumption is in metric tonnes per vessel, while the reported EU estimates are in litres per "fleet" (by flag, year, gear group, and length class). An estimate of litres per tonne of gas oil from the [European Cetacean Bycatch Campaign](http://www.eurocbc.org/Standard%20Conversion%20Factors%20dti_converfactors.pdf) is used to convert the EU reported estimates. The calculated fuel costs are in USD and the EU and Norway fuel costs are in Euros and Kroners, respectively.  
+Compare fuel cost and consumption estimates for the trawling fleet to cost estimates provided in reports from the EU and Norway. The calculated fuel consumption is in metric tonnes per vessel, while the reported EU estimates are in litres per "fleet" (by flag, year, gear group, and length class). An estimate of litres per tonne of gas oil from the [European Cetacean Bycatch Campaign](http://www.eurocbc.org/Standard%20Conversion%20Factors%20dti_converfactors.pdf) is used to convert the EU reported estimates. The calculated fuel costs are in USD and the EU and Norway fuel costs are in Euros and Kroners, respectively. Inflation rates and conversion rates are the same as those used in `06_labor_costs` and above.    
 
 ```{r compare-fuel-costs, message=F, warning=F}
 # Inflation rates 
-nok_rates <- data.frame(year = 2016:2019,
-                        infl_rate = c(1.0695, 1.0502, 1.0221, 1))
+nok_rates <- data.frame(year = 2016:2018,
+                        infl_rate = c(1.0463, 1.0274, 1))
 
-# Calculated fuel costs 2019 USD (in tons per vessel)
+# Calculated fuel costs 2018 USD (in tons per vessel)
 calc_fuel_costs <- fuel_cost %>% 
   dplyr::select(ssvid, year, total_fuel_consumption_with_gaps_high, total_fuel_cost_low, total_fuel_cost_with_gaps_low, total_fuel_cost_high, total_fuel_cost_with_gaps_high) %>% 
   left_join(vessel_years, by = c("ssvid", "year"))
 
 # Eu fuel costs and consumption (in litres per "fleet")
 eu_ref_fuel_cost <- eu_ref %>% 
+  dplyr::filter(year < 2019) %>% 
   dplyr::select(flag, year, number_of_vessels, length_class, gear_group = fishing_tech, energy_costs, energy_consumption) %>% 
-  # Inflate to 2019 Euros 
-  dplyr::mutate(energy_cost_2019euros = energy_costs * 1.0542) %>% 
-  # Convert to 2019 USD
-  dplyr::mutate(energy_cost_2019usd = energy_cost_2019euros / 0.940) %>% 
-  dplyr::mutate(energy_cost_usd_vessel = energy_cost_2019usd / number_of_vessels) %>% 
+  # Inflate to 2018 Euros 
+  dplyr::mutate(energy_cost_2018euros = energy_costs * 1.0389) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate(energy_cost_2018usd = energy_cost_2018euros / 0.848) %>% 
+  dplyr::mutate(energy_cost_usd_vessel = energy_cost_2018usd / number_of_vessels) %>% 
   # Convert litres/fleet to tons/vessel
   dplyr::mutate(energy_consumption_tons = energy_consumption / 1167) %>% 
   dplyr::mutate(energy_consumption_tons_vessel = energy_consumption_tons / number_of_vessels) %>% 
@@ -580,25 +588,24 @@ eu_ref_fuel_cost <- eu_ref %>%
 
 # Norway fuel costs 
 nor_ref_fuel_cost <- nor_ref %>% 
+  dplyr::filter(year < 2019) %>% 
   dplyr::select(flag, year, length_class, fuel_oil_cost) %>% 
   left_join(nok_rates, by = "year") %>% 
-  # Inflate to 2019 Kroners
-  dplyr::mutate(fuel_cost_2019kroners = fuel_oil_cost * infl_rate) %>% 
-  # Convert to 2019 USD
-  dplyr::mutate(fuel_cost_2019usd = fuel_cost_2019kroners / 8.802) %>%  
-  dplyr::select(flag, year, length_class, fuel_cost_2019usd)
+  # Inflate to 2018 Kroners
+  dplyr::mutate(fuel_cost_2018kroners = fuel_oil_cost * infl_rate) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate(fuel_cost_2018usd = fuel_cost_2018kroners / 8.143) %>%  
+  dplyr::select(flag, year, length_class, fuel_cost_2018usd)
 
 # Combine 
 combined_fuel_costs <- calc_fuel_costs %>% 
   left_join(eu_ref_fuel_cost, by = c("flag", "year", "gear_group", "length_class")) %>% 
   left_join(nor_ref_fuel_cost, by = c("flag", "year", "length_class")) %>% 
-  dplyr::mutate(reported_avg_energy_cost = if_else(is.na(energy_cost_usd_vessel), fuel_cost_2019usd, energy_cost_usd_vessel)) %>% 
-  dplyr::select(-fuel_cost_2019usd, -energy_cost_usd_vessel)
+  dplyr::mutate(reported_avg_energy_cost = if_else(is.na(energy_cost_usd_vessel), fuel_cost_2018usd, energy_cost_usd_vessel)) %>% 
+  dplyr::select(-fuel_cost_2018usd, -energy_cost_usd_vessel)
 
 # Compare fuel cost & consumption by flag, year, gear group, and length
-# Filter for 2016-2018
 compare_fuel <- combined_fuel_costs %>% 
-  dplyr::filter(year < 2019) %>% 
   group_by(flag, year, gear_group, length_class) %>% 
   summarize(avg_calculated_fuel_consumption = mean(total_fuel_consumption_with_gaps_high),
             avg_reported_consumption = mean(energy_consumption_tons_vessel, na.rm=T),
@@ -618,10 +625,10 @@ consumption_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,2000,500),
-                     limits = c(0,2100)) + 
+                     limits = c(0,2300)) + 
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,2000,500),
-                     limits = c(0,2100)) + 
+                     limits = c(0,2300)) + 
   labs(x = "Average calculated fuel consumption per vessel",
        y = "Average reported fuel consumption per vessel",
        color = "Length Class",
@@ -636,10 +643,10 @@ low_cost_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1500000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1500000)) +
   labs(x = "Average calculated low fuel cost per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
@@ -654,10 +661,10 @@ low_gaps_cost_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1500000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1500000)) +
   labs(x = "Average calculated low fuel cost with gaps per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
@@ -672,10 +679,10 @@ high_cost_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1702000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1702000)) +
   labs(x = "Average calculated high fuel cost per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
@@ -690,10 +697,10 @@ high_gaps_cost_plot <- ggplot(compare_fuel) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1702000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,1500000,250000),
-                     limits = c(0,1510100)) +
+                     limits = c(0,1702000)) +
   labs(x = "Average calculated high fuel cost with gaps per vessel",
        y = "Average reported fuel cost per vessel",
        color = "Length Class",
@@ -702,14 +709,12 @@ high_gaps_cost_plot <- ggplot(compare_fuel) +
   theme_bw()
 
 ## Compare total calculated fuel cost to total reported fuel cost by flag 
-# Filter for 2016-2018
 # Use low with gaps as best estimate and high no gaps as next best estimate
 total_fuel_costs_flag <- combined_fuel_costs %>% 
-  dplyr::filter(!is.na(reported_avg_energy_cost),
-                year < 2019) %>% 
+  dplyr::filter(!is.na(reported_avg_energy_cost)) %>% 
   group_by(flag) %>% 
   summarize(total_calculated_fuel_cost_low_million_usd = sum(total_fuel_cost_with_gaps_low) / 1000000,
-            total_calculated_fuel_cost_high_million_usd = sum(total_fuel_cost_with_gaps_high) / 1000000,
+            total_calculated_fuel_cost_high_million_usd = sum(total_fuel_cost_high) / 1000000,
             total_reported_fuel_cost_million_usd = sum(reported_avg_energy_cost) / 1000000)
 
 # Graph it 
@@ -718,11 +723,11 @@ total_fuel_cost_low_plot <- ggplot(total_fuel_costs_flag) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,376)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,376)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   labs(x = "Total Calculated Fuel Cost Low with Gaps (million USD)",
        y = "Total Reported Fuel Cost (million USD)",
        color = "Flag",
@@ -735,11 +740,11 @@ total_fuel_cost_high_plot <- ggplot(total_fuel_costs_flag) +
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,376)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   scale_y_continuous(expand = c(0,0),
-                     breaks = seq(0,350,50),
-                     limits = c(0,376)) +
+                     breaks = seq(0,450,50),
+                     limits = c(0,451)) +
   labs(x = "Total Calculated Fuel Cost High with Gaps (million USD)",
        y = "Total Reported Fuel Cost (million USD)",
        color = "Flag",
@@ -788,7 +793,7 @@ ggsave(total_fuel_cost_high_plot,
 ## Compare Labor Cost Estimates
 
 ```{r ilo-wages, message=F, warning=F}
-# Find average wages for fisheries & ag (OCU_ISCO08_6) 2016-2020 
+# Find average wages for fisheries & ag (OCU_ISCO08_6) 2016-2018 
 ilo_wages_clean <- ilo_wages %>% 
   dplyr::filter(time >= 2016 & time < 2019,
                 classif1 == "OCU_ISCO08_6",
@@ -821,9 +826,7 @@ Compare the calculated estimates of labor cost (in USD/year) to an estimated lab
   
 ```{r compare-labor-costs, message=F, warning=F}
 ## Estimated total labor cost = days at sea * daily wage/person * crew size
-# Filter only 2016-2018
 compare_labor <- labor_cost %>% 
-  dplyr::filter(year < 2019) %>% 
   left_join(vessel_years) %>% 
   left_join(ilo_daily_wages, by = "flag") %>% 
   dplyr::filter(!is.na(avg_daily_wages)) %>% 
@@ -842,10 +845,10 @@ total_labor_cost_ranked_plot <- ggplot(compare_labor) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,3500000,500000),
-                     limits = c(0,3500000)) +
+                     limits = c(0,3800000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,3500000,500000),
-                     limits = c(0,3500000)) +
+                     limits = c(0,3800000)) +
   labs(x = "Average calculated total labor cost per vessel (Ranked method)",
        y = "Average ILO estimated total labor cost per vessel",
        color = "Gapfilled",
@@ -861,10 +864,10 @@ total_labor_cost_rf_plot <- ggplot(compare_labor) +
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
                      breaks = seq(0,3500000,500000),
-                     limits = c(0,3500000)) +
+                     limits = c(0,3800000)) +
   scale_y_continuous(expand = c(0,0),
                      breaks = seq(0,3500000,500000),
-                     limits = c(0,3500000)) +
+                     limits = c(0,3800000)) +
   labs(x = "Average calculated total labor cost per vessel (RF method)",
        y = "Average ILO estimated total labor cost per vessel",
        color = "Gapfilled",
@@ -903,6 +906,6 @@ final_costs_vessel_year <- total_costs %>%
 
 
 # Save the entire total costs data 
-write_csv(final_costs_vessel_year, file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2019usd.csv"))
+write_csv(final_costs_vessel_year, file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2018usd.csv"))
 ```
 
