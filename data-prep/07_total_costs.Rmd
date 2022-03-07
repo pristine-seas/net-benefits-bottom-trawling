@@ -20,6 +20,7 @@ library(tidyverse)
 library(missForest)
 library(kableExtra)
 library(ggrepel)
+library(bigrquery)
 
 source(here::here("common.R"))
 
@@ -908,4 +909,64 @@ final_costs_vessel_year <- total_costs %>%
 # Save the entire total costs data 
 write_csv(final_costs_vessel_year, file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2018usd.csv"))
 ```
+
+# Apportion Total Costs 
+
+Total costs are apportioned based on the fraction of effort in each EEZ. We first allocate total costs to all EEZs where a vessel fishes in a given year based on the fraction of effort in that EEZ. We then retain only costs that fall within the EEZs of the EU, Norway, the UK, and Russia. 
+
+```{r apportion-total-cost}
+# Total costs data
+total_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2018usd.csv")) %>% 
+  dplyr::select(ssvid, year, flag, total_cost_low_rf)
+
+# Fraction of effort by EEZ 
+fraction_effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_fraction_effort_by_eez",
+                                     n_max = Inf) 
+fraction_effort <- fraction_effort %>% 
+  dplyr::mutate(ssvid = as.double(ssvid))
+  
+# EEZ info 
+russia <- data.frame(eez_id = 5690, iso3 = 'RUS')
+
+eez_info <- bq_table_download("emlab-gcp.trawling_economics.eez_index_europe",
+                              n_max = Inf) %>% 
+  dplyr::select(eez_id, iso3) %>% 
+  bind_rows(russia)
+
+# Calculate total costs for each eez 
+apportioned_costs <- fraction_effort %>% 
+  left_join(total_costs, by = c('ssvid', 'year')) %>% 
+  dplyr::mutate(eez_total_cost = total_cost_low_rf * frac_hours_eez)
+
+# Filter for only EEZs in the EU, Norway, UK, and Russia 
+europe_costs <- apportioned_costs %>% 
+  inner_join(eez_info, by = c("eez_id", "eez_iso3" = "iso3")) %>% 
+  dplyr::select(ssvid, year, flag, eez_id, eez_iso3, frac_hours_eez,
+                total_annual_cost = total_cost_low_rf, eez_total_cost)
+
+# Save output
+write_csv(europe_costs, file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_tc_europe_2018usd.csv"))
+```
+
+
+# Flag-Year Totol Costs
+
+Sum the apportioned total costs by flag and year
+
+```{r flag-year-tc}
+europe_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_tc_europe_2018usd.csv"))
+
+# Summarize total costs by flag and year
+flag_year_tc <- europe_costs %>% 
+  group_by(flag, year) %>% 
+  summarize(total_costs = sum(eez_total_cost)) %>% 
+  ungroup()
+
+write_csv(flag_year_tc, file.path(emLab_project_dir, "data/02_processed/costs/flag_year_tc_europe_2018usd.csv"))
+```
+
+
+
+
+
 
