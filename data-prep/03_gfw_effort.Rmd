@@ -116,13 +116,10 @@ bq_project_query("emlab-gcp",
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 ```
 
+# Binned Effort
 
-# Calculate Effort in European EEZs 
-
-To ease the process of matching effort and catch data, we are only analyzing costs for effort that occurs in the EU, Norway, UK, and Russia (i.e. any effort occurring in the `europe_eez_index` and Russia). Calculate fishing effort (hours and kwh) by vessel on 0.01 x 0.01 degree grids from 2016-2018 for effort in the EU, UK, Norway, and Russia. This query uses the above table of AIS positions.  
-
-```{r sql-europe-effort, eval=F}
-sql_effort_europe <- "#StandardSQL
+```{r sql-binned-effort, eval=F}
+sql_effort <- "#StandardSQL
 
 WITH 
 
@@ -139,31 +136,11 @@ WITH
     FROM 
       `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
   ),
-
-  #########################
-  # EEZs of interest + Russia
   
-  eezs AS (
-    SELECT 
-      *
-    FROM 
-      `emlab-gcp.trawling_economics.eez_index_europe`
-    UNION ALL
-    SELECT 
-      eez_id,
-      reporting_name,
-      territory1 AS territory,
-      territory1_iso3 AS iso3,
-      eez_type
-    FROM 
-      `world-fishing-827.gfw_research.eez_info`
-    WHERE territory1_iso3 = 'RUS'
-  ),
-
   #########################
-  # Fishing hours by eez 
+  # Calculate fishing hours 
 
-  fishing_hours AS (
+  calc_fishing_hours AS (
     SELECT 
       ssvid,
       year,
@@ -195,23 +172,6 @@ WITH
   ),
 
   #########################
-  # Restrict to EEZs on list
-  fishing_hours_europe AS (
-    SELECT 
-      *
-    FROM 
-      fishing_hours
-    JOIN (
-      SELECT 
-        eez_id,
-        iso3 AS eez_iso3
-      FROM 
-        eezs
-    )
-    USING (eez_id)
-  ),
-
-  #########################
   # Bin fishing hours at 
   # 0.01 x 0.01 degrees 
 
@@ -222,7 +182,6 @@ WITH
       lat_bin,
       lon_bin,
       eez_id,
-      eez_iso3,
       gear_group,
       gear_width,
       engine_power_kw,
@@ -230,8 +189,8 @@ WITH
       ROUND(SUM(fishing_hours), 2) AS fishing_hours,
       ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fishing_nm
     FROM 
-      fishing_hours_europe
-    GROUP BY 1,2,3,4,5,6,7,8,9
+      calc_fishing_hours
+    GROUP BY 1,2,3,4,5,6,7,8
   ),
 
   #########################
@@ -244,7 +203,6 @@ WITH
       lat_bin,
       lon_bin,
       eez_id,
-      eez_iso3,
       fishing_hours,
       ROUND(fishing_hours * engine_power_kw, 2) AS fishing_effort_kwh,
       distance_fishing_nm,
@@ -262,9 +220,82 @@ WITH
 options(scipen = 20)
 
 bq_project_query("emlab-gcp", 
-                 sql_effort_europe,
+                 sql_effort,
                  destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw_binned_effort_europe_by_ssvid",
+                                              table = "gfw_binned_effort_by_ssvid",
+                                              dataset = "trawling_economics"),
+                 write_disposition = 'WRITE_TRUNCATE',
+                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+```
+
+
+# Effort by EEZs 
+
+Total costs will be apportioned to EEZs based on the fraction of total effort in each EEZ. This query calculates the fraction of fishing hours and fishing effort in each EEZ for every vessel-year.    
+
+```{r sql-frac-effort-eez, eval=F}
+sql_effort_eezs <- "#StandardSQL
+
+WITH 
+
+  #########################
+  # Aggregate effort by ssvid and EEZ
+  
+  effort_by_eez AS (
+    SELECT 
+      ssvid,
+      year,
+      eez_id,
+      SUM(fishing_hours) AS eez_fishing_hours,
+      SUM(fishing_effort_kwh) AS eez_effort_kwh
+    FROM 
+      `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+    GROUP BY 1,2,3
+  ),
+  
+  #########################
+  # Total effort by ssvid and year
+  
+  total_effort AS (
+    SELECT 
+      ssvid,
+      year,
+      SUM(fishing_hours) AS total_fishing_hours,
+      SUM(fishing_effort_kwh) AS total_effort_kwh
+    FROM 
+      `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+    GROUP BY 1,2
+  ),
+  
+  #########################
+  # Join total effort and EEZ effort
+  # Calculate fraction of effort in each EEZ
+  
+  frac_effort AS (
+    SELECT 
+      *,
+      eez_fishing_hours / total_fishing_hours AS frac_hours_eez,
+      eez_effort_kwh / total_effort_kwh AS frac_effort_eez
+    FROM 
+      effort_by_eez
+    LEFT JOIN 
+      total_effort
+    USING(ssvid, year)
+    WHERE eez_fishing_hours > 0
+  )
+  
+  #########################
+  
+  SELECT * FROM frac_effort"
+```
+
+```{r save-frac-effort-to-bigquery, eval=F}
+options(scipen = 20)
+
+bq_project_query("emlab-gcp", 
+                 sql_effort_eezs,
+                 destination_table = bq_table(project = "emlab-gcp",
+                                              table = "gfw_fraction_effort_by_eez",
                                               dataset = "trawling_economics"),
                  write_disposition = 'WRITE_TRUNCATE',
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
