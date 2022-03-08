@@ -1,0 +1,59 @@
+---
+title: 'Profits'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+
+source(here::here("common.R"))
+
+# Flag-year total costs
+flag_year_tc <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/flag_year_tc_europe_2018usd.csv"))
+
+# Flag-year revenue 
+flag_year_rev <- read_csv(file.path(emLab_project_dir,"data/02_processed/catch/flag_year_rev_europe_2018usd.csv"))
+
+```
+
+# Filter Data
+
+Based on the comparisons of catch and effort the following flag-years are filtered out of the final dataset due to missing data:  
+
+ - Bulgaria 2018  
+ - Finland 2016-2018  
+ - Lithuania 2016  
+ - Latvia 2016-2018  
+ - Malta 2017-2018  
+ - Poland 2016-2018  
+ - Cypurs 2016-2018  
+ 
+```{r combine-tc-rev}
+# Combine total costs and revenues by flag-year
+flag_year_combined <- flag_year_tc %>% 
+  full_join(flag_year_rev, by = c("flag", "year"))
+```
+
+# Profits
+
+
+## Simple Profits
+
+The first calculation of profits just uses revenue and total cost. Profit is calculated at the flag-year level using:  
+
+$P = R - TC$  
+
+```{r simple-profits}
+
+```
+
