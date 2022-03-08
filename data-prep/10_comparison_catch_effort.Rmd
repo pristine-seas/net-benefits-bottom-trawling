@@ -40,24 +40,25 @@ eezs_europe <- bq_project_query('emlab-gcp',
 ``` 
 
 
-```{r compare-catch-both-efforts, message=F, warning=F, include=F}
-# Download original effort used in analysis by flag and eez
-effort_analysis <- bq_table_download("emlab-gcp.trawling_economics.gfw_effort_europe_by_flag_and_eez",
+```{r compare-catch-effort, message=F, warning=F, include=F}
+### Effort 
+# Vessel characteristics (for flag)
+vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics",
+                                             "complete_ais_vessel_characteristics_byyear.csv")) %>% 
+  dplyr::select(ssvid, flag) %>% 
+  distinct()
+
+
+# Fraction of vessel-year effort by eez
+vessel_effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_fraction_effort_by_eez",
                                      n_max = Inf)
 
-# Clean catch data - has some duplicate entries for joint regime areas
-catch <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
-
-# Filter catch data 2016-2018
-# Only catch in EEZs within Europe + Russia
-catch_filtered <- catch %>% 
-  dplyr::filter(year >= 2016,
-                eez_id %in% eezs_europe$eez_id) %>% 
-  # Update names to match effort
-  dplyr::select(flag = fishing_entity_iso3, year, eez_id, eez_name, eez_iso3, catch_sum, real_value)
-
-# Combine both sets of effort data - combine hours in joint regime areas
-updated_effort <- effort_analysis %>% 
+# Combine hours in joint regime areas
+updated_effort <- vessel_effort %>% 
+  dplyr::mutate(ssvid = as.double(ssvid)) %>% 
+  left_join(vessel_characteristics, by = "ssvid") %>% 
+  dplyr::select(ssvid, flag, year, eez_id, eez_iso3, eez_fishing_hours, eez_effort_kwh,
+                total_fishing_hours, total_effort_kwh) %>% 
   # Keep only hours > 0 
   dplyr::filter(total_fishing_hours > 0) %>%
   dplyr::mutate(eez_id = as.double(eez_id)) %>% 
@@ -69,47 +70,65 @@ updated_effort <- effort_analysis %>%
                                   eez_id == 8361 ~ 5688,
                                   eez_id == 8364 ~ 5693,
                                    TRUE ~ eez_id),
-                flag = ifelse(flag == "FRO", "DNK", flag)) %>% 
-  # Aggregate effort from joint regime areas 
-  group_by(flag, year, eez_id, eez_iso3) %>% 
-  summarize(eez_fishing_hours = sum(total_fishing_hours),
-            eez_fishing_effort = sum(total_effort_kwh)) %>% 
-  ungroup()
-  
+                flag = ifelse(flag == "FRO", "DNK", flag)) 
 
-# Check unique locations in the fishing effort data 
-effort_locations <- updated_effort %>% 
-  dplyr::select(eez_id, eez_iso3) %>% 
-  distinct() %>% 
-  arrange(eez_iso3)
-
-# And unique locations in the filtered catch data 
-catch_locations <- catch_filtered %>% 
-  dplyr::select(eez_id, eez_iso3) %>% 
-  distinct() %>% 
-  arrange(eez_iso3)
-
-# Locations in both 
-combined_locations <- effort_locations %>% 
-  inner_join(catch_locations)
-
-# Match catch to combined effort 
-match_effort_catch <- updated_effort %>% 
-  left_join(catch_filtered, by = c("flag", "year", "eez_id", "eez_iso3")) %>% 
-  dplyr::mutate(catch_match = ifelse(is.na(catch_sum), "no_catch", "matched_catch"))
-
-# Catch and effort proportions by flag, year, and EEZ for graphing
-combined_props <- match_effort_catch %>% 
-  group_by(flag, year) %>% 
-  dplyr::mutate(total_eez_hours = sum(eez_fishing_hours, na.rm=T),
-                total_flag_catch = sum(catch_sum, na.rm=T)) %>% 
+# Find fraction of effort at flag-year level by EEZ 
+flag_effort <- updated_effort %>% 
+  # EEZ id if in Europe otherwise an arbitrary 'other' value 
+  dplyr::mutate(graph_eez = ifelse(eez_id %in% eezs_europe$eez_id, eez_id, 99999),
+                graph_iso3 = ifelse(eez_iso3 %in% eezs_europe$iso3, eez_iso3, 'Other')) %>% 
+  group_by(flag, year, graph_eez, graph_iso3) %>% 
+  dplyr::mutate(flag_eez_hours = sum(eez_fishing_hours),
+                flag_eez_effort = sum(eez_effort_kwh)) %>% 
   ungroup() %>% 
-  dplyr::mutate(prop_eez_hours = eez_fishing_hours / total_eez_hours,
-                prop_eez_catch = catch_sum / total_flag_catch) %>% 
-  dplyr::select(flag, year, eez_iso3, prop_eez_hours, prop_eez_catch) %>% 
-  pivot_longer(cols = c("prop_eez_hours", "prop_eez_catch"),
+  group_by(flag, year) %>% 
+  dplyr::mutate(flag_total_hours = sum(total_fishing_hours),
+                flag_total_effort = sum(total_effort_kwh)) %>% 
+  ungroup() %>% 
+  dplyr::mutate(frac_flag_hours = flag_eez_hours / flag_total_hours,
+                frac_flag_effort = flag_eez_effort / flag_total_effort) %>% 
+  dplyr::select(flag, year, graph_eez, graph_iso3, frac_flag_hours, frac_flag_effort) %>% 
+  distinct() 
+
+### Catch 
+# Clean catch data - has some duplicate entries for joint regime areas
+catch <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
+
+# Filter catch data 2016-2018
+# Fraction of total catch by EEZ 
+flag_catch <- catch %>% 
+  dplyr::filter(year >= 2016,
+                fishing_entity %in% eezs_europe$territory) %>% 
+  # EEZ id if in Europe otherwise an arbitrary 'other' value 
+  dplyr::mutate(graph_eez = ifelse(eez_id %in% eezs_europe$eez_id, eez_id, 99999),
+                graph_iso3 = ifelse(eez_iso3 %in% eezs_europe$iso3, eez_iso3, 'Other')) %>% 
+  group_by(fishing_entity_iso3, year, graph_eez, graph_iso3) %>% 
+  dplyr::mutate(flag_eez_catch = sum(catch_sum)) %>% 
+  ungroup() %>% 
+  group_by(fishing_entity_iso3, year) %>% 
+  dplyr::mutate(flag_total_catch = sum(catch_sum)) %>% 
+  ungroup() %>% 
+  dplyr::mutate(frac_flag_catch = flag_eez_catch / flag_total_catch) %>% 
+  dplyr::select(flag = fishing_entity_iso3, year, graph_eez, graph_iso3, frac_flag_catch) %>% 
+  distinct() 
+  
+# Join catch and effort for graphing 
+catch_effort <- flag_effort %>% 
+  full_join(flag_catch, by = c("flag", "year", "graph_eez", "graph_iso3")) 
+
+# Locations
+combined_locations <- catch_effort %>% 
+  dplyr::filter(graph_iso3 != 'Other') %>% 
+  dplyr::select(graph_eez, graph_iso3) %>% 
+  distinct()
+  
+# Graph df 
+catch_effort_graph <- catch_effort %>% 
+  dplyr::select(-frac_flag_effort) %>% 
+  pivot_longer(cols = c("frac_flag_hours", "frac_flag_catch"),
                names_to = "var_type",
-               values_to = "proportions")
+               values_to = "proportions") %>% 
+  dplyr::mutate(var_type = ifelse(var_type == 'frac_flag_hours', 'fishing_hours', 'catch'))
 ```
 
 ## Catch and Effort Locations
@@ -133,7 +152,7 @@ These plots compare the effort for all European-flagged bottom trawlers to the c
 
 ```{r catch-effort-comparisons, message=F, warning=F, echo=F}
 # All fishing flags 
-fishing_flags <- unique(combined_props$flag)
+fishing_flags <- unique(catch_effort_graph$flag)
 
 for(i in fishing_flags){
   
@@ -141,14 +160,14 @@ for(i in fishing_flags){
   flag_state <- i
   
   # Filter data 
-  graph_df <- combined_props %>% 
+  graph_df <- catch_effort_graph %>% 
     dplyr::filter(flag == flag_state) %>% 
     dplyr::mutate(proportions = ifelse(is.na(proportions), 0, proportions))
   
   # Effort vs. catch comparison by EEZ
   effort_catch_plot <- graph_df %>% 
     ggplot() +
-    geom_col(aes(x=fct_rev(eez_iso3), y=proportions, fill=var_type),
+    geom_col(aes(x=fct_rev(graph_iso3), y=proportions, fill=var_type),
              position = 'dodge') + 
     scale_fill_manual(labels = c("Catch",
                                  "Fishing Hours"),
