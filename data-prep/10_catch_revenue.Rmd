@@ -201,321 +201,51 @@ catch_clean <- catch %>%
 write_csv(catch_clean, file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
 ```
 
-#  Fishing Effort by Flag and EEZ
+# Revenue
 
-Calculate fishing effort (total hours and total kilowatt hours) by flag, eez, and year
+Calculate revenue at the flag-year level including only revenue from catch inside EEZs of the EU, Norway, UK, and Russia
 
-```{r effort-by-eez, message=F, warning=F}
-sql_effort_by_eez <- "#StandardSQL
+```{r flag-year-revenue}
+# EEZ info 
+russia <- data.frame(eez_id = 5690, iso3 = 'RUS', territory = 'Russia')
 
-WITH 
+eez_info <- bq_table_download("emlab-gcp.trawling_economics.eez_index_europe",
+                              n_max = Inf) %>% 
+  dplyr::select(eez_id, iso3, territory) %>% 
+  bind_rows(russia)
 
-  #########################
-  # Effort data + flag
-  
-  effort AS (
-    SELECT 
-      ssvid,
-      flag,
-      year,
-      eez_id,
-      eez_iso3,
-      fishing_hours,
-      fishing_effort_kwh,
-    FROM 
-      `emlab-gcp.trawling_economics.gfw_binned_effort_europe_by_ssvid`
-    LEFT JOIN (
-      SELECT
-        ssvid,
-        year,
-        flag
-      FROM 
-        `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
-    )
-    USING (ssvid, year)
-  ),
-
-  #########################
-  # Aggregate effort by flag
-  # EEZ and year
-
-  effort_by_flag AS (
-    SELECT 
-      flag,
-      year,
-      eez_id,
-      eez_iso3,
-      SUM(fishing_hours) AS total_fishing_hours,
-      SUM(fishing_effort_kwh) AS total_effort_kwh,
-    FROM 
-      effort
-    GROUP BY 1,2,3,4
-  ) 
-
-  #########################  
-
-  SELECT * FROM effort_by_flag"
-```
-
-
-```{r save-to-bq, message=F, warning=F}
-bq_project_query("emlab-gcp", 
-                 sql_effort_by_eez,
-                 destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw_effort_europe_by_flag_and_eez",
-                                              dataset = "trawling_economics"),
-                 write_disposition = 'WRITE_TRUNCATE',
-                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
-```
-
-
-# Match Catch to Effort
-
-```{r match-catch-and-effort}
-# Download effort by flag and eez
-effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_effort_europe_by_flag_and_eez",
-                            n_max = Inf)
-
-# Clean catch data 
+# Clean SAU catch 
 catch <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv"))
 
-# Filter catch data 2016-2018
-# Filter only for EEZs in eez_europe
-catch_filtered <- catch %>% 
+# Catch 2016-2018 for EU, Norway, and UK within EEZs of interest
+catch_europe <- catch %>% 
   dplyr::filter(year >= 2016,
-                eez_id %in% eezs_europe$eez_id) %>% 
-  # Update names to match effort
-  dplyr::select(flag = fishing_entity_iso3, year, eez_id, eez_name, eez_iso3, catch_sum, real_value)
+                fishing_entity %in% eez_info$territory,
+                eez_id %in% eez_info$eez_id) 
 
-# Unique locations in the fishing effort data 
-effort_locations <- effort %>% 
-  dplyr::select(eez_id, eez_iso3) %>% 
-  distinct()
-
-# See if any of these are in the effort locations
-# There is effort in 4 of the 7 joint regime areas 
-effort_joint_regimes <- effort_locations %>% 
-  dplyr::filter(eez_id %in% c(48967, 48966, 48976, 48977, 48943, 48975, 48964, 48978))
-
-# Update effort data - combine hours in joint regime areas 
-update_effort <- effort %>% 
-  dplyr::mutate(eez_id = as.double(eez_id)) %>% 
-  # Change joint regime areas to main eez code 
-  # Change the Faeroe Islands flag to Denmark (but leave unique fishing locations)
-  dplyr::mutate(eez_id = case_when(eez_id == 48966 | eez_id == 48976 ~ 5677,
-                                  eez_id == 48967 ~ 5696,
-                                  eez_id == 48977 ~ 5686,
-                                  eez_id == 8361 ~ 5688,
-                                  eez_id == 8364 ~ 5693,
-                                   TRUE ~ eez_id),
-                flag = ifelse(flag == "FRO", "DNK", flag)) %>% 
-  # Aggregate effort from joint regime areas 
-  group_by(flag, year, eez_id, eez_iso3) %>% 
-  summarize(total_fishing_hours = sum(total_fishing_hours),
-            total_effort_kwh = sum(total_effort_kwh))
-
-  
-# Match catch and effort data 
-match_effort_catch <- update_effort %>% 
-  dplyr::filter(total_fishing_hours > 0) %>% 
-  left_join(catch_filtered, by = c("flag", "year", "eez_id", "eez_iso3")) %>% 
-  dplyr::mutate(catch_match = ifelse(is.na(catch_sum), "no_catch", "matched_catch"))
+# Flag-year revenue 
+flag_year_rev <- catch_europe %>% 
+  dplyr::select(flag = fishing_entity_iso3, year, revenue = real_value) %>% 
+  group_by(flag, year) %>% 
+  summarize(revenue = sum(revenue))
 ```
 
+# Convert Revenue to 2018 USD
 
-# Catch and Effort Summary 
+Bring all revenue for each flag-year to 2018 USD. Inflation rates are based on the CPI using the formula $CPI_{2018}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://www.bls.gov/cpi/data.htm). 
 
-```{r catch-effort-summary}
-# Total catch by flag year in European EEZs 
-total_catch <- catch_filtered %>% 
-  group_by(flag, year) %>% 
-  summarize(total_catch = sum(catch_sum))
+```{r convert-2018-usd, message=F, warning=F}
+# inflation rates 2016-2018
+rates <- data.frame(year = c(2016:2018),
+                    infl_rate = c(1.0462, 1.0244, 1))
 
-# Matched catch and fishing hours by flag year
-matched_catch <- match_effort_catch %>% 
-  dplyr::filter(catch_match == "matched_catch") %>% 
-  group_by(flag, year) %>% 
-  summarize(matched_fishing_hours = sum(total_fishing_hours),
-            matched_catch = sum(catch_sum))
+# Convert to 2018 USD
+revenue_2018_usd <- flag_year_rev %>% 
+  left_join(rates, by = "year") %>% 
+  dplyr::mutate(revenue = revenue * infl_rate) %>% 
+  dplyr::select(-infl_rate)
 
-# Unmatched effort (effort with no catch)
-unmatched_effort <- match_effort_catch %>% 
-  dplyr::filter(catch_match == "no_catch") %>% 
-  group_by(flag, year) %>% 
-  summarize(fishing_hours_missing_catch = sum(total_fishing_hours))
-
-# Unmatched catch from European EEZs
-unmatched_catch <- catch_filtered %>%
-  left_join(match_effort_catch) %>% 
-  # Filter out matched and no catch
-  dplyr::filter(is.na(catch_match)) %>% 
-  group_by(flag, year) %>% 
-  summarize(unmatched_catch = sum(catch_sum))
-
-
-# Create a summary of effort and catch 
-catch_effort_summary <- update_effort %>% 
-  group_by(flag, year) %>% 
-  # Total fishing hours 
-  summarize(total_fishing_hours = sum(total_fishing_hours)) %>% 
-  # Add total catch 
-  left_join(total_catch, by = c("flag", "year")) %>% 
-  # Add matched fishing hours and matched catch 
-  left_join(matched_catch, by = c("flag", "year")) %>% 
-  # Add unmatched fishing hours 
-  left_join(unmatched_effort, by = c("flag", "year")) %>% 
-  # Add unmatched catch 
-  left_join(unmatched_catch, by = c("flag", "year")) %>% 
-  dplyr::mutate(prop_effort_matched = matched_fishing_hours / total_fishing_hours,
-                prop_catch_matched = matched_catch / total_catch)
-
-# Graph a summary of fishing hours
-fishing_hours_data <- catch_effort_summary %>% 
-  dplyr::select(-prop_effort_matched, -prop_catch_matched) %>% 
-  pivot_longer(cols = c("matched_fishing_hours", "fishing_hours_missing_catch"),
-               names_to = "fishing_hours_status",
-               values_to = "fishing_hours") %>% 
-  dplyr::mutate(fishing_hours_status = ifelse(fishing_hours_status == "matched_fishing_hours", "matched", "unmatched"),
-                fishing_hours = ifelse(is.na(fishing_hours), 0, fishing_hours)) %>% 
-  dplyr::mutate(prop_hours = fishing_hours / total_fishing_hours)
-
-
-fishing_hours_plot <-  ggplot(fishing_hours_data) + 
-  geom_col(aes(x=year, y=prop_hours, fill=fishing_hours_status)) +
-  scale_fill_manual(values = c("steelblue2", "orange2")) +
-  labs(x = "Year",
-       y = "Proportion of Fishing Hours",
-       fill = " ") + 
-  theme_basic_html() + 
-  facet_wrap(~flag) 
-
-
-# Graph summary of catch 
-catch_sum_data <- catch_effort_summary %>% 
-  dplyr::select(-prop_effort_matched, -prop_catch_matched) %>%
-  pivot_longer(cols = c("matched_catch", "unmatched_catch"),
-               names_to = "catch_status",
-               values_to = "catch_sum") %>% 
-  dplyr::mutate(catch_status = ifelse(catch_status == "matched_catch", "matched", "unmatched"),
-                catch_sum = ifelse(is.na(catch_sum), 0, catch_sum),
-                total_catch = ifelse(is.na(total_catch), 0, total_catch)) %>% 
-  dplyr::mutate(prop_catch = catch_sum / total_catch) %>% 
-  dplyr::mutate(prop_catch = ifelse(is.nan(prop_catch), 0, prop_catch))
-
-catch_plot <-  ggplot(catch_sum_data) + 
-  geom_col(aes(x=year, y=prop_catch, fill=catch_status)) +
-  scale_fill_manual(values = c("steelblue2", "orange2")) +
-  labs(x = "Year",
-       y = "Proportion of Catch",
-       fill = " ") + 
-  theme_basic_html() + 
-  facet_wrap(~flag)
-
-# Save plots
-save_plots(plot_name = fishing_hours_plot, 
-           file_name = file.path(here::here(), "saved-plots", "catch-revenue", "effort_summary.png"))
-
-save_plots(plot_name = catch_plot,
-           file_name = file.path(here::here(), "saved-plots", "catch-revenue", "catch_summary.png"))
+# Save revenue 
+write_csv(revenue_2018_usd, file.path(emLab_project_dir,"data/02_processed/catch/flag_year_rev_europe_2018usd.csv"))
 ```
 
-Main conclusions from the graphs:  
-
-Flag states missing catch all together in SAU: Bulgaria (2016), Latvia (2018), Finland (2016-2018)  
-Flag states where no catch is in European EEZs: Latvia (2016-2017), Lithuania (2016), Malta (2017-2018), Poland (2016-2018)
-Flag states where all catch is in European EEZs where we have no catch: Lithuania (2017-2018)     
-
-All in all the above represent 15 flag-years, or ~22% of all flag-years, where we matched less than 50% of the catch to apparent GFW effort.  
-
-## Less than 50% of Catch Matched
-
-Double check which EEZs there is catch for countries where we have less than half of the catch matched to effort. 
-
-For Latvia (2016-2017), Lithuania (2016), Malta (2017-2018), Poland (2016-2018), all SAU catch is from African EEZs which we are not including in our analysis.  
-
-```{r catch-no-effort}
-# Where does SAU have catch for LTU in 2017-2018?
-ltu_locations <- catch %>%  
-  dplyr::filter(fishing_entity_iso3 == "LTU",
-                year == 2017 | year == 2018)
-
-# Add to effort for the same countries 
-compare_w_effort <- update_effort %>% 
-  dplyr::filter(flag == "LTU") %>%
-  full_join(catch_locations, by = c("flag", "year", "eez_id", "eez_iso3"))
-
-# Where does SAU have catch that we have no effort?
-catch_no_effort <- compare_w_effort %>% 
-  dplyr::filter(is.na(total_fishing_hours) & !is.na(catch_sum)) %>% 
-  arrange(flag, year) 
-
-# Where do we have effort with no catch?
-effort_no_catch <- compare_w_effort %>% 
-  dplyr::filter(is.na(catch_sum) & !is.na(total_fishing_hours),
-                total_fishing_hours > 0) %>% 
-  arrange(flag, year) # Like a lot of places
-```
-
-For Lithuania, the catch in 2017-2018 seems to be at least partially in European EEZs but we have no effort data:   
-
-*Lithuania*  
- - 2016: None  
- - 2017: France (5677), Spain (5693), and UK (5696)   
- - 2018: France (5677), Faeroe Islands (8435), Ireland (5681), Madeira (8363), Portugal (5688), Spain (5693), and UK (5696) 
-
-
-
-```{r compare-presence}
-sql_ais_activity <- "#StandardSQL
-
-  SELECT 
-    flag,
-    year,
-    eez_id,
-    nnet_score,
-    COUNT(ssvid) AS n_vessels,
-    SUM(hours) AS total_hours
-  FROM (
-    SELECT 
-      ssvid,
-      year,
-      eez_id,
-      nnet_score,
-      hours
-    FROM 
-      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
-    LEFT JOIN 
-    UNNEST(regions.eez) AS eez_id
-    WHERE eez_id IN('5677',
-    '5693',
-    '5696',
-    '8435',
-    '5681',
-    '8363',
-    '5688')
-  ) 
-  JOIN (
-    SELECT 
-      ssvid,
-      year,
-      flag
-    FROM 
-      `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
-  )
-  USING (ssvid, year)
-  WHERE flag = 'LTU'
-  GROUP BY 1,2,3,4"
-```
-
-```{r run-query-ais-compare}
-ais_presence <- bq_project_query("emlab-gcp",
-                                 sql_ais_activity) %>% 
-  bq_table_download(n_max = Inf)
-
-compare_ais <- ais_presence %>% 
-  dplyr::mutate(eez_id = as.double(eez_id)) %>% 
-  inner_join(compare_w_effort, by = c("flag", "year", "eez_id")) %>% 
-  arrange(flag, year) # only 2016 & there's no SAU data for 2016
-```
-
-The only matches are in 2016 and SAU has no catch data that year, they only have catch data 2017-2018 and we have no vessel presence in those years/EEZs.   
