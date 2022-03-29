@@ -15,6 +15,7 @@ editor_options:
 ---
 ```{r setup, include=FALSE, message=F, warning=F}
 library(tidyverse)
+library(kableExtra)
 
 source(here::here("common.R"))
 
@@ -39,7 +40,7 @@ Based on the comparisons of catch and effort the following flag-years are filter
  - Cyprus 2016-2018  
  
 ```{r combine-tc-rev}
-# Combine total costs and revenues by flag-year
+# Combine total costs and revenues by flag-year - convert to millions of dollars 
 # Remove the missing data 
 flag_year_combined <- flag_year_tc %>% 
   # Group Faroe islands and denmark to match revenues 
@@ -49,7 +50,10 @@ flag_year_combined <- flag_year_tc %>%
   full_join(flag_year_rev, by = c("flag", "year")) %>% 
   filter(!is.na(revenue),
          flag != 'CYP',
-         flag != 'ROU') #53 flag-years 
+         flag != 'ROU') %>% 
+  mutate(total_cost_millions = total_costs / 1000000,
+         revenue_millions = revenue / 1000000) %>% 
+  dplyr::select(flag, year, total_cost_millions, revenue_millions) #53 flag-years 
 ```
 
 # Profits
@@ -85,6 +89,23 @@ where $CC_{f,y}$ denotes the carbon emissions cost from fuel emissions and distu
 
 ```{r simple-profits}
 profits <- flag_year_combined %>% 
-  mutate(profit_simp = revenue - total_costs)
+  mutate(profit_simp_mil = revenue_millions - total_cost_millions) %>% 
+  mutate_at(vars(revenue_millions, total_cost_millions, profit_simp_mil),
+            funs(round(., 6)))
+```
+
+```{r profits-table}
+options(scipen=999)
+
+profits_table <- kable(profits,
+      col.names = c("Flag", "Year", "Total Costs", "Revenue", "Simple Profits"),
+      caption = "Flag-year profit estimates with three different profit calculations 1) simple profits using just total cost and revenue; 2) profits including subsidies; and 3) profits including subsidies and carbon costs. All costs are in millions of 2018 US dollars.",
+      format = 'html') %>% 
+  row_spec(0, bold = T) %>% 
+  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
+                                full_width = F) %>% 
+  kable_classic_2() 
+
+profits_table
 ```
 
