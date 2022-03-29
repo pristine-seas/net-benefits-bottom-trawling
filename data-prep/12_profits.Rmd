@@ -36,24 +36,55 @@ Based on the comparisons of catch and effort the following flag-years are filter
  - Latvia 2016-2018  
  - Malta 2017-2018  
  - Poland 2016-2018  
- - Cypurs 2016-2018  
+ - Cyprus 2016-2018  
  
 ```{r combine-tc-rev}
 # Combine total costs and revenues by flag-year
+# Remove the missing data 
 flag_year_combined <- flag_year_tc %>% 
-  full_join(flag_year_rev, by = c("flag", "year"))
+  # Group Faroe islands and denmark to match revenues 
+  mutate(flag = ifelse(flag == 'FRO', 'DNK', flag)) %>% 
+  group_by(flag, year) %>% 
+  summarize(total_costs = sum(total_costs)) %>% 
+  full_join(flag_year_rev, by = c("flag", "year")) %>% 
+  filter(!is.na(revenue),
+         flag != 'CYP',
+         flag != 'ROU') #53 flag-years 
 ```
 
 # Profits
 
+Three different calculations of profits are done for 53 flag-years.   
 
-## Simple Profits
+**Simple Profits**  
 
-The first calculation of profits just uses revenue and total cost. Profit is calculated at the flag-year level using:  
+Profits $P_{f,y}$ are calculated by flag-year using:  
 
-$P = R - TC$  
+$P_{f,y} = R_{f,y} - TC_{f,y}$  
+
+where $R_{f,y}$ represents revenue and $TC_{f,y}$ denotes total cost for fishing flag $f$ in year $y$. 
+
+
+**Subsidies**  
+
+Profits including subsidies $P^*_{f,y}$ are calculated by flag-year using:  
+
+$P^*_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y}$  
+
+where $S_{f,y}$ represents subsidies for fishing flag $f$ in year $y$.   
+
+
+**Subsidies and Carbon Costs** 
+
+Profits including both subsidies and carbon costs $P^{**}_{f,y}$ are calculated by flag-year using: 
+
+$P^{**}_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y} - CC_{f,y}$ 
+
+where $CC_{f,y}$ denotes the carbon emissions cost from fuel emissions and disturbed sediment by fishing flag $f$ in year $y$.  
+
 
 ```{r simple-profits}
-
+profits <- flag_year_combined %>% 
+  mutate(profit_simp = revenue - total_costs)
 ```
 
