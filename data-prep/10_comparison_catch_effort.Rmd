@@ -59,8 +59,8 @@ updated_effort <- vessel_effort %>%
   left_join(vessel_characteristics, by = "ssvid") %>% 
   dplyr::select(ssvid, flag, year, eez_id, eez_iso3, eez_fishing_hours, eez_effort_kwh,
                 total_fishing_hours, total_effort_kwh) %>% 
-  # Keep only hours > 0 
-  dplyr::filter(total_fishing_hours > 0) %>%
+  # Keep only effort > 0 
+  dplyr::filter(total_effort_kwh > 0) %>%
   dplyr::mutate(eez_id = as.double(eez_id)) %>% 
   # Change joint regime areas to main eez code 
   # Change the Faeroe Islands flag to Denmark (but leave unique fishing locations)
@@ -124,11 +124,11 @@ combined_locations <- catch_effort %>%
   
 # Graph df 
 catch_effort_graph <- catch_effort %>% 
-  dplyr::select(-frac_flag_effort) %>% 
-  pivot_longer(cols = c("frac_flag_hours", "frac_flag_catch"),
+  dplyr::select(-frac_flag_hours) %>% 
+  pivot_longer(cols = c("frac_flag_effort", "frac_flag_catch"),
                names_to = "var_type",
                values_to = "proportions") %>% 
-  dplyr::mutate(var_type = ifelse(var_type == 'frac_flag_hours', 'fishing_hours', 'catch'))
+  dplyr::mutate(var_type = ifelse(var_type == 'frac_flag_effort', 'fishing_effort', 'catch'))
 ```
 
 ## Catch and Effort Locations
@@ -170,7 +170,7 @@ for(i in fishing_flags){
     geom_col(aes(x=fct_rev(graph_iso3), y=proportions, fill=var_type),
              position = 'dodge') + 
     scale_fill_manual(labels = c("Catch",
-                                 "Fishing Hours"),
+                                 "Fishing Effort"),
                       values = c("orange2", "steelblue2")) +
     scale_y_continuous(breaks = c(0.25,0.5,0.75,1),
                        expand = c(0,0),
