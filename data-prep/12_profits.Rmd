@@ -95,7 +95,7 @@ profits <- flag_year_combined %>%
 ```
 
 ```{r profits-table}
-options(scipen=999)
+options(scipen=1000000)
 
 profits_table <- kable(profits,
       col.names = c("Flag", "Year", "Total Costs", "Revenue", "Simple Profits"),
@@ -107,5 +107,23 @@ profits_table <- kable(profits,
   kable_classic_2() 
 
 profits_table
+```
+
+```{r profit-graph}
+profit_graph_no_norway <- profits %>% 
+  filter(flag != 'NOR') %>% 
+  mutate(graph_fill = ifelse(profit_simp_mil < 0, 'negative', 'positive')) %>% 
+  ggplot() + 
+  geom_col(aes(x=flag, y=profit_simp_mil, fill = graph_fill)) + 
+  scale_fill_manual(values = c('red', 'midnightblue')) + 
+  scale_x_discrete(guide = guide_axis(angle = 90)) + 
+  labs(x = 'Fishing Flag',
+       y = 'Profits (million USD)',
+       title = "Simple Profit Calculation (Revenue - Cost)") + 
+  facet_wrap(~year) + 
+  theme_basic_html() + 
+  theme(legend.position = 'none')
+
+profit_graph_no_norway
 ```
 
