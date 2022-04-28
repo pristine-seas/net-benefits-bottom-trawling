@@ -30,7 +30,7 @@ labor_cost <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/lab
 
 # EU and Norway references for total costs
 eu_ref  <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
-nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
+nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_trawls_2016_2018.csv"))
 
 # ILO Labor estimates for comparison
 ilo_wages <- read_csv(file.path(emLab_project_dir, "data/01_raw/EAR_4HRL_SEX_OCU_CUR_NB_A.csv"))
@@ -103,9 +103,8 @@ eu_fraction_total_costs <- eu_ref %>%
 
 ```{r nor-fraction-total-costs, message=F, warning=F}
 nor_fraction_total_costs <- nor_ref %>% 
-  dplyr::filter(year < 2019) %>% 
-  dplyr::mutate(fraction_fuel_and_labor = (labor_cost_per_vessel + fuel_oil_cost) / total_operating_costs) %>% 
-  dplyr::select(flag, year, length_class, fraction_fuel_and_labor)
+  dplyr::mutate(fraction_fuel_and_labor = (labor_cost_per_vessel + fuel_oil_cost) / total_operating_cost) %>% 
+  dplyr::select(flag, year, fraction_fuel_and_labor)
 ```
 
 
@@ -115,13 +114,13 @@ nor_fraction_total_costs <- nor_ref %>%
 # Add to total costs
 frac_total_costs <- fuel_and_labor %>% 
   left_join(eu_fraction_total_costs, by = c("flag", "year", "length_class", "gear_group")) %>% 
-  left_join(nor_fraction_total_costs, by = c("flag", "year", "length_class")) %>% 
+  left_join(nor_fraction_total_costs, by = c("flag", "year")) %>% 
   dplyr::mutate(fraction_total_cost = if_else(is.na(fraction_fuel_and_labor.x), fraction_fuel_and_labor.y, fraction_fuel_and_labor.x)) %>% 
   dplyr::select(-fraction_fuel_and_labor.x, -fraction_fuel_and_labor.y)
 
 # Fraction total cost that are still NA
 frac_total_cost_na <- frac_total_costs %>% 
-  dplyr::filter(is.na(fraction_total_cost))
+  dplyr::filter(is.na(fraction_total_cost)) #Gapfill 6.4% of observations (998)
 ```
 
 ## Gapfill 
@@ -393,33 +392,11 @@ frac_total_cost_gf_updated <- frac_total_cost_gf %>%
 
 ```{r calc-total-costs, message=F, warning=F}
 total_costs <- frac_total_cost_gf_updated %>%
-  dplyr::mutate(total_cost_low_ranked = (total_fuel_cost_with_gaps_low + total_labor_cost_ranked) / fraction_total_cost_ranked,
-                total_cost_high_ranked = (total_fuel_cost_with_gaps_high + total_labor_cost_ranked) / fraction_total_cost_ranked,
-                total_cost_low_rf = (total_fuel_cost_with_gaps_low + total_labor_cost_rf) / fraction_total_cost_rf,
-                total_cost_high_rf = (total_fuel_cost_with_gaps_high + total_labor_cost_rf) / fraction_total_cost_rf) 
-
-# Summarize
-tc_summary <- total_costs %>% 
-  group_by(year) %>% 
-  summarize(fuel_cost_millions_low = sum(total_fuel_cost_with_gaps_low)/1000000,
-            fuel_cost_millions_high = sum(total_fuel_cost_with_gaps_high)/1000000,
-            labor_cost_millions_ranked = sum(total_labor_cost_ranked)/1000000,
-            labor_cost_millions_rf = sum(total_labor_cost_rf)/1000000,
-            total_cost_millions_low_ranked = sum(total_cost_low_ranked)/1000000,
-            total_cost_millions_low_rf = sum(total_cost_low_rf)/1000000,
-            total_cost_millions_high_ranked = sum(total_cost_high_ranked)/1000000,
-            total_cost_millions_high_rf = sum(total_cost_high_rf)/1000000)
-
-kable(tc_summary,
-      col.names = c("Year", "Total Fuel Cost Low (millions USD)", "Total Fuel Cost High (millions USD)", "Total Labor Cost Ranked Method (millions USD)",
-                    "Total Labor Cost RF Method (million USD)", "Total Cost Ranked Method Low (millions USD)", "Total Cost RF Method Low (millions USD)", 
-                    "Total Cost Ranked Method High (million USD)", "Total Cost RF Method High (million USD)"),
-      caption = "Total Costs by Year.",
-      format = 'html') %>% 
-  row_spec(0, bold = T) %>% 
-  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
-                                full_width = F) %>% 
-  kable_classic_2() 
+  # Only use RF gapfilled estimates 
+  dplyr::mutate(total_cost_low = (total_fuel_cost_low + total_labor_cost_rf) / fraction_total_cost_rf,
+                total_cost_low_gaps = (total_fuel_cost_with_gaps_low + total_labor_cost_rf) / fraction_total_cost_rf,
+                total_cost_high = (total_fuel_cost_high + total_labor_cost_rf) / fraction_total_cost_rf,
+                total_cost_high_gaps = (total_fuel_cost_with_gaps_high + total_labor_cost_rf) / fraction_total_cost_rf) 
 ```
 
 # Cost Commparisons 
@@ -451,40 +428,37 @@ nok_rates <- data.frame(year = 2016:2018,
 
 # Norway avg total cost per vessel 2018 USD
 nor_avg_total_cost <- nor_ref %>% 
-  dplyr::filter(year < 2019) %>% 
   left_join(nok_rates, by = "year") %>% 
   # Inflate to 2018 Kroners
-  dplyr::mutate(total_cost_2018kroners = total_operating_costs * infl_rate) %>% 
+  dplyr::mutate(total_cost_2018kroners = total_operating_cost * infl_rate) %>% 
   # Convert to 2018 USD
   dplyr::mutate(total_cost_2018usd = total_cost_2018kroners / 8.143) %>%
-  dplyr::select(flag, year, length_class, total_cost_2018usd)
+  dplyr::select(flag, year, total_cost_2018usd)
 
 # Combine total costs
 combined_total_costs <- total_costs %>% 
-  dplyr::select(flag, year, length_class, gear_group, gapfilled_frac_tc, total_cost_low_ranked, total_cost_high_ranked, total_cost_low_rf, total_cost_high_rf) %>% 
+  dplyr::select(flag, year, length_class, gear_group, gapfilled_frac_tc, total_cost_low, total_cost_low_gaps, total_cost_high, total_cost_high_gaps) %>% 
   left_join(eu_avg_total_cost, by = c("flag", "year", "gear_group", "length_class")) %>% 
-  left_join(nor_avg_total_cost, by = c("flag", "year", "length_class")) %>% 
+  left_join(nor_avg_total_cost, by = c("flag", "year")) %>% 
   dplyr::mutate(reported_avg_total_cost = if_else(is.na(total_cost_per_vessel_2018usd), total_cost_2018usd, total_cost_per_vessel_2018usd)) %>% 
   dplyr::select(-total_cost_per_vessel_2018usd, -total_cost_2018usd)
 
 # Compare fuel cost & consumption by flag, year, gear group, and length
 compare_total_costs <- combined_total_costs %>% 
   group_by(flag, year, gear_group, length_class) %>% 
-  summarize(avg_calculated_tc_ranked_low = mean(total_cost_low_ranked),
-            avg_calculated_tc_ranked_high = mean(total_cost_high_ranked),
-            avg_calculated_tc_rf_low = mean(total_cost_low_rf),
-            avg_calculated_tc_rf_high = mean(total_cost_high_rf),
+  summarize(avg_calculated_tc_low = mean(total_cost_low),
+            avg_calculated_tc_low_gaps = mean(total_cost_low_gaps),
+            avg_calculated_tc_high = mean(total_cost_high),
+            avg_calculated_tc_high_gaps = mean(total_cost_high_gaps),
             avg_reported_total_cost = mean(reported_avg_total_cost, na.rm=T)) %>% 
   dplyr::filter(avg_reported_total_cost > 0) %>% 
-  dplyr::mutate_at(vars(avg_calculated_tc_ranked_low, avg_calculated_tc_ranked_high, avg_calculated_tc_rf_low,
-                        avg_calculated_tc_rf_high, avg_reported_total_cost),
+  dplyr::mutate_at(vars(avg_calculated_tc_low, avg_calculated_tc_low_gaps, avg_calculated_tc_high,
+                        avg_calculated_tc_high_gaps, avg_reported_total_cost),
                    funs(./1000000))
 
-## Graph comparisons - note can't compare ranked to rf because of missing reported total cost data 
-## these graphs will look exactly the same since all gapfilled values are filtered out due to missing reported total cost
 # Calculated total cost low vs. reported total cost
 low_tc_plot <- ggplot(compare_total_costs) + 
-  geom_point(aes(x=avg_calculated_tc_ranked_low, y = avg_reported_total_cost, color = length_class),
+  geom_point(aes(x=avg_calculated_tc_low, y = avg_reported_total_cost, color = length_class),
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
@@ -500,9 +474,27 @@ low_tc_plot <- ggplot(compare_total_costs) +
        subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
+# Calculated total cost low gaps vs. reported total cost
+low_gaps_tc_plot <- ggplot(compare_total_costs) + 
+  geom_point(aes(x=avg_calculated_tc_low_gaps, y = avg_reported_total_cost, color = length_class),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,20,5),
+                     limits = c(0,23)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,20,5),
+                     limits = c(0,23)) +
+  labs(x = "Average calculated low total cost with gaps per vessel (million USD)",
+       y = "Average reported total cost per vessel (million USD)",
+       color = "Length Class",
+       title = "Average Calculated Low Total Cost with Gaps vs. Average Reported Total Cost",
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
+  theme_bw()
+
 # Calculated total cost high vs. reported total cost
 high_tc_plot <- ggplot(compare_total_costs) + 
-  geom_point(aes(x=avg_calculated_tc_ranked_high, y = avg_reported_total_cost, color = length_class),
+  geom_point(aes(x=avg_calculated_tc_high, y = avg_reported_total_cost, color = length_class),
              alpha = 0.6) + 
   geom_abline(col = "forestgreen", lty = 2) + 
   scale_x_continuous(expand = c(0,0),
@@ -518,6 +510,24 @@ high_tc_plot <- ggplot(compare_total_costs) +
        subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
   theme_bw()
 
+# Calculated total cost high vs. reported total cost
+high_gaps_tc_plot <- ggplot(compare_total_costs) + 
+  geom_point(aes(x=avg_calculated_tc_high_gaps, y = avg_reported_total_cost, color = length_class),
+             alpha = 0.6) + 
+  geom_abline(col = "forestgreen", lty = 2) + 
+  scale_x_continuous(expand = c(0,0),
+                     breaks = seq(0,20,5),
+                     limits = c(0,23)) +
+  scale_y_continuous(expand = c(0,0),
+                     breaks = seq(0,20,5),
+                     limits = c(0,23)) +
+  labs(x = "Average calculated high total cost with gaps per vessel (million USD)",
+       y = "Average reported total cost per vessel (million USD)",
+       color = "Length Class",
+       title = "Average Calculated High Total Cost with Gaps vs. Average Reported Total Cost",
+       subtitle = "Aggregated by flag, gear type, length class, and year from 2016-2018") + 
+  theme_bw()
+
 ``` 
 
 ```{r save-total-cost-plots, message=F, warning=F}
@@ -526,8 +536,18 @@ ggsave(low_tc_plot,
        width = 8,
        height = 8)
 
+ggsave(low_gaps_tc_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_total_cost_low_gaps_vs_avg_reported_total_cost.png"),
+       width = 8,
+       height = 8)
+
 ggsave(high_tc_plot,
        file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_total_cost_high_vs_avg_reported_total_cost.png"),
+       width = 8,
+       height = 8)
+
+ggsave(high_gaps_tc_plot,
+       file = file.path(here::here(), "/saved-plots/cost-comparisons/avg_total_cost_high_gaps_vs_avg_reported_total_cost.png"),
        width = 8,
        height = 8)
 ```
@@ -589,19 +609,18 @@ eu_ref_fuel_cost <- eu_ref %>%
 
 # Norway fuel costs 
 nor_ref_fuel_cost <- nor_ref %>% 
-  dplyr::filter(year < 2019) %>% 
-  dplyr::select(flag, year, length_class, fuel_oil_cost) %>% 
+  dplyr::select(flag, year, fuel_oil_cost) %>% 
   left_join(nok_rates, by = "year") %>% 
   # Inflate to 2018 Kroners
   dplyr::mutate(fuel_cost_2018kroners = fuel_oil_cost * infl_rate) %>% 
   # Convert to 2018 USD
   dplyr::mutate(fuel_cost_2018usd = fuel_cost_2018kroners / 8.143) %>%  
-  dplyr::select(flag, year, length_class, fuel_cost_2018usd)
+  dplyr::select(flag, year, fuel_cost_2018usd)
 
 # Combine 
 combined_fuel_costs <- calc_fuel_costs %>% 
   left_join(eu_ref_fuel_cost, by = c("flag", "year", "gear_group", "length_class")) %>% 
-  left_join(nor_ref_fuel_cost, by = c("flag", "year", "length_class")) %>% 
+  left_join(nor_ref_fuel_cost, by = c("flag", "year")) %>% 
   dplyr::mutate(reported_avg_energy_cost = if_else(is.na(energy_cost_usd_vessel), fuel_cost_2018usd, energy_cost_usd_vessel)) %>% 
   dplyr::select(-fuel_cost_2018usd, -energy_cost_usd_vessel)
 
@@ -710,12 +729,12 @@ high_gaps_cost_plot <- ggplot(compare_fuel) +
   theme_bw()
 
 ## Compare total calculated fuel cost to total reported fuel cost by flag 
-# Use low with gaps as best estimate and high no gaps as next best estimate
+# Use low with gaps as best estimate and high with gaps as next best estimate
 total_fuel_costs_flag <- combined_fuel_costs %>% 
   dplyr::filter(!is.na(reported_avg_energy_cost)) %>% 
   group_by(flag) %>% 
   summarize(total_calculated_fuel_cost_low_million_usd = sum(total_fuel_cost_with_gaps_low) / 1000000,
-            total_calculated_fuel_cost_high_million_usd = sum(total_fuel_cost_high) / 1000000,
+            total_calculated_fuel_cost_high_million_usd = sum(total_fuel_cost_with_gaps_high) / 1000000,
             total_reported_fuel_cost_million_usd = sum(reported_avg_energy_cost) / 1000000)
 
 # Graph it 
@@ -901,9 +920,8 @@ final_costs_vessel_year <- total_costs %>%
                 total_fuel_consumption_with_gaps_low, avg_fuel_consumption_per_hour_low, main_fuel_consumption_high, total_fuel_consumption_high,
                 total_fuel_consumption_with_gaps_high, avg_fuel_consumption_per_hour_high, aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low,
                 fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, total_fuel_cost_with_gaps_low,  main_fuel_cost_high, total_fuel_cost_high,
-                fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high, gapfilled_labor_cost, total_labor_cost_ranked,
-                labor_cost_per_day_ranked, total_labor_cost_rf, labor_cost_per_day_rf, gapfilled_frac_tc, fraction_total_cost_ranked, fraction_total_cost_rf,
-                total_cost_low_ranked, total_cost_high_ranked, total_cost_low_rf, total_cost_high_rf)
+                fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high, gapfilled_labor_cost, total_labor_cost_rf, 
+                labor_cost_per_day_rf, gapfilled_frac_tc, fraction_total_cost_rf, total_cost_low, total_cost_low_gaps, total_cost_high, total_cost_high_gaps)
 
 
 # Save the entire total costs data 
@@ -916,8 +934,9 @@ Total costs are apportioned based on the fraction of effort in each EEZ. We firs
 
 ```{r apportion-total-cost}
 # Total costs data
+# Apportion for low and high with gaps 
 total_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2018usd.csv")) %>% 
-  dplyr::select(ssvid, year, flag, total_cost_low_rf)
+  dplyr::select(ssvid, year, flag, total_cost_low, total_cost_high_gaps)
 
 # Fraction of effort by EEZ 
 fraction_effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_fraction_effort_by_eez",
@@ -936,20 +955,23 @@ eez_info <- bq_table_download("emlab-gcp.trawling_economics.eez_index_europe",
 # Calculate total costs for each eez 
 apportioned_costs <- fraction_effort %>% 
   left_join(total_costs, by = c('ssvid', 'year')) %>% 
-  dplyr::mutate(eez_total_cost = total_cost_low_rf * frac_hours_eez)
+  dplyr::mutate(eez_total_cost_low = total_cost_low * frac_hours_eez,
+                eez_total_cost_high = total_cost_high_gaps * frac_hours_eez)
 
 # Filter for only EEZs in the EU, Norway, UK, and Russia 
 europe_costs <- apportioned_costs %>% 
   inner_join(eez_info, by = c("eez_id", "eez_iso3" = "iso3")) %>% 
   dplyr::select(ssvid, year, flag, eez_id, eez_iso3, frac_hours_eez,
-                total_annual_cost = total_cost_low_rf, eez_total_cost)
+                total_annual_cost_low = total_cost_low, 
+                total_annual_cost_high = total_cost_high_gaps,
+                eez_total_cost_low, eez_total_cost_high)
 
 # Save output
 write_csv(europe_costs, file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_tc_europe_2018usd.csv"))
 ```
 
 
-# Flag-Year Totol Costs
+# Flag-Year Total Costs
 
 Sum the apportioned total costs by flag and year
 
@@ -959,7 +981,8 @@ europe_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/v
 # Summarize total costs by flag and year
 flag_year_tc <- europe_costs %>% 
   group_by(flag, year) %>% 
-  summarize(total_costs = sum(eez_total_cost)) %>% 
+  summarize(total_costs_low = sum(eez_total_cost_low),
+            total_costs_high = sum(eez_total_cost_high)) %>% 
   ungroup()
 
 write_csv(flag_year_tc, file.path(emLab_project_dir, "data/02_processed/costs/flag_year_tc_europe_2018usd.csv"))

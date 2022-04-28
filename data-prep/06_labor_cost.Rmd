@@ -92,37 +92,24 @@ write_csv(eu_ref_clean, file.path(emLab_project_dir, "data/02_processed/eu_ref_2
 
 ## Norway 
 
-The average labor wages for crew per vessel was taken from the 2016-2019 Profitability of Norwegian Fishing Fleet Reports (downloaded [here](https://www.fiskeridir.no/English/Fisheries/Statistics/Profitability-survey-of-the-fishing-fleet)) by vessel length class (Tables G23-G25), which averaged labor costs per vessel across the Norwegian fleet, divided into three length classes (less than 11 m, 11-28 m, and over 28 m). 
+The average labor wages for crew per vessel was taken from the 2016-2018 Profitability of Norwegian Fishing Fleet Reports (downloaded [here](https://www.fiskeridir.no/English/Fisheries/Statistics/Profitability-survey-of-the-fishing-fleet)) (Table G15), which averaged labor costs per vessel across all trawlers in the Norwegian fleet. These costs are not differentiated by length class.   
 
-The following additional variables are included in the report by vessel length class and were retained for future calculations: average days at sea, fuel and lubrication oil, and total operating expenses
+The following additional variables are included in the report and were retained for future calculations: average days at sea, fuel and lubrication oil, total operating costs, and total operating revenue.  
 
 ```{r create-nor-ref-data, message=F, warning=F}
-# Average labor cost and days at sea per vessel from the report
-nor_ref_2016_2019 <- data.frame(flag = rep("NOR",12),
-                                 year = rep(2016:2019, 3),
-                                 length_class = c(rep("[0,11)", 4), rep("[11,28)", 4), rep("[28,200)", 4))) %>% 
-  arrange(year) %>% 
-  dplyr::mutate(labor_cost_per_vessel = c(716603, 2390186, 17219685,
-                                          581168, 2316805, 17541429,
-                                          612835, 2259022, 19169915,
-                                          697663, 2545901, 19834773),
-                days_at_sea = c(115, 134, 193,
-                                106, 138, 198,
-                                101, 132, 210,
-                                87, 116, 190),
-                fuel_oil_cost = c(44520, 263646, 4201043,
-                                  46672, 268163, 5272205,
-                                  48866, 352178, 6769217,
-                                  55738, 332638, 6518543),
-                total_operating_costs = c(1342266, 4883883, 43076885,
-                                          1139700, 4812143, 44927328,
-                                          1190319, 5009496, 50254925,
-                                          1350159, 5568833, 52118957)) %>% 
-  dplyr::mutate(labor_cost_per_day = labor_cost_per_vessel / days_at_sea)
+# Trawling vessel class (not by size)
+nor_ref_trawl <- data.frame(flag = rep('NOR', 3),
+                            year = rep(2016:2018)) %>% 
+  mutate(labor_cost_per_vessel = c(35048968, 39076615, 43144565),
+         days_at_sea = c(301, 310, 321),
+         fuel_oil_cost = c(12174292, 14506844, 18246151),
+         total_operating_cost = c(88220482, 96577951, 108946863),
+         total_operating_rev = c(122968605, 134812974, 145416455)) %>% 
+  mutate(labor_cost_per_day = labor_cost_per_vessel / days_at_sea)
 ```
 
 ```{r save-processed-nor-data, message=F, warning=F}
-write_csv(nor_ref_2016_2019, file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
+write_csv(nor_ref_trawl, file.path(emLab_project_dir, "data/02_processed/nor_ref_trawls_2016_2018.csv"))
 ```
 
 # Labor Costs
@@ -177,10 +164,9 @@ Large variability across size classes but in general larger vessels spend more o
 
 Costs from Norway are already average per vessel estimates. All values are in Norwegian Kroners, the same method is followed as above. The currency is first inflated to 2018 Kroners and then converted to 2018 USD. Where the inflation rate is based on the CPI using the formula $CPI_{2018}~/~CPI_{initial}$ and all CPI values are annual averages from [Statistics Norway](https://www.ssb.no/en/priser-og-prisindekser/konsumpriser/statistikk/konsumprisindeksen) Table 1.  The exchange rate for 2018 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates). 
 
-*1.20.22 - updated years for the study are only 2016-2018 so we filter the final data set to only include these years*  
 ```{r nor-labor-costs, message=F, warning=F}
 # Read in norway ref data 
-nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_2016_to_2019.csv"))
+nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_trawls_2016_2018.csv"))
 
 # Inflation rates 
 nok_rates <- data.frame(year = 2016:2018,
@@ -188,13 +174,12 @@ nok_rates <- data.frame(year = 2016:2018,
 
 # Inflate and convert to 2018 USD (conversion rate = 8.143)
 nor_labor_cost_usd <- nor_ref %>% 
-  dplyr::filter(year < 2019) %>% 
   left_join(nok_rates, by = "year") %>% 
   # Inflate to 2018 Kroners
-  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(. * infl_rate)) %>% 
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_cost), funs(. * infl_rate)) %>% 
   # Convert to 2018 USD
-  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_costs), funs(./8.143)) %>% 
-  dplyr::select(flag, year, length_class, labor_cost_per_day, labor_cost_per_vessel, total_operating_costs)
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_cost), funs(./8.143)) %>% 
+  dplyr::select(flag, year, labor_cost_per_day, labor_cost_per_vessel, total_operating_cost)
 ```
 
 
@@ -240,7 +225,7 @@ vessel_years <- vessel_year_costs %>%
 vessel_year_labor_costs <- vessel_years %>% 
   left_join(eu_labor_cost_usd %>% 
             select(-number_of_vessels)) %>% 
-  left_join(nor_labor_cost_usd, by = c("flag", "year", "length_class")) %>% 
+  left_join(nor_labor_cost_usd, by = c("flag", "year")) %>% 
   dplyr::mutate(total_days = days + gap_days) %>% 
   # Adjust so total days isn't > 365
   dplyr::mutate(total_days = ifelse(total_days > 365, 365, total_days)) %>% 
@@ -250,7 +235,7 @@ vessel_year_labor_costs <- vessel_years %>%
 
 # Check for NAs 
 labor_cost_na <- vessel_year_labor_costs %>% 
-  dplyr::filter(is.na(total_labor_cost)) 
+  dplyr::filter(is.na(total_labor_cost)) #Gapfill 6.5% of observations (1006)
 ```
 
 # Gap Fill 
@@ -351,7 +336,7 @@ gf_results <- imputed_data$ximp %>%
   .$labor_cost_per_day_gf
 
 # Check out of box error 
-rf_error <- imputed_data$OOBerror # ~9.8%
+rf_error <- imputed_data$OOBerror # ~7.27%
 
 # Complete data 
 vessel_year_labor_costs_gapfill_rf <- vessel_year_labor_costs %>% 
