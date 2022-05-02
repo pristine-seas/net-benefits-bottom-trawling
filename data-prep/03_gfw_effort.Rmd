@@ -566,71 +566,49 @@ Compare our fleet size by country in 2018 to the data used to create the 2020 EU
 
 Countries with zero trawlers in the data are: 
 
-**Bulgaria**
-
-From report: 3 beam trawlers 6-12m, 11 beam tralwers 12-18m    
-
-**Croatia**
-
-From report: 163 demersal trawlers  
-
-**Cyprus**  
-
-From report: 7 demersal trawlers  
-
 **Finland**  
 
 From report: 52 trawlers  
-
-**Greece** 
-
-From report: 221 bottom trawlers  
-
-**Italy**
-
-From report: 1,255 demersal trawlers (703 dredgers)   
 
 **Latvia** 
 
 From report: 51 pelagic trawlers 
 
-**Malta**  
-
-From report: 12 demersal trawlers   
-
-**Romania**
-
-From report: no trawlers mentioned     
-
-**Slovenia**  
-
-From report: 11 demersal trawlers  
-
 ```{r fleet-size-by-country, message=F, warning=F}
-# 2018 fleet size by flag 
+# Eu reference sheet for fleet size estimates (2018)
+eu_raw_2018 <- read_csv(file.path(emLab_project_dir, "data/01_raw/2020-12_STECF_20-06_EU_Fleet_Economic_and_Transversal_data_national_level.csv"))
+
+# reported fleets for gear types beam trawls (TBB) and demersal trawls (DTS) in 2018
+fleet_eu_report <- eu_raw_2018 %>% 
+  dplyr::filter(fishing_tech %in% c("DTS", "TBB") &
+                year == 2018 &
+                  variable_name == 'Number of vessels') %>% 
+  group_by(country_code, year) %>% 
+  summarize(n_vessels_reported = sum(value, na.rm=T)) %>% 
+  dplyr::select(flag = country_code, n_vessels_reported)
+
+# Manually update some missing countries using values from the report 
+fleet_eu_report <- fleet_eu_report %>% 
+  bind_rows(data.frame(flag = c('FIN', 'LVA'),
+                       n_vessels_reported = c(52,51)))
+
+# 2018 fleet size by flag in AIS
 fleet_by_flag <- ais_fleet_size %>% 
   group_by(flag) %>% 
   summarize(n_vessels_ais = n())
 
-# From Eu report data or report where data was 0
-fleet_eu_report <- data.frame(flag = fleet_by_flag$flag,
-                              n_vessels_report = c(62, 14, 7, 251, 246,
-                                                   255, 5, 52, 605, NA,
-                                                   789, 221, 163, 220, 1255,
-                                                   9, 51, 12, 310, NA,
-                                                   72, 115, 11, 191))
-# Eurostat tool 
-# fleet_eurostat <- data.frame(flag = fleet_by_flag$flag,
-#                              n_vessels_eurostat = c(65, 58, 7, 271, 337,
-#                                                     922, 39, 74, 972, NA,
-#                                                     1642, 252, 517, 282, 2427,
-#                                                     32, 57, 15, 376, NA,
-#                                                     135, 125, 17, 217))
+# # From Eu report data or report where data was 0
+# fleet_eu_report <- data.frame(flag = fleet_by_flag$flag,
+#                               n_vessels_report = c(62, 14, 7, 251, 246,
+#                                                    255, 5, 52, 605, NA,
+#                                                    789, 221, 163, 220, 1255,
+#                                                    9, 51, 12, 310, NA,
+#                                                    72, 115, 11, 191))
 
 # Combine and compare 
 compare_by_flag <- fleet_by_flag %>% 
   left_join(fleet_eu_report, by = 'flag') %>% 
-  dplyr::mutate(fraction_in_ais_report = n_vessels_ais / n_vessels_report) 
+  dplyr::mutate(fraction_in_ais_report = n_vessels_ais / n_vessels_reported) 
   # left_join(fleet_eurostat, by = "flag") %>% 
   # dplyr::mutate(fraction_in_ais_eurostat = n_vessels_ais / n_vessels_eurostat)
 ```
@@ -677,7 +655,7 @@ According to the complete 2018 report on Fishermen, Fishing Vessels, and License
 ```{r revised-by-country-estimates, message=F, warning=F}
 revised_by_flag <- fleet_by_flag %>% 
   left_join(fleet_eu_report, by = "flag") %>% 
-  dplyr::rename(n_vessels = n_vessels_report) %>% 
+  dplyr::rename(n_vessels = n_vessels_reported) %>% 
   dplyr::mutate(n_vessels = case_when(flag == "ESP" ~ 863,
                                       flag == "NOR" ~ 196,
                                       flag == "EST" ~ 26,
@@ -686,6 +664,9 @@ revised_by_flag <- fleet_by_flag %>%
                                       flag == "POL" ~ 132,
                                       TRUE ~ n_vessels)) %>% 
   dplyr::mutate(fraction_in_ais = n_vessels_ais / n_vessels)
+
+# Save for reference
+write_csv(revised_by_flag, file.path(emLab_project_dir, "data", "02_processed", "effort", "fraction_in_ais_2018.csv"))
 ```
 
 Adjusting for the above information, the revised percentage of fleets captured in AIS is shown in the Table below.  
