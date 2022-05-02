@@ -1,5 +1,5 @@
 ---
-title: "Compare Catch and Effort"
+title: "Comparisons"
 output:
   bookdown::html_document2:
     number_sections: no
@@ -11,6 +11,7 @@ output:
 ```{r setup, message=F, warning=F, include=F}
 library(tidyverse)
 library(bigrquery)
+library(readxl)
 
 source(here::here("common.R"))
 ```
@@ -185,6 +186,125 @@ for(i in fishing_flags){
     theme_basic_html()
   
   print(effort_catch_plot)
+}
+```
+
+## Cost and Revenues
+
+These graphs compare the estimated costs and revenues to various reported estimates of costs and revenues. The SAU estimated revenues are compared to the EU Annual Economic Report revenues, and three estimates of cost are compared to the EU Annual Economic Report costs. The three costs estimates reflect the range in total costs, with the lowest estimate using the lower bound fuel cost estimate and the high estimate using upper bound fuel costs and including AIS gaps. The highest total cost estimate takes the upper bound total costs and scales by the fraction of the fleet found in AIS to get an estimate that would reflect total costs for the entire fleet (both seen and unseen in AIS) assuming that unseen vessels have similar costs to those in AIS.  
+
+```{r cost-rev-data, message=F, warning=F, include=F}
+#### Revenues 
+# Estimated revenue 
+rev_est <- read_csv(file.path(emLab_project_dir,"data", "02_processed", "catch", "flag_year_rev_europe_2018usd.csv"))
+
+# Reported revenue in USD
+rev_reported <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "eu_nor_reported_revenue_2016_2019.csv"))
+
+### Costs 
+# Estimated costs: low (no gaps) & high (with gaps)
+cost_est <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "costs", "flag_year_tc_europe_2018usd.csv"))
+
+# Fraction in AIS
+frac_ais <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "effort", "fraction_in_ais_2018.csv"))
+
+# Scale high costs by fraction in AIS
+cost_scaled <- cost_est %>% 
+  filter(year == 2018) %>% 
+  left_join(frac_ais, by='flag') %>% 
+  mutate(fraction_in_ais = ifelse(fraction_in_ais > 1, 1, fraction_in_ais)) %>% 
+  filter(!is.na(fraction_in_ais)) %>% 
+  mutate(scaled_tc_high = total_costs_high / fraction_in_ais) %>% 
+  dplyr::select(flag, total_costs_low, total_costs_high, scaled_tc_high)
+
+# Reported cost
+eu_ref  <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
+nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_trawls_2016_2018.csv"))
+
+# EU average total cost by flag 2018 USD
+eu_avg_total_cost <- eu_ref %>% 
+  dplyr::filter(year == 2018) %>% 
+  replace(is.na(.), 0) %>% 
+  group_by(flag) %>% 
+  dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
+                  rights_cost + unpaid_labor_value + crew_wages) %>% 
+  ungroup() %>% 
+  dplyr::filter(total_costs > 0) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate(total_cost_2018usd = total_costs / 0.848) %>%
+  group_by(flag) %>% 
+  summarize(total_cost_2018usd = sum(total_cost_2018usd))
+
+# Norway avg total cost 2018 usd 
+nor_avg_total_cost <- nor_ref %>% 
+  filter(year == 2018) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate(total_avg_cost_2018usd = total_operating_cost / 8.143) %>%
+  dplyr::mutate(total_cost_2018usd = total_avg_cost_2018usd * 196) %>% 
+  dplyr::select(flag, total_cost_2018usd)
+
+cost_reported <- eu_avg_total_cost %>% 
+  bind_rows(nor_avg_total_cost)
+
+## Combine costs/revenues 
+combined_costs_rev <- cost_scaled %>% 
+  left_join(cost_reported, by =  'flag') %>% 
+  left_join(rev_est %>% 
+              filter(year == 2018) %>% 
+              dplyr::select(-year), by = 'flag') %>% 
+  left_join(rev_reported %>% 
+              filter(year == 2018) %>% 
+              dplyr::select(-year), by = 'flag') %>% 
+  pivot_longer(cols = 2:7,
+               names_to = 'estimate_type',
+               values_to = 'estimate') %>% 
+  dplyr::mutate(estimate_mil = estimate / 1000000,
+                plot_fill = case_when(estimate_type == 'total_cost_2018usd' ~ 'eu_reported_cost', 
+                                      estimate_type == 'reported_rev_usd' ~ 'eu_reported_rev',
+                                      estimate_type == 'revenue' ~ 'calculated_revenue',
+                                      TRUE ~ 'calculated_cost'))
+  
+```
+
+```{r cost-rev-comparisons, message=F, warning=F, echo=F}
+# Levels for x-axis 
+x_levs <- c("total_costs_low", "total_costs_high", "scaled_tc_high", "total_cost_2018usd", 
+            "revenue", "reported_rev_usd")
+
+# All fishing flags 
+flags <- unique(combined_costs_rev$flag)
+
+for(i in flags){
+  
+  # Flag name for title
+  flag_state <- i
+  
+  # Filter data 
+  graph_df <- combined_costs_rev %>% 
+    dplyr::filter(flag == flag_state) %>% 
+    dplyr::mutate(estimate_type = factor(estimate_type, levels = x_levs))
+  
+  # Costs Revenue comparison plot 
+  comparison_plot <- graph_df %>% 
+    ggplot() +
+    geom_col(aes(x=estimate_type, y=estimate_mil, fill=plot_fill),
+             position = 'dodge') + 
+    scale_fill_manual(breaks = c("calculated_cost", "eu_reported_cost", "calculated_revenue", "eu_reported_rev"),
+                      values = c("orange2", "darkorange2", "dodgerblue2", "blue2"),
+                      labels = c("Calculated Costs", "Reported Cost", "Calcuated Revenue", "Reported Revenue")) + 
+    scale_x_discrete(labels = c("Low Total Cost",
+                                "High Total Cost",
+                                "Scaled Total Cost",
+                                "EU Total Cost",
+                                "SAU Revenue",
+                                "EU Revenue")) + 
+    labs(x = 'Estimate',
+         y = 'Value (million USD)',
+         fill = 'Estimate Type', 
+         title = paste0(flag_state, ": Cost and Revenue Comparison")) + 
+    theme_basic_html() 
+  
+  print(comparison_plot)
 }
 ```
 
