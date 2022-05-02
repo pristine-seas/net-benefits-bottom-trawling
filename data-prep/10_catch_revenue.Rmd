@@ -338,14 +338,22 @@ nor_rev_usd <- nor_rev %>%
   dplyr::mutate(rev_per_vessel_usd = rev_per_vessel/8.143) %>% 
   dplyr::mutate(n_vessels = c(36, 35, 35), #Given number of cod trawlers per year (likely underestimating?)
                 #reported_rev_usd = rev_per_vessel_usd * n_vessels,
-                reported_rev_usd = rev_per_vessel_usd * 206) %>% #206 vessels in AIS - use this for now
+                reported_rev_usd = rev_per_vessel_usd * 196) %>% #196 vessels in Norway's fleet (per frac in AIS estimate)
   dplyr::select(flag, year, reported_rev_usd) 
 
 # Join Norway to EU estimates
 reported_rev <- eu_rev_totals %>% 
   bind_rows(nor_rev_usd)
-  
-## Combine 
+
+# Save for reference
+#write_csv(reported_rev, file.path(emLab_project_dir, "data", "02_processed", "eu_nor_reported_revenue_2016_2019.csv"))
+```
+
+
+```{r rev-comparison-graphs}
+reported_rev <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "eu_nor_reported_revenue_2016_2019.csv"))
+
+## Combine SAU rev and reported rev 
 combine_rev <- flag_year_rev %>% 
   rename(sau = revenue) %>% 
   left_join(reported_rev %>% 
@@ -383,5 +391,4 @@ nor_comparison <- combine_rev %>%
        title = "Comparison of Annual Revenue in Norway's Fishing Fleet") + 
   theme_basic_html() 
 ```
-
 
