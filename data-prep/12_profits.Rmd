@@ -20,11 +20,13 @@ library(kableExtra)
 source(here::here("common.R"))
 
 # Flag-year total costs
-flag_year_tc <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/flag_year_tc_europe_2018usd.csv"))
+flag_year_tc <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "costs", "flag_year_tc_europe_2018usd.csv"))
 
 # Flag-year revenue 
-flag_year_rev <- read_csv(file.path(emLab_project_dir,"data/02_processed/catch/flag_year_rev_europe_2018usd.csv"))
+flag_year_rev <- read_csv(file.path(emLab_project_dir,"data", "02_processed", "catch", "flag_year_rev_europe_2018usd.csv"))
 
+# Flag-year subsidies
+flag_year_sub <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "subsidies", "flag_year_subsidies_2018usd.csv"))
 ```
 
 # Filter Data
@@ -46,7 +48,7 @@ flag_year_combined <- flag_year_tc %>%
   # Group Faroe islands and denmark to match revenues 
   mutate(flag = ifelse(flag == 'FRO', 'DNK', flag)) %>% 
   group_by(flag, year) %>% 
-  summarize(total_costs = sum(total_costs)) %>% 
+  summarize(total_costs = sum(total_costs_low)) %>% 
   full_join(flag_year_rev, by = c("flag", "year")) %>% 
   filter(!is.na(revenue),
          flag != 'CYP',
@@ -54,6 +56,11 @@ flag_year_combined <- flag_year_tc %>%
   mutate(total_cost_millions = total_costs / 1000000,
          revenue_millions = revenue / 1000000) %>% 
   dplyr::select(flag, year, total_cost_millions, revenue_millions) #53 flag-years 
+
+# Add subsidies
+flag_year_w_subsidies <- flag_year_combined %>% 
+  left_join(flag_year_sub %>% 
+              dplyr::select(-subsidies), by = c("flag", "year"))
 ```
 
 # Profits
@@ -86,6 +93,7 @@ $P^{**}_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y} - CC_{f,y}$
 
 where $CC_{f,y}$ denotes the carbon emissions cost from fuel emissions and disturbed sediment by fishing flag $f$ in year $y$.  
 
+## Simple Profits
 
 ```{r simple-profits}
 profits <- flag_year_combined %>% 
@@ -126,4 +134,6 @@ profit_graph_no_norway <- profits %>%
 
 profit_graph_no_norway
 ```
+
+## Subsidies
 
