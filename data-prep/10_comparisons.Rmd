@@ -49,7 +49,6 @@ vessel_characteristics <- read_csv(file.path(emLab_project_dir, "data", "02_proc
   dplyr::select(ssvid, flag) %>% 
   distinct()
 
-
 # Fraction of vessel-year effort by eez
 vessel_effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_fraction_effort_by_eez",
                                      n_max = Inf)
@@ -60,6 +59,7 @@ updated_effort <- vessel_effort %>%
   left_join(vessel_characteristics, by = "ssvid") %>% 
   dplyr::select(ssvid, flag, year, eez_id, eez_iso3, eez_fishing_hours, eez_effort_kwh,
                 total_fishing_hours, total_effort_kwh) %>% 
+  distinct() %>% 
   # Keep only effort > 0 
   dplyr::filter(total_effort_kwh > 0) %>%
   dplyr::mutate(eez_id = as.double(eez_id)) %>% 
@@ -71,10 +71,14 @@ updated_effort <- vessel_effort %>%
                                   eez_id == 8361 ~ 5688,
                                   eez_id == 8364 ~ 5693,
                                    TRUE ~ eez_id),
-                flag = ifelse(flag == "FRO", "DNK", flag)) 
+                flag = ifelse(flag == "FRO", "DNK", flag)) %>% 
+  group_by(ssvid, flag, year, eez_id, eez_iso3, total_fishing_hours, total_effort_kwh) %>% 
+  summarize(eez_fishing_hours = sum(eez_fishing_hours),
+            eez_effort_kwh = sum(eez_effort_kwh)) %>% 
+  ungroup()
 
 # Find fraction of effort at flag-year level by EEZ 
-flag_effort <- updated_effort %>% 
+flag_effort <- updated_effort %>%   
   # EEZ id if in Europe otherwise an arbitrary 'other' value 
   dplyr::mutate(graph_eez = ifelse(eez_id %in% eezs_europe$eez_id, eez_id, 99999),
                 graph_iso3 = ifelse(eez_iso3 %in% eezs_europe$iso3, eez_iso3, 'Other')) %>% 
@@ -191,7 +195,7 @@ for(i in fishing_flags){
 
 ## Cost and Revenues
 
-These graphs compare the estimated costs and revenues to various reported estimates of costs and revenues. The SAU estimated revenues are compared to the EU Annual Economic Report revenues, and three estimates of cost are compared to the EU Annual Economic Report costs. The three costs estimates reflect the range in total costs, with the lowest estimate using the lower bound fuel cost estimate and the high estimate using upper bound fuel costs and including AIS gaps. The highest total cost estimate takes the upper bound total costs and scales by the fraction of the fleet found in AIS to get an estimate that would reflect total costs for the entire fleet (both seen and unseen in AIS) assuming that unseen vessels have similar costs to those in AIS.  
+These graphs compare the estimated costs and revenues to various reported estimates of costs and revenues. The SAU estimated revenues are compared to the EU Annual Economic Report revenues, and three estimates of cost are compared to two reported costs. The three costs estimates reflect the range in total costs, with the lowest estimate using the lower bound fuel cost estimate and the high estimate using upper bound fuel costs and including AIS gaps. The highest total cost estimate takes the upper bound total costs and scales by the fraction of the fleet found in AIS to get an estimate that would reflect total costs for the entire fleet (both seen and unseen in AIS) assuming that unseen vessels have similar costs to those in AIS. The reported costs are 1) the total fleet cost from the EU Annual Economic Report; and 2) the total fleet cost adjusted to match the fraction of effort the fleet spent fishing in European waters (e.g. if the fleet's total cost is based on having 60% of fishing effort in European waters, we use 60% of the reported total costs).   
 
 ```{r cost-rev-data, message=F, warning=F, include=F}
 #### Revenues 
@@ -246,20 +250,59 @@ nor_avg_total_cost <- nor_ref %>%
 cost_reported <- eu_avg_total_cost %>% 
   bind_rows(nor_avg_total_cost)
 
+# Scaled EU costs based on fraction of effort in "europe" 
+# Fraction of effort by EEZ 
+fraction_effort <- bq_table_download("emlab-gcp.trawling_economics.gfw_effort_by_flag_and_eez",
+                                     n_max = Inf) 
+
+# EEZs in Europe
+russia <- data.frame(eez_id = 5690, eez_iso3 = 'RUS')
+
+eez_info <- bq_table_download("emlab-gcp.trawling_economics.eez_index_europe",
+                              n_max = Inf) %>% 
+  dplyr::select(eez_id, eez_iso3 = iso3) %>% 
+  bind_rows(russia) %>% 
+  mutate(eez_category = 'europe')
+
+# Fraction of effort in Europe vs. other
+frac_effort_europe <- fraction_effort %>% 
+  left_join(eez_info, by = c('eez_id', 'eez_iso3')) %>% 
+  mutate(eez_category = ifelse(is.na(eez_category), 'other', eez_category)) %>% 
+  group_by(flag, year, eez_category) %>% 
+  summarize(eez_hours = sum(total_fishing_hours),
+            eez_effort = sum(total_effort_kwh)) %>% 
+  ungroup() %>% 
+  group_by(flag, year) %>% 
+  mutate(total_hours = sum(eez_hours),
+         total_effort = sum(eez_effort)) %>% 
+  ungroup() %>% 
+  mutate(frac_hours = eez_hours / total_hours,
+         frac_effort = eez_effort / total_effort) %>% 
+  filter(eez_category == 'europe',
+         year == 2018) %>% 
+  dplyr::select(flag, year, frac_effort)
+
+cost_reported_scaled <- cost_reported %>% 
+  left_join(frac_effort_europe, by = "flag") %>% 
+  mutate(total_cost_scaled = total_cost_2018usd * frac_effort) %>% 
+  dplyr::select(flag, total_cost_scaled)
+
 ## Combine costs/revenues 
 combined_costs_rev <- cost_scaled %>% 
   left_join(cost_reported, by =  'flag') %>% 
+  left_join(cost_reported_scaled, by = 'flag') %>% 
   left_join(rev_est %>% 
               filter(year == 2018) %>% 
               dplyr::select(-year), by = 'flag') %>% 
   left_join(rev_reported %>% 
               filter(year == 2018) %>% 
               dplyr::select(-year), by = 'flag') %>% 
-  pivot_longer(cols = 2:7,
+  pivot_longer(cols = 2:8,
                names_to = 'estimate_type',
                values_to = 'estimate') %>% 
   dplyr::mutate(estimate_mil = estimate / 1000000,
-                plot_fill = case_when(estimate_type == 'total_cost_2018usd' ~ 'eu_reported_cost', 
+                plot_fill = case_when(estimate_type == 'total_cost_2018usd' ~ 'eu_reported_cost',
+                                      estimate_type == 'total_cost_scaled' ~ 'eu_reported_cost',
                                       estimate_type == 'reported_rev_usd' ~ 'eu_reported_rev',
                                       estimate_type == 'revenue' ~ 'calculated_revenue',
                                       TRUE ~ 'calculated_cost'))
@@ -268,7 +311,8 @@ combined_costs_rev <- cost_scaled %>%
 
 ```{r cost-rev-comparisons, message=F, warning=F, echo=F}
 # Levels for x-axis 
-x_levs <- c("total_costs_low", "total_costs_high", "scaled_tc_high", "total_cost_2018usd", 
+x_levs <- c("total_costs_low", "total_costs_high", "scaled_tc_high", 
+            "total_cost_2018usd", "total_cost_scaled",
             "revenue", "reported_rev_usd")
 
 # All fishing flags 
@@ -291,11 +335,12 @@ for(i in flags){
              position = 'dodge') + 
     scale_fill_manual(breaks = c("calculated_cost", "eu_reported_cost", "calculated_revenue", "eu_reported_rev"),
                       values = c("orange2", "darkorange2", "dodgerblue2", "blue2"),
-                      labels = c("Calculated Costs", "Reported Cost", "Calcuated Revenue", "Reported Revenue")) + 
+                      labels = c("Calculated Costs", "Reported Costs", "Calcuated Revenue", "Reported Revenue")) + 
     scale_x_discrete(labels = c("Low Total Cost",
                                 "High Total Cost",
                                 "Scaled Total Cost",
                                 "EU Total Cost",
+                                "EU Total Cost Scaled",
                                 "SAU Revenue",
                                 "EU Revenue")) + 
     labs(x = 'Estimate',
