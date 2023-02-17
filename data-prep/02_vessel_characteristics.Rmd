@@ -32,13 +32,25 @@ library(vip)
 source(here::here("common.R"))
 
 # Setup BQ connections
-bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
+#bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
+bq_auth_id <- bq_auth(email = "kmillage@ucsb.edu")
+
+# Bigquery project for billing
+bq_project <-  "emlab-gcp"
+
+# Solution to bigrquery error (August 5, 2020) - see https://github.com/r-dbi/bigrquery/issues/395 for details
+options(scipen = 20)
+
+# Temp project directory until I fix the GD issue
+project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-EU-trawl"
 ```
 
 
 # Identify vessels of interest
 
-All European flagged trawlers from 2016-2020. This query returns an initial list of 27,236 vessel years.    
+**Updated Feb 2023 - Kat**  
+
+All European flagged trawlers from 2016-2022. This query returns an initial list of 32,376 vessel years.    
 
 ```{r sql-european-trawlers}
 sql_trawlers <- "#StandardSQL
@@ -52,7 +64,7 @@ WITH
       SELECT 
         *
       FROM  
-        `world-fishing-827.gfw_research.fishing_vessels_ssvid_v20210706`
+        `world-fishing-827.gfw_research.fishing_vessels_ssvid_v20230101`
   ),
   
   #########################
@@ -74,10 +86,10 @@ WITH
       SELECT 
         DISTINCT ssvid,
       FROM 
-        `world-fishing-827.gfw_research.vi_ssvid_byyear_v20210706`  
+        `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101`  
       WHERE  
         on_fishing_list_best 
-        AND year > 2015 AND year < 2021
+        AND year > 2015 AND year < 2023
         AND (REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, r'(.*)([\\s]+[0-9]+%)$')
         OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, '[0-9].[0-9]V')
         OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, r'[0-9]*\\ [0-9]V')
@@ -92,7 +104,7 @@ WITH
   ),
   
   #########################
-  # European flagged trawlers 2016-2020
+  # European flagged trawlers 2016-2022
   
   european_trawlers AS(
       SELECT 
@@ -114,11 +126,11 @@ WITH
           activity.avg_depth_fishing_m AS avg_fishing_depth,
           activity.eez
         FROM 
-          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20210706`
+          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101`
         WHERE  
           on_fishing_list_best
           AND best.best_vessel_class IN ('trawlers', 'dredge_fishing')
-          AND year > 2015 AND year < 2021
+          AND year > 2016 AND year < 2023
           AND CAST(ssvid AS int64) NOT IN (
                   SELECT
                     ssvid
@@ -145,19 +157,34 @@ WITH
 ```
 
 ```{r run-sql-trawlers, eval=F}
-options(scipen = 20)
+# Output table
+trawler_table <- bq_table(project = bq_project,
+                          table = "vessel_characteristics_eu",
+                          dataset = "trawling_economics")
+
 # Run query and download results
-trawlers <- bq_project_query("world-fishing-827",
-                             sql_trawlers) %>% 
-  bq_table_download(max_results = Inf) 
+if(bq_table_exists(trawler_table)){
+  bq_table_delete(trawler_table)
+}else{
+  bq_table_create(trawler_table)
+}
+
+trawlers <- bq_project_query(bq_project, 
+                             query = sql_trawlers,
+                             destination_table = trawler_table,
+                             use_legacy_sql = FALSE,
+                             allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
 
 # Save to project folder
-write_rds(trawlers, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "gfw_trawlers.rds"))
+write_rds(trawlers, file.path(project_dir, "data", "02-processed", "vessel-characteristics", "gfw_EU_trawlers_2016_2022.rds"))
 ```
 
 # Refine gear types 
 
-Filter out mid-water trawlers. Refines list to 25,821 vessels.    
+**I had to stop here because I can't access this table and rerun the EU registry portion - Kat**  
+
+Filter out mid-water trawlers. Refines list to 30,635 vessels.
 
 ## EU registry gears
 
@@ -165,41 +192,40 @@ Filter out mid-water trawlers. Refines list to 25,821 vessels.
 
 sql_eu_geartypes <- "#StandardSQL
 
-  SELECT 
+  SELECT
     DISTINCT CAST(mmsi AS STRING) AS ssvid,
     shipname_matched AS shipname,
     callsign_matched AS callsign,
     imo_matched AS imo,
     r.geartype_original,
-    regexp_extract(r.geartype_original,'^[^-]*[^ -]') as main_gear,  
+    regexp_extract(r.geartype_original,'^[^-]*[^ -]') as main_gear,
     regexp_extract(r.geartype_original,'[^ -][^-]*$') as sec_gear
-  FROM 
+  FROM
      `world-fishing-827.vessel_database_staging.matched_eu_v20210701`,
      UNNEST(registry) AS r
   WHERE
-   geartype_original IS NOT NULL 
-   AND mmsi IS NOT NULL 
+   geartype_original IS NOT NULL
+   AND mmsi IS NOT NULL
    AND REGEXP_CONTAINS(geartype_original, 'DRB|DTS|HMD|OTB|OTT|PTB|TBB|OTM|PTM|TM')
   ORDER BY ssvid"
 ```
 
 ```{r run-eu-geartypes, eval=F}
-options(scipen = 20)
+
 # Run query and download results
 eu_gears <- bq_project_query("world-fishing-827",
-                             sql_eu_geartypes) %>% 
-  bq_table_download(max_results = Inf) 
+                             sql_eu_geartypes) %>%
+  bq_table_download(max_results = Inf)
 
 # Save
 write_rds(eu_gears, file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "gfw_EU_vessels.rds"))
 ```
 
-
 ## Adjust gears 
 
 ```{r}
-trawlers <- read_rds(file.path(emLab_project_dir, "data", "02_processed","vessel_characteristics", "gfw_trawlers.rds"))
-eu_gears <- read_rds(file.path(emLab_project_dir, "data", "02_processed","vessel_characteristics", "gfw_EU_vessels.rds"))
+trawlers <- read_rds(file.path(project_dir, "data", "02-processed","vessel-characteristics", "gfw_EU_trawlers_2016_2022.rds"))
+eu_gears <- read_rds(file.path(project_dir, "data", "02-processed","vessel-characteristics", "gfw_EU_vessels.rds"))
 ```
 
 Group gears based on EU registry gear types, if there is no gear group we assume they are otter trawls as they are the most common. We also remove all mid-water trawlers.  
@@ -237,30 +263,26 @@ gear_dist <- trawlers_adjusted %>%
   group_by(gear_group) %>% 
   summarize(n_ssvid = n_distinct(ssvid))
 
-# Vessel years 2016-2018
+# Vessel years 2016-2020
 trawler_vessel_years <- trawlers_adjusted %>% 
-  dplyr::filter(year < 2019) %>% 
+  dplyr::filter(year < 2021) %>% 
   dplyr::select(ssvid, year)
 
-# Check unique MMSI (updated years only 2016-2018)
+# Check unique MMSI (updated years only 2016-2020)
 unique_mmsi_trawlers <- trawlers_adjusted %>% 
-  dplyr::filter(year < 2019) %>% 
+  dplyr::filter(year < 2021) %>% 
   dplyr::select(ssvid,flag) %>% 
   distinct()
 
-# Count mmsi by flag (updated years only 2016-2018)
+# Count mmsi by flag (updated years only 2016-2020)
 trawlers_by_flag <- unique_mmsi_trawlers %>% 
   group_by(flag) %>% 
   summarize(n_vessels = n())
 ```
 
-
 # Determine inclusion rule 
 
-**Updated Feb 2022**  
-
 The first run of this analysis used an inclusion rule, but the final analysis is including all European flagged bottom trawlers regardless of how much time they spend fishing in European waters. This step is no longer necessary for the final analysis, but retained in this doc as a record -- skip to `Finalize Vessel List`.    
-
 
 Find the difference in the proportion of vessel-years included if we use different cutoffs for fishing activity (e.g. fish at least 50% of time in European waters vs. fish at least 75% of the time European waters)  
 

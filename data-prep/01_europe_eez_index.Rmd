@@ -19,13 +19,20 @@ editor_options:
 library(tidyverse)
 library(DBI)
 library(bigrquery)
-library(connections)
+#library(connections)
 
 # Source common R file
 source(here::here("common.R"))
 
 # Setup BQ connections
-bq_auth_id <- "saraorofino@ucsb.edu"
+#bq_auth_id <- "saraorofino@ucsb.edu"
+bq_auth_id <- "kmillage@ucsb.edu"
+
+# Bigquery project for billing
+bq_project <-  "emlab-gcp"
+
+# Solution to bigrquery error (August 5, 2020) - see https://github.com/r-dbi/bigrquery/issues/395 for details
+options(scipen = 20)
 ```
 
 # EEZ Index
@@ -85,13 +92,29 @@ sql_eez_index <- "#StandardSQL
 ```
 
 ```{r run-save-eez-index, eval=F}
-options(scipen = 20)
-bq_project_query("world-fishing-827",
-                 sql_eez_index,
-                 destination_table = bq_table(project = "emlab-gcp",
-                                              table = "eez_index_europe",
-                                              dataset = "trawling_economics"),
-                 use_legacy_sql = FALSE, 
-                 allowLargeResults = TRUE)
+# Table to save output
+eez_index_table <- bq_table(project = bq_project,
+                            table = "eez_index_europe",
+                            dataset = "trawling_economics")
+
+if(bq_table_exists(eez_index_table)){
+  bq_table_delete(eez_index_table)
+  eez_index_table <- bq_project_query(bq_project, 
+                                      query = sql_eez_index,
+                                      destination_table = eez_index_table,
+                                      use_legacy_sql = FALSE,
+                                      allowLargeResults = TRUE) %>%
+    bq_table_download()
+  
+}else{
+  bq_table_create(eez_index_table)
+  eez_index_table <- bq_project_query(bq_project, 
+                                      query = sql_eez_index,
+                                      destination_table = eez_index_table,
+                                      use_legacy_sql = FALSE,
+                                      allowLargeResults = TRUE) %>%
+    bq_table_download()
+  
+}
 ```
 

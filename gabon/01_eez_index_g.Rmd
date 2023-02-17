@@ -1,0 +1,82 @@
+---
+title: "EEZ Index - Gabon"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+# Packages
+library(tidyverse)
+library(DBI)
+library(bigrquery)
+
+# Source common R file
+source(here::here("common.R"))
+
+# Setup BQ connections
+#bq_auth_id <- "saraorofino@ucsb.edu"
+bq_auth_id <- "kmillage@ucsb.edu"
+
+# Bigquery project for billing
+bq_project <-  "emlab-gcp"
+
+# Solution to bigrquery error (August 5, 2020) - see https://github.com/r-dbi/bigrquery/issues/395 for details
+options(scipen = 20)
+```
+
+# EEZ Index
+
+Create a table of EEZ information for Gabon  
+
+```{r query-geographic-boundaries}
+sql_eez_index <- "#StandardSQL
+
+  # Select EEZ info for Gabon
+  # Joint areas are included if both countries are on the list
+  # Disputed areas are excluded 
+  
+  SELECT 
+    eez_id,
+    reporting_name,
+    territory1 AS territory,
+    territory1_iso3 AS iso3,
+    eez_type
+  FROM 
+    `world-fishing-827.gfw_research.eez_info`
+  WHERE 
+    territory1_iso3 IN ('GAB')
+  AND eez_type != 'Disputed'
+  ORDER BY territory1_iso3"
+```
+
+```{r run-save-eez-index, eval=F}
+# Table to save output
+eez_index_table <- bq_table(project = bq_project,
+                            table = "eez_index_gabon",
+                            dataset = "trawling_economics")
+
+if(bq_table_exists(eez_index_table)){
+  bq_table_delete(eez_index_table)
+}else{
+  bq_table_create(eez_index_table)
+}
+  
+  eez_index_table <- bq_project_query(bq_project, 
+                                      query = sql_eez_index,
+                                      destination_table = eez_index_table,
+                                      use_legacy_sql = FALSE,
+                                      allowLargeResults = TRUE) %>%
+    bq_table_download()
+  
+```
+
