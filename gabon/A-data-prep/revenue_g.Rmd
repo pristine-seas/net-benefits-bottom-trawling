@@ -27,9 +27,64 @@ catch_clean_sau <- read_csv(file.path(gabon_project_dir, "data", "02-processed",
 catch_clean_national <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "catch", "national_catch_clean.csv"))
 ```
 
+# Compare SAU and DGPA Data
+
+```{r}
+# Aggregate our SAU data for comparison
+catch_keep_sau <- catch_clean_sau %>%
+  dplyr::filter(fishing_entity %in% c("Gabon", "China")) %>% # Only keep entries attributed to bottom trawling from Gabon and China
+  mutate(source = "SAU") %>%
+  mutate(species_group = case_when(commercial_group == "Crustaceans" ~ "crustaceans",
+                                   T ~ "finfish + other")) %>%
+  group_by(year, reporting_status, source, species_group) %>% 
+  summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup()
+    
+# Now national data
+catch_keep_national <- catch_clean_national %>%
+  mutate(source = "DGPA",
+         reporting_status = "Reported") %>%
+  group_by(year, reporting_status, source, species_group) %>% 
+  summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup()
+
+# Combine
+catch_keep <- catch_keep_sau %>%
+  bind_rows(catch_keep_national) %>%
+  dplyr::filter(year >= 2007 & year <= 2019)
+```
+
+```{r}
+# Plot
+catch_compare_bar_plot <- catch_keep %>%
+  gather("variable", "Value", c(`Catch (mt)`, `Landed Value (US$)`)) %>%
+  ggplot()+
+  aes(x = source, y = Value, fill = source, alpha = fct_rev(reporting_status))+
+  geom_bar(stat = "identity", position = "stack")+
+  scale_y_continuous(labels = comma)+
+  scale_alpha_manual(values = c(0.6,1))+
+  scale_fill_manual(values = c("#0cca98", "#046582"))+
+  facet_grid(variable ~ year, scales = "free", switch = "both")+
+  labs(x = "Year", y = "")+
+  guides(fill = guide_legend(title = "", reverse = F),
+         alpha = "none")+
+  theme_basic_html()+
+  theme(axis.text.x = element_blank(),
+        strip.placement = "outside")
+
+save_plots(catch_compare_bar_plot, 
+           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_DGPA_comparison_bar.png"),
+           width_in = 7.5,
+           height_in = 6)
+
+catch_compare_bar_plot
+```
+
 # Revenue Calculations
 
-Calculate revenue at both the flag-year level and the flag-species-year level. Since we know that all licensed trawlers fishing within Gabon's EEZ are essentially Chinese (though they are domestically based and Gabon considers them to be part of the domestic fleet), we're going to keep only entries pertaining to "Gabon" and "China" for now.
+Calculate revenue at both the year level and the species group-year level using our two data sources. Since we know that all licensed trawlers fishing within Gabon's EEZ are essentially Chinese (though they are domestically based and Gabon considers them to be part of the domestic fleet), we're going to merge entries from the SAU data attributed to both "Gabon" and "China". For now we will split landings across all 
 
 ## Flag-year
 
