@@ -62,8 +62,8 @@ sql_eez_index <- "#StandardSQL
 ```{r run-save-eez-index, eval=F}
 # Table to save output
 eez_index_table <- bq_table(project = bq_project,
-                            table = "eez_index_gabon",
-                            dataset = "trawling_economics")
+                            table = "eez_index",
+                            dataset = "trawling_economics_gabon")
 
 if(bq_table_exists(eez_index_table)){
   bq_table_delete(eez_index_table)

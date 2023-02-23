@@ -1,0 +1,375 @@
+---
+title: 'Catch and Landed Value Data Processing - Gabon'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+library(bigrquery)
+library(cowplot)
+library(readxl)
+
+source(here::here("common.R"))
+
+# SAU catch data
+catch_sau <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "SAU", "SAU EEZ 266 v50-0.csv"))
+
+# National catch data
+# Note: We've been able to extract varying time periods with varying levels of detail from different reports so we have multiple files. Eventually the goal will be to replace this with better data if we can obtain it. 
+catch_national_1 <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "catch-revenue", "gabon_coastal_industrial_catches_2000_2021.csv"))
+catch_national_2 <- read_xlsx(file.path(gabon_project_dir, "data", "01-raw", "catch-revenue", "gabon_national_catches_2007_2014.xlsx"))
+price_national <- read_xlsx(file.path(gabon_project_dir, "data", "01-raw", "catch-revenue", "gabon_national_prices_2002_2014.xlsx"))
+```
+
+# Clean SAU Catch and Landed Value Data
+
+We need to first extract the catches and landed value estimates pertaining to bottom trawling and shrimp trawling in Gabon's EEZ since we're using the public data which includes all gear types. 
+
+```{r warning=F, message=F}
+eez_gabon <-  bq_table_download("emlab-gcp.trawling_economics_gabon.eez_index",
+                                n_max = Inf)
+```
+
+```{r clean-sau-data, message=F}
+# Get all data for trawlers fishing country, reporting status, and species
+catch_clean_sau <- catch_sau %>%
+  dplyr::filter(gear_type %in% c("bottom trawl", "shrimp trawl")) %>%
+  group_by(area_name, fishing_entity, year, gear_type, common_name, commercial_group, reporting_status) %>%
+  summarize(tonnes = sum(tonnes, na.rm = T),
+            landed_value = sum(landed_value, na.rm = T)) %>%
+  ungroup() %>%
+  mutate(fishing_entity_iso3 = countrycode(fishing_entity, "country.name", "iso3c")) %>%
+  left_join(eez_gabon, by = c("area_name" = "territory")) %>%
+  dplyr::select(fishing_entity, fishing_entity_iso3, eez_name = reporting_name, eez_id, eez_iso3 = iso3, year, common_name, commercial_group, reporting_status, gear_type, catch = tonnes, landed_value)
+
+# Save clean catch data 
+write_csv(catch_clean_sau, file.path(gabon_project_dir, "data", "02-processed", "catch", "sau_catch_clean.csv"))
+```
+
+## Visualize data
+
+All of the catches meeting this criteria between 2015-2019 is labeled as "bottom trawling", so it doesn't appear that we can differentiate between the fish and shrimp trawlers from this data.  
+
+```{r plot-gear-type, message=F}
+# Plot total reported vs. unreported landings by fishing country and year (2015-2019)
+catch_sau_gear_type_plot <- catch_clean_sau %>%
+  dplyr::filter(year >= year_min-1 & year <= year_max) %>%
+  group_by(fishing_entity, year, gear_type) %>%
+  summarize(Catch = sum(catch, na.rm = T),
+            `Landed Value` = sum(landed_value, na.rm = T)) %>%
+  ungroup() %>%
+  gather("variable", "Value", c(Catch, `Landed Value`)) %>%
+  ggplot() +
+  aes(x = fishing_entity, y = Value, fill = gear_type) +
+  geom_bar(stat = "identity")+
+  coord_flip()+
+  scale_y_continuous(label = comma)+
+  facet_grid(year ~ variable, scales = "free")+
+  guides(fill = guide_legend(title = ""))+
+  labs(x = "")+
+  theme_basic_html()
+
+catch_sau_gear_type_plot
+```
+
+Let's instead look at how much of the data is reported vs. extrapolated. Seemingly the only reported data lists "Gabon" as as the fishing entity. That catch is likely coming from the Chinese-flagged trawlers operating in joint Chino-Gabonese ventures in Gabon's EEZ though because Gabon doesn't have any other trawlers. 
+
+```{r plot-reporting-status-by-flag, message=F}
+# Plot total reported vs. unreported landings by fishing country and year (2015-2019)
+catch_sau_reporting_status_flag_plot <- catch_clean_sau %>%
+  dplyr::filter(year >= year_min-1 & year <= year_max) %>%
+  group_by(fishing_entity, year, reporting_status) %>%
+   summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup() %>%
+  gather("variable", "Value", c(`Catch (mt)`, `Landed Value (US$)`)) %>%
+  ggplot() +
+  aes(x = fishing_entity, y = Value, fill = fct_rev(reporting_status)) +
+  geom_bar(stat = "identity")+
+  coord_flip()+
+  scale_y_continuous(label = comma)+
+  facet_grid(year ~ variable, scales = "free")+
+  guides(fill = guide_legend(title = "", reverse = T))+
+  labs(x = "", y = "")+
+  theme_basic_html()
+
+save_plots(catch_sau_reporting_status_flag_plot, 
+           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_reporting_status_by_fishing_entity.png"),
+           width_in = 7.5,
+           height_in = 7.5)
+
+catch_sau_reporting_status_flag_plot
+```
+
+Same information again in a longer timeseries.  
+
+```{r plot-reporting-status-timeseries, message=F}
+# Plot total reported vs. unreported landings by fishing country and year (2000-2019)
+catch_sau_reporting_status_plot <- catch_clean_sau %>%
+  dplyr::filter(year >= 2000) %>%
+  group_by(reporting_status, year) %>%
+  summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup() %>%
+  gather("variable", "Value", c(`Catch (mt)`, `Landed Value (US$)`)) %>%
+  ggplot() +
+  aes(x = year, y = Value, fill = fct_rev(reporting_status)) +
+  geom_area()+
+  scale_y_continuous(labels = comma)+
+  facet_wrap(~ variable, ncol = 1, scales = "free_y")+
+  guides(fill = guide_legend(title = "", reverse = T))+
+  labs(x = "Year", y = "")+
+  theme_basic_html()
+
+save_plots(catch_sau_reporting_status_plot, 
+           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_reporting_status.png"),
+           width_in = 7.5,
+           height_in = 7.5)
+
+catch_sau_reporting_status_plot
+```
+
+Next let's look at catch by species type. Looks like most of our catches (and value) is coming from perch-like species and misc. fish and invertebrates. Crustaceans (shrimp) really only make up a tiny fraction.  
+
+```{r plot-commercial-group-timeseries, message=FALSE}
+catch_sau_commercial_group_plot <- catch_clean_sau %>%
+  dplyr::filter(year >= 2000) %>%
+  group_by(commercial_group, year) %>%
+  summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup() %>%
+  gather("variable", "Value", c(`Catch (mt)`, `Landed Value (US$)`)) %>%
+  ggplot() +
+  aes(x = year, y = Value, fill = commercial_group) +
+  geom_area()+
+  scale_y_continuous(labels = comma)+
+  facet_wrap(~ variable, ncol = 1, scales = "free_y")+
+  guides(fill = guide_legend(title = "", nrow = 4, byrow = T))+
+  labs(x = "Year", y = "")+
+  theme_basic_html()
+
+catch_sau_commercial_group_plot
+
+save_plots(catch_sau_commercial_group_plot, 
+           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_commercial_group.png"),
+           width_in = 7.5,
+           height_in = 7.5)
+```
+
+```{r plot-combo-timeseries, message=FALSE, warning=FALSE}
+catch_sau_combo_plot <- plot_grid(catch_sau_reporting_status_plot,
+                                  catch_sau_commercial_group_plot + 
+                                    guides(fill = guide_legend(title = "", ncol = 2, byrow = T)),
+                                  labels = c("A) By Reporting Status", "B) By Commercial Group"),
+                                  label_y = 1,
+                                  scale = 0.95,
+                                  ncol = 2,
+                                  align = "hv")
+
+save_plots(catch_sau_combo_plot, 
+           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_reporting_status_and_commercial_group.png"),
+           width_in = 11.5,
+           height_in = 9)
+
+catch_sau_combo_plot
+```
+
+# Clean Offical Catch and Price Data (DGPA)
+
+*Status as of February 22, 2023 - This data is what we currently have, pieced together from the 2014 statistical report and the table and report about shrimp trawling shared with us by Koumba Koubila from the Ministry of Fisheries via email. We have requested the full data, which will replace this if we are able to obtain it.* 
+
+## Catches
+
+Let's start by trying to get annual catch totals for the entire coastal industrial (trawl) fleet. Then we'll see if we can get any more detailed than that (e.g., totals by target species or company). 
+
+```{r}
+# First let's get the entries for the whole coastal industrial fishery - this should include shrimp and fish catches
+catch_national_1_total <- catch_national_1 %>%
+  dplyr::filter(company == "all" & fishery == "all") %>%
+  select(year, sector, catch = total_catch) %>%
+  mutate(species_type = "total")
+
+# Then let's get the shrimp only portion
+catch_national_1_shrimp <- catch_national_1 %>%
+  dplyr::filter(company == "all" & fishery == "shrimp") %>%
+  select(year, sector, catch = shrimp_catch) %>%
+  mutate(species_type = "shrimp")
+
+# Combine
+catch_national_1_all <- catch_national_1_total %>%
+  bind_rows(catch_national_1_shrimp) %>%
+  spread(species_type, catch)
+
+# Now let's extract what we need from the other file
+catch_national_2_all <- catch_national_2 %>%
+  dplyr::filter(sector == "coastal industrial") %>%
+  select(year, sector, total = production_mt)
+
+# And join back together and estimate the fish/mollusk catch
+catch_national_all <- catch_national_1_all %>%
+  left_join(catch_national_2_all, by = c("year", "sector")) %>%
+  mutate(total = coalesce(total.x, total.y)) %>%
+  dplyr::select(-contains(".x"), -contains(".y")) %>%
+  mutate(finfish = case_when(!is.na(total) & !is.na(shrimp) ~ total-shrimp)) %>%
+  relocate(total, .after = finfish) %>%
+  dplyr::filter(year >= 2007 & year <= 2020) %>% # Not our ideal year range, but let's only keep the years we have data for
+  gather(species_group, catch_mt, 3:5) %>%
+  mutate(area_name = "Gabon") %>%
+  left_join(eez_gabon, by = c("area_name" = "territory")) %>%
+  dplyr::select(fishing_sector = sector, eez_name = reporting_name, eez_id, eez_iso3 = iso3, year, species_group, catch = catch_mt) %>%
+  dplyr::filter(species_group != "total")
+```
+
+# Prices
+
+The price data we have is the average annual landings price for the entire national fleet - this includes the coastal industrial sector (fish and shrimp trawlers), as well as both the marine and inland artisinal sectors (many gear types). We know that the prices faced by the artisinal sectors are lower than that for the coastal industrial sector, so it's likely that applying this average price to the landings for the coastal industrial sector will underestimate value.  
+
+We do have a specific price estimate for the coastal industrial sector, but only for 2014. So let's look at the difference between the average annual price for that sector compared to the average for the whole fleet and use that to inflate the average. We also have a crustacean-specific price estimate for the coastal industrial sector in 2014. We'll do the same for that to estimate the landed value of shrimp separately since we know they're much higher value.  
+
+```{r}
+# First we need to do some wrangling of the price data we were able to collect
+price_national_expanded <- price_national %>%
+  dplyr::filter(sector == "all") %>%
+  dplyr::select(year, price_low = price_cfa_per_kg_mean)
+
+# Calculate the ratios
+price_ci_mean_2014 <- price_national$price_cfa_per_kg_mean[price_national$sector == "coastal industrial" & price_national$species == "all" & price_national$year == 2014]
+price_ci_shrimp_2014 <- price_national$price_cfa_per_kg_mean[price_national$sector == "coastal industrial" & price_national$species == "crustaceans" & price_national$year == 2014]
+
+price_nat_mean_2014 <- price_national$price_cfa_per_kg_mean[price_national$sector == "all" & price_national$species == "all" & price_national$year == 2014]
+
+price_ratio_ci_all <- price_ci_mean_2014/price_nat_mean_2014
+price_ratio_ci_shrimp <- price_ci_shrimp_2014/price_nat_mean_2014
+
+# Now apply to our raw price data
+price_national_expanded <- price_national_expanded %>%
+  mutate(price_finfish = price_low*price_ratio_ci_all,
+         price_shrimp = price_low*price_ratio_ci_shrimp)
+
+# And finally let's assume prices from 2014 stay constant, and estimate prices for the years we're missing by adjusting for inflation. We can use the "Inflation, consumer prices (annual %)" data from the World Bank specifically for Gabon to adjust these prices (https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG?locations=GA). Each point is relative to the prior year. 
+price_inflation <- tibble(year = seq(2014, 2020, by = 1),
+                          inflation_percent = c(1, -0.3, 2.1, 2.7, 4.7, 2.5, 1.2)) %>%
+  left_join(price_national_expanded %>% dplyr::filter(year == 2014), by = "year")
+
+for(i in 2:nrow(price_inflation)){
+  price_inflation$price_low[i] <- price_inflation$price_low[i-1]*((price_inflation$inflation_percent[i]/100)+1)
+  price_inflation$price_finfish[i] <- price_inflation$price_finfish[i-1]*((price_inflation$inflation_percent[i]/100)+1)
+  price_inflation$price_shrimp[i] <- price_inflation$price_shrimp[i-1]*((price_inflation$inflation_percent[i]/100)+1)
+}
+
+# Now combine and convert to CFA francs per mt (currently in CFA francs per kg)
+price_national_clean <- price_national_expanded %>%
+  dplyr::filter(year < 2014) %>%
+  bind_rows(price_inflation %>% dplyr::select(-inflation_percent)) %>%
+  gather(species_group, price, 2:4) %>%
+  mutate(species_group = str_replace(species_group, "price_", "")) %>%
+  dplyr::filter(species_group != "low") %>%
+  mutate(price = price*1000) # convert CFA francs/kg to CFA francs/mt
+```
+
+Now that we have a pretty decent dataset of catches and prices both spanning 2007 - 2020, let's estimate landed value. 
+
+## Landed Value
+
+```{r}
+# Add price data back in and calculated landed value
+catch_clean_national <- catch_national_all %>%
+  left_join(price_national_clean, by = c("year", "species_group")) %>%
+  mutate(landed_value_xfa = catch*price,
+         landed_value = landed_value_xfa/617.69) %>% # Note - fix this later. This is the current exchange rate. 
+  relocate(landed_value, .before = landed_value_xfa)
+
+# Save clean catch data 
+write_csv(catch_clean_national, file.path(gabon_project_dir, "data", "02-processed", "catch", "national_catch_clean.csv"))
+```
+
+## Visualize data
+
+```{r}
+# Plot total landings by species group (2007-2020)
+catch_national_species_group_plot <- catch_clean_national %>%
+  group_by(species_group, year) %>%
+  summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup() %>%
+  gather("variable", "Value", c(`Catch (mt)`, `Landed Value (US$)`)) %>%
+  ggplot() +
+  aes(x = year, y = Value, fill = species_group) +
+  geom_area()+
+  scale_y_continuous(labels = comma)+
+  facet_wrap(~ variable, ncol = 1, scales = "free_y")+
+  guides(fill = guide_legend(title = ""))+
+  labs(x = "Year", y = "")+
+  theme_basic_html()
+
+save_plots(catch_national_species_group_plot, 
+           file.path(gabon_project_dir, "figures", "data-prep", "catch_DGPA_coastal_industrial.png"),
+           width_in = 7.5,
+           height_in = 7.5)
+
+catch_national_species_group_plot
+```
+
+# Compare SAU and DGPA Data
+
+```{r}
+# Aggregate our SAU data for comparison
+catch_compare_sau <- catch_clean_sau %>%
+  dplyr::filter(fishing_entity %in% c("Gabon", "China")) %>% # I think these are the only two fishing entities we should use for comparison
+  mutate(source = "SAU") %>%
+  mutate(species_group = case_when(commercial_group == "Crustaceans" ~ "shrimp",
+                                   T ~ "finfish + other")) %>%
+  group_by(year, reporting_status, source, species_group) %>% 
+  summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup()
+    
+# Now national data
+catch_compare_national <- catch_clean_national %>%
+  mutate(source = "DGPA",
+         reporting_status = "Reported") %>%
+  group_by(year, reporting_status, source, species_group) %>% 
+  summarize(`Catch (mt)` = sum(catch, na.rm = T),
+            `Landed Value (US$)` = sum(landed_value, na.rm = T)) %>%
+  ungroup()
+
+# Combine
+catch_compare <- catch_compare_sau %>%
+  bind_rows(catch_compare_national) %>%
+  dplyr::filter(year >= year_min-1 & year <= 2019)
+  
+```
+
+```{r}
+# Plot
+catch_compare_plot <- catch_compare %>%
+  gather("variable", "Value", c(`Catch (mt)`, `Landed Value (US$)`)) %>%
+  ggplot()+
+  aes(x = fct_rev(as.character(year)), y = Value, fill = fct_rev(reporting_status))+
+  geom_bar(stat = "identity", position = "stack")+
+  coord_flip()+
+  scale_y_continuous(labels = comma)+
+  facet_grid(source ~ variable, scales = "free")+
+  labs(x = "Year", y = "")+
+  guides(fill = guide_legend(title = "", reverse = T))+
+  theme_basic_html()
+
+save_plots(catch_compare_plot, 
+           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_DGPA_compare.png"),
+           width_in = 7.5,
+           height_in = 7.5)
+
+catch_compare_plot
+```
+

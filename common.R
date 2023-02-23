@@ -1,5 +1,16 @@
-# Set data directories
 
+### BQ authentication ----------------------------------------------------------
+# User 
+#bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
+bq_auth_id <- bq_auth(email = "kmillage@ucsb.edu")
+
+# Bigquery project for billing
+bq_project <-  "emlab-gcp"
+
+# Solution to bigrquery error (August 5, 2020) - see https://github.com/r-dbi/bigrquery/issues/395 for details
+options(scipen = 20)
+
+### Set data directories -------------------------------------------------------
 emLab_project_dir <- ifelse(Sys.info()["sysname"]=="Windows",
                             "G:/Shared\ drives/emLab/Projects/current-projects/bycatch-risk/data",
                             "/Volumes/GoogleDrive/Shared\ drives/emLab/Projects/current-projects/trawling-economics")
@@ -8,8 +19,18 @@ emLab_shrd_data_dir <- ifelse(Sys.info()["sysname"]=="Windows",
                               "G:/Shared\ drives/emLab/data",
                               "/Volumes/GoogleDrive/Shared\ drives/emLab/data")
 
-# Basic mapping theme
+# Temp project directories until I fix the GD path issue on my computer - Kat
+gabon_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-gabon-trawl"
 
+eu_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-EU-trawl"
+
+### Analysis general settings --------------------------------------------------
+year_min <- 2016
+year_max <- 2021
+
+
+### Maps -----------------------------------------------------------------------
+# Basic mapping theme
 my_theme_map <- function(base_size = 12, base_family = "") {
   
   theme_bw(base_size = base_size, base_family = base_family) %+replace% 
@@ -33,7 +54,6 @@ my_theme_map <- function(base_size = 12, base_family = "") {
 }
 
 # Save high resolution maps (larger size than plots)
-
 save_maps <- function(plot_name, file_name){ 
   
   ggsave(filename = file_name,
@@ -46,7 +66,7 @@ save_maps <- function(plot_name, file_name){
   
 }
 
-
+### Plots ----------------------------------------------------------------------
 # Basic plot theme 
 theme_basic_html <- function(){
   
@@ -63,29 +83,29 @@ theme_basic_html <- function(){
                    legend.key.width = unit(20, "mm"),
                    legend.title.align = 0.5,
                    legend.text = element_text(family = "Roboto", color = "#848b9b", size = 8), 
-                   legend.title = element_text(family = "Roboto Black", color = "#363c4c", size = 8), 
-                   plot.title = element_text(family = "Roboto Black", color = "#363c4c", size = 10), 
+                   legend.title = element_text(family = "Roboto Bold", color = "#363c4c", size = 8), 
+                   plot.title = element_text(family = "Roboto Bold", color = "#363c4c", size = 10), 
                    plot.subtitle = element_text(family = "Roboto", color = "#363c4c", size = 10), 
-                   axis.title = element_text(family = "Roboto Black", color = "#363c4c", size = 8), 
+                   axis.title = element_text(family = "Roboto Bold", color = "#363c4c", size = 8), 
                    axis.text = element_text(family = "Roboto", color = "#848b9b", size = 6),
+                   strip.text = element_text(family = "Roboto Bold", color = "#363c4c", size = 8),
                    axis.title.y = element_text(angle=0, vjust = 0.5))
 }
 
 # Save high resolution plots
-
-save_plots <- function(plot_name, file_name){ 
+save_plots <- function(plot_name, file_name, width_in = 5, height_in = 4){ 
   
   ggsave(filename = file_name,
          plot = plot_name,
          bg = 'transparent',
          units = "in",
-         width = 5,
-         height = 4, 
+         width = width_in,
+         height = height_in, 
          dpi = 300)
   
 }
 
-
+### Tables ---------------------------------------------------------------------
 # Basic table theme
 basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, longtable=F, digits = 3){
   
@@ -106,7 +126,7 @@ basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, lo
       kableExtra::row_spec(0, bold = T) %>% 
       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
                                 full_width = F) %>% 
-      kableExtra::kable_classic_2()
+      kableExtra::kable_classic()
     
     return(output_table)
   }
@@ -123,7 +143,7 @@ basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, lo
       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
                                 fixed_thead = T) %>% 
       kableExtra::scroll_box(width = "100%", height = "400px") %>% 
-      kableExtra::kable_classic_2()
+      kableExtra::kable_classic()
     
     return(output_table)
     
@@ -141,7 +161,7 @@ basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, lo
       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
                                 fixed_thead = T) %>% 
       kableExtra::scroll_box(width = "100%", height = "400px") %>% 
-      kableExtra::kable_classic_2()
+      kableExtra::kable_classic()
     
     return(output_table)
     

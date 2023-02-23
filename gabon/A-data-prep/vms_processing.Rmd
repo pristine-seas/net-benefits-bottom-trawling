@@ -1,0 +1,88 @@
+---
+title: "VMS data processing - Gabon"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+library(tidyverse)
+library(sf)
+library(lubridate)
+
+# For vessel name normalization
+#devtools::install_github("jcvdav/startR")
+library(startR)
+
+source(here::here("common.R"))
+
+# Temp project directory until I fix the GD issue on my end
+project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-gabon-trawl"
+```
+
+# Identify vessels of interest
+
+All trawlers for which we have VMS data in Gabon's EEZ from 2010-2019.
+
+```{r}
+vms_fish <- read_csv(file.path(project_dir, "data", "02-processed", "vms-effort-2010-2019", "VMS_effort_t1.csv")) %>%
+  rename(shipname = navire)
+
+vms_shrimp <- read_csv(file.path(project_dir, "data", "02-processed", "vms-effort-2010-2019", "VMS_effort_t2.csv")) %>%
+  rename(shipname = navire)
+```
+
+```{r}
+fish_vessels_by_year <- vms_fish %>%
+  mutate(year = lubridate::year(datetime)) %>%
+  group_by(year) %>%
+  summarize(finfish_trawlers = n_distinct(shipname))
+
+shrimp_vessels_by_year <- vms_shrimp %>%
+  mutate(year = lubridate::year(datetime)) %>%
+  group_by(year) %>%
+  summarize(shrimp_trawlers = n_distinct(shipname))
+
+vessels_by_year <- fish_vessels_by_year %>%
+  left_join(shrimp_vessels_by_year, by = "year")
+
+# Make PNG table
+vessels_by_year_table <- basic_table_html(input_data = vessels_by_year,
+                                          column_names = c(
+                                            "Year",
+                                            "Number of Finfish Trawlers",
+                                            "Number of Shrimp Trawlers"
+                                          ),
+                                          fig_caption = "")
+
+save_table(table_name = vessels_by_year_table,
+           file_name = here::here("gabon/saved-plots/vessel-characteristics/vessels_by_year_VMS_table.png"))
+```
+
+```{r}
+fish_vessels <- vms_fish %>%
+  mutate(year = lubridate::year(datetime)) %>%
+  distinct(year, shipname) %>%
+  group_by(shipname) %>%
+  summarize(years_active = paste(year, collapse = ", "))
+
+shrimp_vessels <- vms_shrimp %>%
+  mutate(year = lubridate::year(datetime)) %>%
+  distinct(year, shipname) %>%
+  group_by(shipname) %>%
+  summarize(years_active = paste(year, collapse = ", "))
+
+vessels <- fish_vessels %>%
+  bind_rows(shrimp_vessels)
+
+write_csv(vessels, file = file.path(project_dir, "data", "02-processed", "vms-effort-2010-2019", "vessels_in_VMS_data.csv"))
+```

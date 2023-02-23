@@ -41,8 +41,8 @@ bq_project <-  "emlab-gcp"
 # Solution to bigrquery error (August 5, 2020) - see https://github.com/r-dbi/bigrquery/issues/395 for details
 options(scipen = 20)
 
-# Temp project directory until I fix the GD issue
-project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-EU-trawl"
+# Temp project directory until I fix the GD issue - Kat
+# project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-EU-trawl"
 ```
 
 
@@ -50,7 +50,7 @@ project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.s
 
 **Updated Feb 2023 - Kat**  
 
-All European flagged trawlers from 2016-2022. This query returns an initial list of 32,376 vessel years.    
+All European flagged trawlers from 2016-2021. This query returns an initial list of 32,376 vessel years.    
 
 ```{r sql-european-trawlers}
 sql_trawlers <- "#StandardSQL
@@ -1099,7 +1099,6 @@ add_sfc <- add_design_speed %>%
                                          TRUE ~ 180),
                 aux_sfc = 217)
 ```
-
 
 ## Net Width
 
