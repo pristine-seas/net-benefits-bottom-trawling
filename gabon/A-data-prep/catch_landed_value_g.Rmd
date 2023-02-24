@@ -370,7 +370,7 @@ catch_national_reporting_status_plot <- catch_clean_national %>%
 save_plots(catch_national_reporting_status_plot, 
            file.path(gabon_project_dir, "figures", "data-prep", "catch_DGPA_reporting_status.png"),
            width_in = 7.5,
-           height_in = 9)
+           height_in = 6)
 
 catch_national_reporting_status_plot
 ```
@@ -399,7 +399,7 @@ catch_national_species_group_plot <- catch_clean_national %>%
 save_plots(catch_national_species_group_plot, 
            file.path(gabon_project_dir, "figures", "data-prep", "catch_DGPA_species_group.png"),
            width_in = 7.5,
-           height_in = 9)
+           height_in = 6)
 
 catch_national_species_group_plot
 ```

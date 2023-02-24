@@ -1,3 +1,9 @@
+### Packages -------------------------------------------------------------------
+# General packages used across nearly all scripts
+library(DBI)
+library(bigrquery)
+library(sf)
+library(tidyverse)
 
 ### BQ authentication ----------------------------------------------------------
 # User 
