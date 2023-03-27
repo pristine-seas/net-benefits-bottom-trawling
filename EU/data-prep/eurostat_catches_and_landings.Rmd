@@ -1,0 +1,699 @@
+---
+title: 'Data Prep: EUROSTAT catches'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+# Introduction
+
+This script cleans and processes the official catch and landings data reported by EUROSTAT This data was downloaded directly from the EUROSTAT data portal on 2/14/2023. 
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Special packages
+library(readr) # Deal with TVG files
+library(networkD3) # Make flow diagram
+library(webshot) # Save static version of flow diagram
+
+# Source helper file
+source(here::here("common.R"))
+
+# Load species/presentation/preservation lookup files
+species_lookup <- read_csv(file.path(eu_project_dir, "data", "02-processed", "lookup-tables", "species_lookup_catches_landings.csv"))
+pr_ps_lookup <- read_csv(file.path(eu_project_dir, "data", "02-processed", "lookup-tables", "presentation_preservation_lookup_landings.csv"))
+```
+
+# Catches
+
+## Data cleaning and processing
+
+We first need to do some processing of the raw catch data. The aggregated catch data file (fish_ca_main_linear.csv) doesn't allow us to identify the subarea in which the fish were caught, so we're going to use the individual region-level files instead. We first need to load these and combine into a single file, and since we're focused on Europe for this analysis, we're only going to use the files corresponding to FAO Regions 27 (NE Atlantic) and 37 (Mediterranean Sea). 
+
+```{r, message=F, warning=F}
+# # Aggregate eurostat catch data - not using
+# catch <- read_csv(file.path(emLab_data_dir, "eurostat-fisheries-statistics", "catches", "fish_ca_main_linear.csv")) %>%
+#   clean_names()
+
+# Get list of all catch files
+catch_files <- paste0("fish_ca_", c("atl27", "atl37"), "_linear.csv")
+
+# Empty placeholder for landings
+catch <- NULL
+
+# Load all landings files
+for(i in 1:length(catch_files)){
+  
+  c <- read_csv(file.path(emLab_data_dir, "eurostat-fisheries-statistics", "catches", catch_files[i])) %>%
+    clean_names()
+  
+  catch <- catch %>%
+    bind_rows(c)
+}
+```
+
+```{r}
+# Output area codes we have in the dataset to create lookup table - we then manually added the area names to this table, which is being loaded in below
+# areas <- catch %>% 
+#   distinct(fishreg) %>%
+#   arrange(fishreg) %>%
+#   mutate(components = str_split(tolower(fishreg), "_")) %>%
+#   rowwise() %>%
+#   mutate(area = unlist(components[1]),
+#          subarea = case_when(length(components) == 1 ~ NA,
+#                              T ~ paste0(unlist(components[1:2]), collapse = ".")),
+#          div = case_when(is.na(subarea) ~ NA,
+#                          length(components) == 2 ~ NA,
+#                          T ~ paste0(unlist(components[1:3]), collapse = ".")),
+#          subdiv = case_when(is.na(subarea) ~ NA,
+#                             is.na(div) ~ NA,
+#                             length(components) == 3 ~ NA,
+#                             T ~ paste0(unlist(components[1:4]), collapse = ".")),
+#          unit = case_when(is.na(subarea) ~ NA,
+#                           is.na(div) ~ NA,
+#                           is.na(subdiv) ~ NA,
+#                           length(components) == 4 ~ NA,
+#                           T ~ paste0(unlist(components[1:5]), collapse = ".")),
+#          level = case_when(!is.na(unit) ~ "Unit",
+#                            !is.na(subdiv) ~ "Subdivision",
+#                            !is.na(div) ~ "Division",
+#                            !is.na(subarea) ~ "Subarea",
+#                            !is.na(area) ~ "Area")) %>%
+#   dplyr::select(-components) %>%
+#   rename(area_code = fishreg) %>%
+#   mutate_at(c("subarea", "div", "subdiv", "unit"), function(x) str_replace(x, ".nk", "_NK"))
+# 
+# write_csv(areas, file.path(emLab_data_dir, "eurostat-fisheries-statistics", "catches", "areas_atl27_atl_37.csv"))
+
+# Load updated area lookup file
+areas_lookup <- read_csv(file.path(emLab_data_dir, "eurostat-fisheries-statistics", "catches", "areas_atl27_atl37.csv"))
+```
+
+We also need to remove some aggregate entries (to prevent double counting), and we'll filter to only include data from 2016 - 2021. 
+
+```{r, message=F, warning=F}
+# Processing of the Eurostat catch data
+catch_edit <- catch %>%
+  dplyr::select(year = time_period, geo, area_code = fishreg, value = obs_value, unit, species_code = species) %>%
+  dplyr::filter(year >= year_min & year <= year_max) %>% # Keep only years of interest
+  dplyr::filter(!geo %in% c("EU27_2020", "EU28")) %>% # Remove aggregate entries for the EU
+  mutate(flag = case_when(geo == "EL" ~ "Greece", # Add country name
+                          geo == "UK" ~ "United Kingdom",
+                          T ~ countrycode(geo, "iso2c", "country.name"))) %>%
+  rename(flag_code = geo) %>% 
+  relocate(flag, .after = flag_code) %>%
+  arrange(year, flag, area_code) %>%
+  dplyr::select(-unit)
+
+# Add species information and remove entries not included in the species lookup table (to remove codes cooresponding to aggregated groups)
+catch_edit <- catch_edit %>%
+  inner_join(species_lookup, by = "species_code")
+```
+
+Now let's deal with areas - There are very specific aggregation rules for the FAO areas, subareas, divisions, subdivisions, and units. Therefore, let's only keep the areas in our dataset that we can aggregate (i.e., when added, they will yield the totals for areas 27 and 37 respectively). For FAO area 27, these were identified using the area aggregation rules provided by ICES (https://www.ices.dk/data/dataset-collections/Pages/Fish-catch-and-stock-assessment.aspx). We then applied the same logic to FAO area 37. 
+
+```{r}
+# Get entries at the highest resolution
+catch_by_area_hi_res <- catch_edit %>%
+  inner_join(areas_lookup %>% 
+               dplyr::filter(highest_res == "Y"), by = "area_code")
+# Save
+write_csv(catch_by_area_hi_res, file.path(eu_project_dir, "data", "02-processed", "catches-landings", "eurostat_catches_clean_by_area_2016_2021.csv"))
+```
+
+## Visualization
+
+Now that we have a clean data file, let's do some general visualization of our catch data so we can see what it looks like. 
+
+```{r}
+# Years we want to create plots for
+plot_years <- c(2019, 2020, 2021)
+```
+
+Total catches by area and ISSCAAP species group by year
+
+```{r}
+for(i in 1:length(plot_years)){
+  
+  catches_by_area_and_species_group <- catch_by_area_hi_res %>%
+  dplyr::filter(year == plot_years[i]) %>%
+  mutate(flag_group = case_when(flag_code %in% eu_states_iso2 ~ "EU Member States",
+                                T ~ flag),
+         flag_group = fct_relevel(flag_group, "EU Member States"),
+         area_group = paste0(area_name, " (", area, ")")) %>%
+  group_by(flag_group, isscaap_grp, area_group) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  ggplot()+
+  aes(x = fct_rev(isscaap_grp), y = value/1e6, fill = fct_rev(flag_group)) +
+  geom_col() +
+  coord_flip() +
+  theme_basic_html() +
+  facet_wrap(~area_group, ncol = 2, scales = "free_x")+
+  labs(x = "", y = "Total live weight (TLW, million mt)",
+       title = paste0("Total fisheries catches in FAO Areas 27 and 37 (", plot_years[i],", TLW): ",
+                      format(sum(catch_by_area_hi_res$value[catch_by_area_hi_res$year == plot_years[i]], na.rm = T), big.mark = ","), " mt"))+
+  guides(fill = guide_legend(title = "Flag State", ncol = 2, reverse = T, byrow = T))
+  
+  save_plots(catches_by_area_and_species_group,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_catches_by_area_flag_and_isscaap_grp_", plot_years[i], ".png")),
+           width_in = 7.5, height_in = 8.5)
+  
+  catches_by_area_and_species_group
+}
+```
+
+Top 30 species caught by year
+
+```{r}
+for(i in 1:length(plot_years)){
+  
+catches_by_species_top <- catch_by_area_hi_res %>%
+  dplyr::filter(year == plot_years[i]) %>%
+  group_by(species_code, com_name, isscaap_grp) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  mutate(rank = dense_rank(desc(value))) %>%
+  dplyr::filter(rank <= 30) %>%
+  ggplot()+
+  aes(x = fct_reorder(com_name, desc(rank)), y = value, fill = isscaap_grp) +
+  geom_col() +
+  coord_flip() +
+  theme_basic_html() +
+  labs(x = "", y = "Total live weight (TLW, mt)",
+       title = paste0("Total fisheries catches in FAO Areas 27 and 37 (", plot_years[i], ", TLW): ",
+                      format(sum(catch_by_area_hi_res$value[catch_by_area_hi_res$year == plot_years[i]], na.rm = T), big.mark = ","), " mt"))+
+  guides(fill = guide_legend(title = "ISSCAAP group", ncol = 2, reverse = F, byrow = T))
+
+save_plots(catches_by_species_top,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_catches_by_species_top_", plot_years[i], ".png")),
+           width_in = 7.5, height_in = 8.5)
+
+catches_by_species_top
+}
+```
+
+Catches by FAO area
+
+```{r}
+# Load FAO regions shapefile
+fao_areas <- st_read(file.path(emLab_data_dir, "fao-region-shapefiles", "FAO_AREAS", "FAO_AREAS.shp")) %>%
+  clean_names()
+
+# Extract subregions for areas 27 and 37
+fao_areas_27_37 <- fao_regions %>%
+  dplyr::filter(f_area %in% c("27", "37")) %>%
+  dplyr::select(f_code, f_level, name_en, geometry) %>%
+  sf::st_transform(crs = st_crs(prj_moll))
+
+# Get plotting area
+map_lim <- st_bbox(fao_areas_27_37)
+```
+
+```{r}
+for(i in 1:length(plot_years)){
+  
+# Let's do total catches first
+fao_area_plot_total <- catch_by_area_hi_res %>%
+  dplyr::filter(year == plot_years[i]) %>%
+  mutate(f_code = tolower(str_replace_all(area_code, "_", "."))) %>%
+  group_by(f_code) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  inner_join(fao_areas_27_37, by = "f_code") %>%
+  ggplot()+
+  geom_sf(aes(geometry = geometry, fill = value/1e6))+
+  map_layer_moll+
+  theme_basic_html()+
+  coord_sf(xlim = c(map_lim[1], map_lim[3]), ylim = c(map_lim[2], map_lim[4]))+
+  scale_fill_viridis_c(name = "Total live weight\n(million mt)", limits = c(0, 1.5))+
+  labs(title = paste0("Total catches by EU Member States, Icleand, Norway, Turkey, and the UK (", plot_years[i], ")"))+
+  guides(fill = guide_colorbar(title.hjust = 0))
+
+save_plots(fao_area_plot_total,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_catches_total_map_", plot_years[i], ".png")),
+           width_in = 7.5, height_in = 6)
+
+fao_area_plot_total
+}
+```
+
+Catches by area and flag state
+
+```{r}
+# Loop over plot years
+for(i in 1:length(plot_years)){
+  
+  # Now get the data we need
+  fao_area_plot_by_flag_dat <- catch_by_area_hi_res %>%
+    dplyr::filter(year == plot_years[i]) %>%
+    mutate(f_code = tolower(str_replace_all(area_code, "_", "."))) %>%
+    group_by(f_code, flag) %>%
+    summarize(value = sum(value, na.rm = T)) %>%
+    inner_join(fao_areas_27_37, by = "f_code")
+  
+  # Start pdf output file
+  pdf(file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_catches_by_flag_maps_", plot_years[i], ".pdf")), 
+      onefile = TRUE)
+  
+  # Get vector of flags
+  flags <- sort(unique(fao_area_plot_by_flag_dat$flag))
+  
+  # Now make maps for each flag state
+  for(j in 1:length(flags)){
+    w <- fao_area_plot_by_flag_dat %>%
+      dplyr::filter(flag == flags[j]) %>%
+      ggplot()+
+      geom_sf(aes(geometry = geometry, fill = value/1e6))+
+      map_layer_moll+
+      theme_basic_pdf()+
+      coord_sf(xlim = c(map_lim[1], map_lim[3]), ylim = c(map_lim[2], map_lim[4]))+
+      scale_fill_viridis_c(name = "Total live weight\n(million mt)", trans = scales::pseudo_log_trans(sigma = 0.001), breaks = c(0, 0.01, 0.1, 1),
+                           limits = c(0, 1.5))+
+      labs(title = paste0("Total catches by ", flags[j],  " (", plot_years[i], ")"))+
+      guides(fill = guide_colorbar(title.hjust = 0))
+    grid.arrange(w)
+  }
+  # Close PDF
+  dev.off()
+
+}
+```
+
+And finally, catches by area and species 
+
+```{r}
+# Loop over plot years
+for(i in 1:length(plot_years)){
+  
+  # Now get the data we need
+  fao_area_plot_by_species_dat <- catch_by_area_hi_res %>%
+    dplyr::filter(year == plot_years[i]) %>%
+    mutate(f_code = tolower(str_replace_all(area_code, "_", "."))) %>%
+    group_by(f_code, com_name) %>%
+    summarize(value = sum(value, na.rm = T)) %>%
+    ungroup() %>%
+    group_by(com_name) %>%
+    mutate(species_value = sum(value, na.rm = T)) %>%
+    ungroup() %>%
+    mutate(species_rank = dense_rank(desc(species_value))) %>%
+    dplyr::filter(species_rank <= 15) %>%
+    inner_join(fao_areas_27_37, by = "f_code")
+  
+  # Start pdf output file
+  pdf(file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_catches_by_species_maps_", plot_years[i], ".pdf")), 
+      onefile = TRUE)
+  
+  # Get vector of flags
+  species <- sort(unique(fao_area_plot_by_species_dat$com_name))
+  
+  # Now make maps for each flag state
+  for(j in 1:length(species)){
+    w <- fao_area_plot_by_species_dat %>%
+      dplyr::filter(com_name == species[j]) %>%
+      ggplot()+
+      geom_sf(aes(geometry = geometry, fill = value/1e6))+
+      map_layer_moll+
+      theme_basic_pdf()+
+      coord_sf(xlim = c(map_lim[1], map_lim[3]), ylim = c(map_lim[2], map_lim[4]))+
+      scale_fill_viridis_c(name = "Total live weight\n(million mt)", trans = scales::pseudo_log_trans(sigma = 0.001), breaks = c(0, 0.01, 0.1, 1),
+                           limits = c(0, 1.5))+
+      labs(title = paste0("Total catches of ", species[j],  " (", plot_years[i], ")"))+
+      guides(fill = guide_colorbar(title.hjust = 0))
+    grid.arrange(w)
+  }
+  # Close PDF
+  dev.off()
+
+}
+```
+
+
+# Landings
+
+## Data cleaning and processing
+
+We also need to do some processing of the raw landings data. Since the aggregated landing data file doesn't allow us to identify the flag state responsible for the landings, we're going to use the individual country-level files instead. So we first need to load these and combine into a single file. 
+
+```{r, warning=F, message=F}
+# Get list of all landings files
+landings_files <- paste0("fish_ld_", c("be", "bg", "cy", "de", "dk", "ee", "el", "es", "fi", "fr", "hr", "ie", "is", "it", "lt", "lv", "mt", "nl", "no", "pl", "pt", "ro", "se", "si", "uk"), ".tsv")
+
+# Empty placeholder for landings
+landings <- NULL
+
+# Load all landings files
+for(i in 1:length(landings_files)){
+  
+  cols <- c("species", "pres", "dest_use", "unit", "natvessr", "geo")
+  year_cols <- as.character(rev(seq(1992, 2021, by = 1)))
+  
+  d <- read_tsv(file.path(emLab_data_dir, "eurostat-fisheries-statistics", "landings", landings_files[i])) %>%
+    rename(fix = 1) %>%
+    separate_wider_delim(fix, delim = ",", names = cols) 
+  
+  years_in_dat <- which(colnames(d) %in% year_cols)
+  
+  d <- d %>%
+    mutate_at(years_in_dat, function(x) as.numeric(str_replace(x, ":", "")))
+  
+  landings <- landings %>%
+    bind_rows(d)
+}
+```
+
+Now that we have a combined dataset of landings by flag state and country, we'll remove aggregate entries (to prevent double counting) and filter to only include data from 2016 - 2021. 
+
+```{r}
+years_keep <- as.character(rev(seq(year_min, year_max, by = 1)))
+
+landings_edit <- landings %>%
+  dplyr::filter(pres != "TOTAL") %>% # Remove aggregate entries
+  dplyr::filter(dest_use != "TOTAL") %>% # Remove total entries
+  dplyr::filter(!(natvessr %in% c("EU", "TOTAL"))) %>% # Remove aggregate entries
+  dplyr::select(all_of(c(cols, years_keep))) # Only keep most recent years
+```
+
+Now we'll add information back in regarding species, presentation/preservation type, and destination. 
+
+```{r}
+# Eurostat destination information
+dest_lookup <- tibble(dest_code = c("HCN", "IND", "WDN", "WST", "UNK", "ANF", "BAI"),
+                      dest = c("Human consumption", "Industrial uses", "Withdrawn from market", "Waste", "Unknown", "Animal feed", "Bait"))
+```
+
+```{r}
+landings_out <- landings_edit %>%
+  rename(pres_code = pres, species_code = species, dest_code = dest_use, flag_code = natvessr) %>%
+  left_join(pr_ps_lookup, by = "pres_code") %>%
+  left_join(dest_lookup, by = "dest_code") %>%
+  inner_join(species_lookup, by = "species_code") %>% # Only keep entries corresponding to a species code in our lookup file (remove aggregate codes)
+  gather(year, value, 7:12) %>%
+  dplyr::filter(!is.na(value)) %>%
+  mutate(country = case_when(geo == "EL" ~ "Greece", # Add country name
+                             geo == "UK" ~ "United Kingdom",
+                             T ~ countrycode(geo, "iso2c", "country.name"))) %>%
+  rename(country_code = geo) %>%
+  mutate(flag = case_when(flag_code == "EL" ~ "Greece", # Add country name
+                          flag_code == "UK" ~ "United Kingdom",
+                          T ~ countrycode(flag_code, "iso2c", "country.name"))) %>%
+  arrange(year) %>%
+  dplyr::filter(flag_code != "EFTA") %>% # Remove aggregate
+  dplyr::select(year, flag_code, flag, country_code, country, value, unit, dest_code, dest, pres_code, pres, pr_code, pr, ps_code, ps, species_code, sci_name, com_name, isscaap_grp_code, isscaap_grp, isscaap_div_code, isscaap_div, mcs_code, mcs, cg_code, cg)
+
+write_csv(landings_out, file.path(eu_project_dir, "data", "02-processed", "catches-landings", "eurostat_landings_clean_2016_2021.csv"))
+```
+
+## Visualization
+
+Now that we have a clean data file, let's do some general visualization of our landings data so we can see what it looks like. 
+
+Total landings made in each EU Member state (+ Norway) by destination use. 
+
+```{r}
+# Plot total landings by country and destination use
+landings_dest_by_country_2021 <- landings_out %>%
+  dplyr::filter(unit == "TPW") %>%
+  dplyr::filter(year == 2021) %>%
+  mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption",
+                              dest == "Industrial uses" ~ "Industrial uses", 
+                              T ~ "Other")) %>%
+  dplyr::group_by(country_code, country, dest_cat) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ggplot()+
+  aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(dest_cat))+
+  geom_col() + 
+  coord_flip() +
+  theme_basic_html() +
+  guides(fill = guide_legend(title = "Destination use", reverse = T))+
+  labs(y = "Total product weight (TPW, million mt)", x = "", 
+       title = paste0("Total fisheries landings in EU Member States & Noway (2021, TPW): ", 
+                      format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == 2021], na.rm = T), big.mark = ","), " mt"))+
+  scale_fill_brewer(type = "qual", palette =2)
+
+save_plots(landings_dest_by_country_2021,
+           file.path(eu_project_dir, "figures", "01-exploratory", "eurostat_landings_by_dest_and_country_2021.png"),
+           width_in = 7.5, height_in = 6.5)
+
+landings_dest_by_country_2021
+```
+
+```{r}
+# Plot total landings by country and destination use
+landings_dest_by_country_2020 <- landings_out %>%
+  dplyr::filter(unit == "TPW") %>%
+  dplyr::filter(year == 2020) %>%
+  mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption",
+                              dest == "Industrial uses" ~ "Industrial uses", 
+                              T ~ "Other")) %>%
+  dplyr::group_by(country_code, country, dest_cat) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ggplot()+
+  aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(dest_cat))+
+  geom_col() + 
+  coord_flip() +
+  theme_basic_html() +
+  guides(fill = guide_legend(title = "Destination use", reverse = T))+
+  labs(y = "Total product weight (TPW, million mt)", x = "", 
+       title = paste0("Total fisheries landings in EU Member States & Noway (2020, TPW): ", 
+                      format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == 2020], na.rm = T), big.mark = ","), " mt"))+
+  scale_fill_brewer(type = "qual", palette =2)
+
+save_plots(landings_dest_by_country_2020,
+           file.path(eu_project_dir, "figures", "01-exploratory", "eurostat_landings_by_dest_and_country_2020.png"),
+           width_in = 7.5, height_in = 6.5)
+
+landings_dest_by_country_2020
+```
+
+Total landings of each species group by destination use. 
+
+```{r}
+# Plot total landings by country and destination use
+landings_dest_by_isscaap_grp_2021 <- landings_out %>%
+  dplyr::filter(unit == "TPW") %>%
+  dplyr::filter(year == 2021) %>%
+  mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption",
+                              dest == "Industrial uses" ~ "Industrial uses", 
+                              T ~ "Other")) %>%
+  dplyr::group_by(isscaap_grp, dest_cat) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ggplot()+
+  aes(x = fct_rev(isscaap_grp), y = value/1e6, fill = fct_rev(dest_cat))+
+  geom_col() + 
+  coord_flip() +
+  theme_basic_html() +
+  guides(fill = guide_legend(title = "Destination use", reverse = T))+
+  labs(y = "Total product weight (TPW, million mt)", x = "", 
+       title = paste0("Total fisheries landings in EU Member States & Noway (2021, TPW): ", 
+                      format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == 2021], na.rm = T), big.mark = ","), " mt"))+
+  scale_fill_brewer(type = "qual", palette =2)
+
+save_plots(landings_dest_by_isscaap_grp_2021,
+           file.path(eu_project_dir, "figures", "01-exploratory", "eurostat_landings_by_dest_and_isscaap_grp_2021.png"),
+           width_in = 7.5, height_in = 7)
+
+landings_dest_by_isscaap_grp_2021
+```
+
+Total landings made in each EU Member state (+ Norway) by destination use split up by ISSCAAP division. 
+
+```{r}
+# Loop over plot years
+for(i in 1:length(plot_years)){
+
+# Plot total landings by country and destination use for each ISSCAAP division
+landings_dest_by_country_and_isscaap_div <- landings_out %>%
+  dplyr::filter(unit == "TPW" & year == plot_years[i]) %>%
+  mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption",
+                              dest == "Industrial uses" ~ "Industrial uses", 
+                              T ~ "Other")) %>%
+  dplyr::group_by(country_code, country, dest_cat, isscaap_div) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ggplot()+
+  aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(dest_cat))+
+  geom_col() + 
+  coord_flip() +
+  theme_basic_html() +
+  facet_wrap(~ isscaap_div, scales = "free_x", ncol = 2) +
+  guides(fill = guide_legend(title = "Destination use", reverse = T))+
+  labs(y = "Total product weight (TPW, million mt)", x = "", 
+       title = paste0("Total fisheries landings in EU Member States & Noway (", plot_years[i], ", TPW): ", 
+                      format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == plot_years[i]], na.rm = T), big.mark = ","), " mt"))+
+  scale_fill_brewer(type = "qual", palette =2)
+
+save_plots(landings_dest_by_country_and_isscaap_div,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_dest_country_and_isscaap_div_", plot_years[i], ".png")),
+           width_in = 7.5, height_in = 9.5)
+
+landings_dest_by_country_and_isscaap_div
+
+}
+```
+
+Total landings made in each EU Member state (+ Norway) by ISSCAAP group. 
+
+```{r}
+# Loop over plot years
+for(i in 1:length(plot_years)){
+
+# Plot total landings by country ISSCAAP group
+landings_by_country_and_isscaap_grp <- landings_out %>%
+  dplyr::filter(unit == "TPW" & year == plot_years[i]) %>%
+  group_by(isscaap_grp) %>%
+  mutate(grp_value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  mutate(grp_rank = dense_rank(desc(grp_value)),
+         isscaap_grp_plot = case_when(grp_rank <=9 ~ isscaap_grp,
+                                      T ~ "Other")) %>%
+  dplyr::group_by(country_code, country, isscaap_grp_plot) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  ggplot()+
+  aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(isscaap_grp_plot))+
+  geom_col() + 
+  coord_flip() +
+  theme_basic_html() +
+  guides(fill = guide_legend(title = "ISSCAAP Group", reverse = T, ncol = 2, byrow = T))+
+  labs(y = "Total product weight (TPW, million mt)", x = "", 
+       title = paste0("Total fisheries landings in EU Member States & Noway (", plot_years[i], ", TPW): ", 
+                      format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == plot_years[i]], na.rm = T), big.mark = ","), " mt"))+
+  scale_fill_brewer(type = "qual", palette = "Paired")
+  
+save_plots(landings_by_country_and_isscaap_grp,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_country_and_isscaap_grp_", plot_years[i], ".png")),
+           width_in = 7.5, height_in = 9.5)
+
+landings_by_country_and_isscaap_grp
+}
+```
+
+Flow of landed products from flag state to the country in which they're landed to their ultimate destination use. 
+
+```{r}
+# Loop over plot years
+for(i in 1:length(plot_years)){
+  
+# Plot flow diagram of total landings made by each flag state in each country
+links <- landings_out %>%
+  dplyr::filter(unit == "TPW" & year == plot_years[i]) %>%
+  dplyr::group_by(flag, country) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  rename(source = flag, target = country)
+links$source <- paste(links$source, " ", sep="")
+
+nodes <- data.frame(name=c(as.character(links$source), as.character(links$target)) %>% unique())
+
+# With networkD3, connection must be provided using id, not using real name like in the links dataframe.. So we need to reformat it.
+links$IDsource=match(links$source, nodes$name)-1 
+links$IDtarget=match(links$target, nodes$name)-1
+
+# Make plot
+sn <- sankeyNetwork(Links = links, Nodes = nodes,
+              Source = "IDsource", Target = "IDtarget",
+              Value = "value", NodeID = "name",
+              sinksRight=FALSE, nodeWidth=40, fontSize=13, nodePadding=20,
+              iterations = 60,
+              units = "TPW (mt)")
+
+# Save
+saveNetwork(sn, file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_and_country_", plot_years[i], ".html")))
+
+# And convert to a static PNG version
+webshot(file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_and_country_", plot_years[i], ".html")),
+        file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_and_country_", plot_years[i], ".png")), vwidth = 1500, vheight = 1500)
+ 
+# Plot flow diagram of total landings made in each country that go toward each destination
+links2 <- landings_out %>%
+  dplyr::filter(unit == "TPW" & year == plot_years[i]) %>%
+   mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption",
+                              dest == "Industrial uses" ~ "Industrial uses", 
+                              T ~ "Other")) %>%
+  dplyr::group_by(country, dest_cat) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  rename(source = country, target = dest_cat)
+
+# Join to previous df
+links_out <- links %>%
+  dplyr::select(source, target, value) %>%
+  bind_rows(links2)
+
+nodes2 <- tibble(name=c(as.character(links_out$source), as.character(links_out$target)) %>% unique()) %>%
+  mutate(group = case_when(name == "Human consumption" ~ "group_1",
+                           name == "Industrial uses" ~ "group_2",
+                           name == "Other" ~ "group_3",
+                           T ~ "group_4"),
+         group = as.factor(group)) %>%
+  as.data.frame()
+
+# With networkD3, connection must be provided using id, not using real name like in the links dataframe.. So we need to reformat it.
+links_out$IDsource=match(links_out$source, nodes2$name)-1 
+links_out$IDtarget=match(links_out$target, nodes2$name)-1
+
+# Color scale
+# rev(RColorBrewer::brewer.pal(3, "Set2"))
+my_color <- 'd3.scaleOrdinal() .domain(["group_1", "group_2", "group_3", "group_4"]) .range(["#8DA0CB", "#FC8D62", "#66C2A5", "grey"])'
+
+# Make plot
+sn2 <- sankeyNetwork(Links = links_out, Nodes = nodes2,
+              Source = "IDsource", Target = "IDtarget",
+              Value = "value", NodeID = "name",
+              sinksRight=F, nodeWidth=40, fontSize=13, nodePadding=20,
+              iterations = 100,
+              units = "TPW (mt)",
+              NodeGroup="group",
+              colourScale = my_color)
+
+# Save
+saveNetwork(sn2, file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_country_and_dest_", plot_years[i], ".html")))
+
+# And convert to a static PNG version
+webshot(file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_country_and_dest_", plot_years[i], ".html")),
+        file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_country_and_dest_", plot_years[i], ".png")), vwidth = 2500, vheight = 1500)
+
+sn2
+}
+```
+Lastly, let's calculate the fraction of total landings going towards human consumption by flag. 
+
+```{r}
+# Loop over plot years
+for(i in 1:length(plot_years)){
+  
+frac_hc_by_flag <- landings_out %>%
+  dplyr::filter(unit == "TPW" & year == plot_years[i]) %>%
+  dplyr::group_by(flag, dest) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  group_by(flag) %>%
+  mutate(tot = sum(value, na.rm = T),
+         hc_value = sum(value[dest == "Human consumption"], na.rm = T),
+         other_value = sum(value[dest != "Human consumption"], na.rm = T)) %>%
+  ungroup() %>%
+  distinct(flag, hc_value, other_value, tot) %>%
+  mutate(frac_hc = round(hc_value/tot, 4),
+         frac_other = 1-frac_hc) %>%
+  select(flag, frac_hc, frac_other)
+
+# Make table
+frac_hc_by_flag_tbl <- basic_table_html(frac_hc_by_flag,
+                                        column_names = c("Flag state", "Fraction for human consumption", "Fraction for other uses"),
+                                        fig_caption = paste0("Fraction of total landings by weight destined for different uses by flag state from Eurostat data (", plot_years[i], ")"),
+                                        align = "c")
+
+save_table(frac_hc_by_flag_tbl,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_frac_for_use_by_flag_", plot_years[i], ".png")))
+
+frac_hc_by_flag_tbl
+}
+```
+

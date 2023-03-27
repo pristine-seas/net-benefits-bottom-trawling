@@ -1,0 +1,197 @@
+---
+title: "Data Prep: EUROSTAT fleet characteristics"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+# Introduction
+
+This script cleans and processes the official fleet registry data for the EU (and sometimes Norway, Iceland, and the UK). This data was downloaded directly from the Eurostat data portal. 
+
+```{r setup, include=FALSE}
+# Packages
+library(tidytext)
+
+# Source common R file
+source(here::here("common.R"))
+
+# Load Eurostat fleet registry data
+fleet <- read_csv(file.path(emLab_data_dir, "eurostat-fisheries-statistics", "fleet-size", "fish_fleet_gp_linear.csv")) %>%
+  clean_names()
+```
+
+# Fleet Size
+
+We're interested in the following potential fleet/fishery breakdowns: 
+- Single fleet (all EU flagged trawlers) | Single aggregate stock | No space
+- Flag state (all trawlers flagged to each state) | Single aggregate stock | No space
+- Flag state + target species | Multiple target stocks | No space
+- Flag state + target species + fishing area | Multiple target stocks | FAO region or NAFO fishing areas
+
+Let's see what data we might be able to use from the Eurostat data for each of these. 
+
+## Data cleaning and processing
+
+We want to add some additional characteristics back into the data, in addition to extracting the data only for trawlers. 
+
+```{r}
+## Load helper files
+engine_power_lookup <- read_csv(file.path(emLab_data_dir, "eurostat-fisheries-statistics", "fleet-size", "engine_power.csv")) %>%
+  mutate(eng_pow = factor(code, levels = rev(code)),
+         eng_pow_name = factor(name, levels = rev(name))) %>%
+  dplyr::select(-code, -name)
+
+gear_type_lookup <- read_csv(file.path(emLab_data_dir, "eurostat-fisheries-statistics", "fleet-size", "gear_type.csv"))
+```
+
+```{r}
+# Clean fleet data - Get only the trawlers and assign flag state names
+fleet_edit <- fleet %>%
+  dplyr::select(year = time_period, flag_code = geo, gear_code = gear, eng_pow, value = obs_value, unit) %>%
+  dplyr::filter(year >= year_min & year <= year_max) %>%
+  dplyr::filter(flag_code != "EU") %>% # Remove aggregate for the EU
+  dplyr::filter(eng_pow != "TOTAL") %>% # Remove engine power aggregate
+  dplyr::filter(gear_code != "TOTAL") %>% # Remove gear type aggregate
+  mutate(flag = case_when(flag_code == "EL" ~ "Greece",
+                          flag_code == "UK" ~ "United Kingdom",
+                          T ~ countrycode(flag_code, "iso2c", "country.name"))) %>%
+  left_join(engine_power_lookup, by = "eng_pow") %>%
+  left_join(gear_type_lookup, by = "gear_code") %>%
+  dplyr::select(year, flag_code, flag, gear_code, gear, engine_power = eng_pow_name, value, unit)
+
+# Save
+write_csv(fleet_edit, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "eurostat_fleet_clean_2016_2021.csv"))
+```
+
+```{r}
+# Get just the trawlers
+trawlers <- fleet_edit %>%
+  dplyr::filter(gear == "Trawls")
+
+# Also export a version containing just the trawlers
+write_csv(trawlers, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "eurostat_fleet_clean_2016_2021_trawlers_only.csv"))
+```
+
+## Data visualization
+
+```{r}
+plot_year <- 2021
+```
+
+### By engine power
+
+```{r}
+# Plot total trawlers in the Eurostat data (by engine power class)
+fleet_by_gear_and_power <- fleet_edit %>%
+  dplyr::filter(year == plot_year) %>%
+  mutate(gear_grp = ifelse(gear == "Trawls", "Trawlers", "Other"),
+         unit = case_when(unit == "GT" ~ "Total gross tonnage (GT)",
+                          unit == "KW" ~ "Total engine power (KW)",
+                          unit == "NR" ~ "Number registered")) %>%
+  group_by(gear_grp, engine_power, unit) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  ggplot()+
+  aes(x = engine_power, y = value, fill = gear_grp)+
+  geom_col() + 
+  coord_flip() +
+  facet_wrap(~ unit, ncol = 1, scales = "free_x")+
+  guides(fill = guide_legend(title = "Gear type", reverse = T))+
+  labs(y = "Value", x = "")+
+  theme_basic_html()
+
+save_plots(fleet_by_gear_and_power,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0("eurostat_vessels_by_engine_and_gear_", plot_year, ".png")),
+           width_in = 7.5, height_in = 8.5)
+
+fleet_by_gear_and_power
+```
+### By flag state
+
+```{r}
+# Plot total trawlers in the Eurostat data (by flag state
+trawlers_by_flag <- fleet_edit %>%
+  dplyr::filter(year == plot_year) %>%
+  dplyr::filter(gear == "Trawls") %>%
+  mutate(unit = case_when(unit == "GT" ~ "Total gross tonnage (GT)",
+                          unit == "KW" ~ "Total engine power (KW)",
+                          unit == "NR" ~ "Number registered")) %>%
+  group_by(flag, unit) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  ggplot()+
+  aes(x = reorder_within(flag, value, unit), y = value)+
+  geom_col() + 
+  coord_flip() +
+  facet_wrap(~ unit, ncol = 1, scales = "free")+
+  scale_x_reordered()+
+  labs(y = "Value", x = "")+
+  theme_basic_html()
+
+save_plots(trawlers_by_flag,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0("eurostat_trawlers_by_flag_", plot_year, ".png")),
+           width_in = 7.5, height_in = 8.5)
+
+trawlers_by_flag
+```
+
+```{r}
+# Plot total trawlers in the Eurostat data (by flag state
+trawlers_by_flag_and_engine <- fleet_edit %>%
+  dplyr::filter(year == plot_year) %>%
+  dplyr::filter(gear == "Trawls") %>%
+  mutate(unit = case_when(unit == "GT" ~ "Total gross tonnage (GT)",
+                          unit == "KW" ~ "Total engine power (KW)",
+                          unit == "NR" ~ "Number registered")) %>%
+  group_by(flag, engine_power, unit) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  ungroup() %>%
+  ggplot()+
+  aes(x = reorder_within(flag, value, unit), y = value, fill = engine_power)+
+  geom_col() + 
+  coord_flip() +
+  facet_wrap(~ unit, ncol = 1, scales = "free")+
+  scale_x_reordered()+
+  labs(y = "Value", x = "")+
+  theme_basic_html()+
+  guides(fill = guide_legend(title = "Engine power", reverse = T, ncol = 3))
+
+save_plots(trawlers_by_flag_and_engine,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0("eurostat_trawlers_by_flag_and_engine_", plot_year, ".png")),
+           width_in = 7.5, height_in = 8.5)
+
+trawlers_by_flag_and_engine
+```
+## Summary tables
+
+Let's save a table with the number of trawlers by flag in each year.
+
+```{r}
+n_trawlers_by_flag_and_year <- trawlers %>%
+  dplyr::filter(unit == "NR") %>%
+  group_by(flag, year) %>%
+  summarize(value = sum(value, na.rm = T)) %>%
+  spread(year, value)
+
+n_trawlers_by_flag_and_year_tbl <- basic_table_html(n_trawlers_by_flag_and_year,
+                                                    column_names = c("Flag state", as.character(seq(year_min, year_max, by = 1))),
+                                                    fig_caption = "Number of registered trawlers by flag state in the Eurostat fleet database (2016 - 2021)")
+
+save_table(n_trawlers_by_flag_and_year_tbl,
+           file.path(eu_project_dir, "figures", "01-exploratory", paste0("eurostat_trawlers_by_flag_and_year.png")))
+
+n_trawlers_by_flag_and_year_tbl
+```
+
+
+

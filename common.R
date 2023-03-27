@@ -4,6 +4,19 @@ library(DBI)
 library(bigrquery)
 library(sf)
 library(tidyverse)
+library(janitor)
+library(readxl)
+library(countrycode)
+library(rnaturalearth)
+library(rnaturalearthdata)
+
+### Misc. ----------------------------------------------------------------------
+
+# Austria, Belgium, Bulgaria, Croatia, Cyprus, Czech Republic, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden  
+eu_states_iso2 <- c("Austria" = "AU", "Belgium" = "BE", "Bulgaria" = "BG", "Croatia" = "HR", "Cyprus" = "CY", "Czech Republic" = "CZ", "Denmark" = "DK", "Estonia" = "EE", "Finland" = "FI", "France" = "FR", "Germany" = "DE", "Greece" = "EL", "Hungary" = "HU", "Ireland" = "IE", "Italy" = "IT", "Latvia" = "LV", "Lithuania" = "LT", "Luxembourg" = "LU", "Malta" = "MT", "Netherlands" = "NL", "Poland" = "PL", "Portugal" = "PT", "Romania" = "RO", "Slovakia" = "SK", "Slovenia" = "SI", "Spain" = "ES", "Sweden" = "SE") 
+
+# Other states of interest we're probably going to include: Iceland, Norway, United Kingdom
+other_states_iso2 <- c("Iceland" = "IS", "Norway" = "NO", "United Kingdom" = "UK")
 
 ### BQ authentication ----------------------------------------------------------
 # User 
@@ -17,27 +30,49 @@ bq_project <-  "emlab-gcp"
 options(scipen = 20)
 
 ### Set data directories -------------------------------------------------------
-emLab_project_dir <- ifelse(Sys.info()["sysname"]=="Windows",
-                            "G:/Shared\ drives/emLab/Projects/current-projects/bycatch-risk/data",
-                            "/Volumes/GoogleDrive/Shared\ drives/emLab/Projects/current-projects/trawling-economics")
-
-emLab_shrd_data_dir <- ifelse(Sys.info()["sysname"]=="Windows",
-                              "G:/Shared\ drives/emLab/data",
-                              "/Volumes/GoogleDrive/Shared\ drives/emLab/data")
+# emLab_project_dir <- ifelse(Sys.info()["sysname"]=="Windows",
+#                             "G:/Shared\ drives/emLab/Projects/current-projects/bycatch-risk/data",
+#                             "/Volumes/GoogleDrive/Shared\ drives/emLab/Projects/current-projects/trawling-economics")
+# 
+# emLab_shrd_data_dir <- ifelse(Sys.info()["sysname"]=="Windows",
+#                               "G:/Shared\ drives/emLab/data",
+#                               "/Volumes/GoogleDrive/Shared\ drives/emLab/data")
 
 # Temp project directories until I fix the GD path issue on my computer - Kat
 gabon_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-gabon-trawl"
 
 eu_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-EU-trawl"
 
+emLab_data_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/data"
+
 ### Analysis general settings --------------------------------------------------
 year_min <- 2016
 year_max <- 2021
 
+### Color palettes
+# 
+# isscaap_div_pal <- "x"
+# names(isscaap_div_pal) <- c("Abalones, winkles, conchs" = "" 
+#                             "Brown seaweeds", "Carps, barbels and other cyprinids", "Clams, cockles, arkshells", "Cods, hakes, haddocks", "Corals", "Crabs, sea-spiders", "Eared seals, hair seals, walruses", "Flounders, halibuts, soles", "Freshwater crustaceans", "Freshwater molluscs", "Green seaweeds", "Herrings, sardines, anchovies", "King crabs, squat-lobsters", "Krill, planktonic crustaceans", "Lobsters, spiny-rock lobsters", "Marine fishes not identified", "Miscellaneous aquatic invertebrates", "Miscellaneous aquatic plants", "Miscellaneous coastal fishes", "Miscellaneous demersal fishes", "Miscellaneous diadromous fishes", "Miscellaneous freshwater fishes", "Miscellaneous marine crustaceans", "Miscellaneous marine molluscs", "Miscellaneous pelagic fishes", "Mussels", "Oysters", "Red seaweeds", "River eels", "Salmons, trouts, smelts", "Scallops, pectens", "Sea-squirts and other tunicates", "Sea-urchins and other echinoderms", "Shads", "Sharks, rays, chimaeras", "Shrimps, prawns", "Sperm-whales, pilot-whales", "Sponges", "Squids, cuttlefishes, octopuses", "Sturgeons, paddlefishes", "Tunas, bonitos, billfishes")
 
 ### Maps -----------------------------------------------------------------------
+# Get country outlines from Natural Earth for plotting
+world <- ne_countries(scale = "medium", returnclass = "sf")
+
+# Basic map layer for plotting
+map_layer <- geom_sf(data = world, aes(group = admin), color = "white", fill = "black", size = 0.1)
+
+# Mollewide projection
+prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
+
+# Get natural earth data for countries
+world_moll <- world %>%
+  sf::st_transform(crs = st_crs(prj_moll))
+
+map_layer_moll <- geom_sf(data = world_moll, aes(group = admin), color = "white", fill = "black", size = 0.1)
+
 # Basic mapping theme
-my_theme_map <- function(base_size = 12, base_family = "") {
+theme_basic_map <- function(base_size = 12, base_family = "") {
   
   theme_bw(base_size = base_size, base_family = base_family) %+replace% 
     theme(axis.line = element_blank(), 
@@ -98,6 +133,29 @@ theme_basic_html <- function(){
                    axis.title.y = element_text(angle=0, vjust = 0.5))
 }
 
+# Basic plot theme for PDF - best to just let the system choose the appropriate font here because otherwise it breaks
+theme_basic_pdf <- function(){
+  
+  graph_theme <- ggplot2::theme_minimal() + 
+    ggplot2::theme(panel.border = element_blank(), 
+                   panel.background = element_rect(fill = "transparent",colour = NA), 
+                   plot.background = element_rect(fill = "transparent",colour = NA),
+                   panel.grid.minor=element_blank(),
+                   legend.position = "bottom", 
+                   legend.box = "vertical", 
+                   legend.key.height = unit(3, "mm"), 
+                   legend.key.width = unit(20, "mm"),
+                   legend.title.align = 0.5,
+                   legend.text = element_text(color = "#848b9b", size = 8), 
+                   legend.title = element_text(face = "bold", color = "#363c4c", size = 8), 
+                   plot.title = element_text(face = "bold", color = "#363c4c", size = 10), 
+                   plot.subtitle = element_text(color = "#363c4c", size = 10), 
+                   axis.title = element_text(face = "bold", color = "#363c4c", size = 8), 
+                   axis.text = element_text(color = "#848b9b", size = 6),
+                   strip.text = element_text(face = "bold", color = "#363c4c", size = 8),
+                   axis.title.y = element_text(angle=0, vjust = 0.5))
+}
+
 # Save high resolution plots
 save_plots <- function(plot_name, file_name, width_in = 5, height_in = 4){ 
   
@@ -113,7 +171,7 @@ save_plots <- function(plot_name, file_name, width_in = 5, height_in = 4){
 
 ### Tables ---------------------------------------------------------------------
 # Basic table theme
-basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, longtable=F, digits = 3){
+basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, longtable=F, digits = 3, align = "l"){
   
   # Require/load packages to make the table
   require(kableExtra)
@@ -128,7 +186,7 @@ basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, lo
                                       caption = fig_caption,
                                       format = "html",
                                       digits = digits,
-                                      align = "l") %>% 
+                                      align = align) %>% 
       kableExtra::row_spec(0, bold = T) %>% 
       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
                                 full_width = F) %>% 
@@ -144,7 +202,8 @@ basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, lo
                                       col.names = column_names,
                                       caption = fig_caption,
                                       format = "html",
-                                      digits = digits) %>% 
+                                      digits = digits,
+                                      align = align) %>% 
       kableExtra::row_spec(0, bold = T) %>% 
       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
                                 fixed_thead = T) %>% 
@@ -162,7 +221,8 @@ basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, lo
                                       col.names = column_names,
                                       caption = fig_caption,
                                       format = "html",
-                                      digits = digits) %>% 
+                                      digits = digits,
+                                      align = align) %>% 
       kableExtra::row_spec(0, bold = T) %>% 
       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
                                 fixed_thead = T) %>% 
