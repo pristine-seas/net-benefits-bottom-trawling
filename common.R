@@ -9,14 +9,24 @@ library(readxl)
 library(countrycode)
 library(rnaturalearth)
 library(rnaturalearthdata)
+library(kableExtra)
 
 ### Misc. ----------------------------------------------------------------------
 
-# Austria, Belgium, Bulgaria, Croatia, Cyprus, Czech Republic, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden  
-eu_states_iso2 <- c("Austria" = "AU", "Belgium" = "BE", "Bulgaria" = "BG", "Croatia" = "HR", "Cyprus" = "CY", "Czech Republic" = "CZ", "Denmark" = "DK", "Estonia" = "EE", "Finland" = "FI", "France" = "FR", "Germany" = "DE", "Greece" = "EL", "Hungary" = "HU", "Ireland" = "IE", "Italy" = "IT", "Latvia" = "LV", "Lithuania" = "LT", "Luxembourg" = "LU", "Malta" = "MT", "Netherlands" = "NL", "Poland" = "PL", "Portugal" = "PT", "Romania" = "RO", "Slovakia" = "SK", "Slovenia" = "SI", "Spain" = "ES", "Sweden" = "SE") 
+# EU States: Austria, Belgium, Bulgaria, Croatia, Cyprus, Czech Republic, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden  
+eu_states_iso2 <- c("Austria" = "AU", "Belgium" = "BE", "Bulgaria" = "BG", "Croatia" = "HR", "Cyprus" = "CY", "Czech Republic" = "CZ", "Denmark" = "DK", "Estonia" = "EE", "Finland" = "FI", "France" = "FR", "Germany" = "DE", "Greece" = "EL", "Hungary" = "HU", "Ireland" = "IE", "Italy" = "IT", "Latvia" = "LV", "Lithuania" = "LT", "Luxembourg" = "LU", "Malta" = "MT", "Netherlands" = "NL", "Poland" = "PL", "Portugal" = "PT", "Romania" = "RO", "Slovakia" = "SK", "Slovenia" = "SI", "Spain" = "ES", "Sweden" = "SE")
+
+eu_states_iso3 <- c("Austria" = "AUT", "Belgium" = "BEL", "Bulgaria" = "BGR", "Croatia" = "HRV", "Cyprus" = "CYP", "Czech Republic" = "CZE", "Denmark" = "DNK", "Estonia" = "EST", "Finland" = "FIN", "France" = "FRA", "Germany" = "DEU", "Greece" = "GRC", "Hungary" = "HUN", "Ireland" = "IRL", "Italy" = "ITA", "Latvia" = "LVA", "Lithuania" = "LTU", "Luxembourg" = "LUX", "Malta" = "MLT", "Netherlands" = "NLD", "Poland" = "POL", "Portugal" = "PRT", "Romania" = "ROU", "Slovakia" = "SVK", "Slovenia" = "SVN", "Spain" = "ESP", "Sweden" = "SWE")
 
 # Other states of interest we're probably going to include: Iceland, Norway, United Kingdom
+# Should we include Monaco - MCO?
 other_states_iso2 <- c("Iceland" = "IS", "Norway" = "NO", "United Kingdom" = "UK")
+
+other_states_iso3 <- c("Iceland" = "ISL", "Norway" = "NOR", "United Kingdom" = "GBR")
+
+# EU Territories (for Marine Regions): Faroe Islands (Denmark), Svalbard and Jan Mayen (Norway), Guernsey (UK), Jersey (UK)
+# Should we include Greenland (Denmark) - GRL?
+territories_iso3 <- c("Faroe Islands" = "FRO", "Svalbard and Jan Mayen" = "SJM", "Guernsey" = "GGY", "Jersey" = "JEY")
 
 ### BQ authentication ----------------------------------------------------------
 # User 
@@ -130,7 +140,7 @@ theme_basic_html <- function(){
                    axis.title = element_text(family = "Roboto Bold", color = "#363c4c", size = 8), 
                    axis.text = element_text(family = "Roboto", color = "#848b9b", size = 6),
                    strip.text = element_text(family = "Roboto Bold", color = "#363c4c", size = 8),
-                   axis.title.y = element_text(angle=0, vjust = 0.5))
+                   axis.title.y = element_text(angle=90, vjust = 0.5))
 }
 
 # Basic plot theme for PDF - best to just let the system choose the appropriate font here because otherwise it breaks

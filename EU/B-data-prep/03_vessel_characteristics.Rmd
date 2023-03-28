@@ -1,0 +1,763 @@
+---
+title: "Vessel characteristics"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Packages
+library(tidymodels)
+library(tune)
+library(workflows)
+library(ranger)
+library(randomForest)
+library(Rcpp)
+library(vip)
+
+# Source helper script
+source(here::here("common.R"))
+```
+
+# Extract initial vessel characteristics 
+
+*Note (3/28/23) - Rerun with updated vessel list*
+
+Some of the vessel characteristics (engine, tonnage, length, flag) come from the `vi_ssvid_byyear_v` and were downloaded for each vessel as part of the creation of the initial vessel list. We'll just pull out those characteristics and map them to the finalized gear groups. 
+
+```{r initial-vessel-characteristics}
+# Get our vessels of interest
+vessels_of_interest <- readRDS(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_european_trawlers_2016_2021_filtered.rds"))
+  
+# Check if any characteristics are missing for length, flag, engine, or tonnage
+check_na <- vessels_of_interest %>% 
+  dplyr::filter(is.na(length_m) | is.na(engine_kw) | 
+                  is.na(flag) | is.na(tonnage_gt)) # 40 vessels - remove for now
+
+# Tidy list of vessel characteristics (will join back to years and avg depth at the end)
+initial_characteristics <- vessels_of_interest %>% 
+  dplyr::select(-year, -avg_fishing_depth_m) %>% 
+  distinct() %>%
+  dplyr::filter(!(ssvid %in% check_na$ssvid))
+```
+
+# Add additional vessel characteristics 
+
+Some of the vessel characteristics (engine size, tonnage, length, flag) come from the `vi_ssvid_byyear_v` table, other characteristics need to be added including:
+ - Auxiliary engine (see vessel_database + RF to fill gaps)  
+ - Crew size (see vesssle_database + RF to fill gaps)  
+ - Design speed (Sala et al. 2018)  
+ - Specific Fuel Consumption (Sala et al. 2018)  
+ - Net width (see Sala et al. 2021)  
+ - Penetration depth (see Sala et al, 2021)  
+ 
+```{r query-vessel-database, eval=F}
+# Query auxillary engine estimates 
+sql_aux <- "#StandardSQL
+
+WITH 
+ 
+ #########################
+ # List of vessel ssvids 
+ 
+ vessels AS (
+   SELECT 
+     DISTINCT ssvid
+   FROM 
+     `emlab-gcp.trawling_economics_europe.vessel_list_ssvid_by_year`
+ ),
+
+ #########################
+ # Get auxilary engine estimates
+ 
+ aux_engine_estimates AS (
+   SELECT 
+     DISTINCT *
+   FROM (
+     SELECT 
+       identity.ssvid AS ssvid,
+       registry.power_aux_kw AS aux_engine_kw
+     FROM 
+       `world-fishing-827.vessel_database.all_vessels_v20230201`,
+     UNNEST(registry) AS registry )
+   JOIN vessels 
+   USING (ssvid)  
+ )
+
+ #########################
+ 
+ SELECT * FROM aux_engine_estimates"
+
+# Query crew registry and neural net estimates 
+sql_crew <- "#StandardSQL
+
+WITH 
+ 
+ #########################
+ # List of vessel ssvids 
+ 
+ vessels AS (
+   SELECT 
+     DISTINCT ssvid
+   FROM 
+     `emlab-gcp.trawling_economics_europe.vessel_list_ssvid_by_year`
+ ),
+
+ #########################
+ # Get crew estimates from vessel database and the neural net 
+ 
+ crew_estimates AS (
+   SELECT 
+     ssvid,
+     reg_crew_size,
+     nn_crew_size
+   FROM (
+     SELECT
+       DISTINCT *  
+     FROM (
+       SELECT 
+         identity.ssvid AS ssvid,
+         feature.crew AS reg_crew_size
+       FROM 
+         `world-fishing-827.vessel_database.all_vessels_v20230201`)
+     JOIN vessels 
+     USING (ssvid)) 
+   LEFT JOIN (
+    SELECT 
+      ssvid,
+      best.best_crew_size AS nn_crew_size
+    FROM 
+      `world-fishing-827.gfw_research.vi_ssvid_v20230201` 
+   )
+   USING (ssvid)   
+ )
+
+ #########################
+ 
+ SELECT DISTINCT * FROM crew_estimates"
+
+# Run queries & download results 
+vd_aux <- bq_project_query("emlab-gcp", sql_aux) %>% 
+  bq_table_download(n_max = Inf)
+
+vd_nn_crew <- bq_project_query("emlab-gcp", sql_crew) %>% 
+  bq_table_download(n_max = Inf)
+```
+## Auxillary engine power
+
+### Data from vessel database
+
+In pulling results straight from the vessel database, we find that some vessels have multiple auxiliary engine estimates. We therefore take the median to get a single estimate per ssvid. 
+
+```{r vessel-database-aux}
+# Look at mean and median aux engine power by ssvid
+aux_vd <- vd_aux %>% 
+  dplyr::filter(aux_engine_kw != is.na(aux_engine_kw)) %>% 
+  group_by(ssvid) %>% 
+  dplyr::mutate(aux_engine_kw_avg = mean(aux_engine_kw, na.rm = T),
+                aux_engine_kw_med = median(aux_engine_kw, na.rm = T)) %>% 
+  ungroup() %>% 
+  dplyr::mutate(engine_diff_avg = aux_engine_kw - aux_engine_kw_avg,  # Compare to average to double check for anything weird
+                engine_diff_med = aux_engine_kw - aux_engine_kw_med) %>% # Compare to median to double check for anything weird
+  dplyr::select(ssvid, aux_engine_kw, aux_engine_kw_avg, engine_diff_avg, aux_engine_kw_med, engine_diff_med) 
+
+# Check distributions of differences between listed engine size and the avg/median engine size
+ggplot() + 
+  geom_histogram(data = aux_vd, aes(x = engine_diff_avg), bins = 20)
+
+ggplot() + 
+  geom_histogram(data = aux_vd, aes(x = engine_diff_med), bins = 20)
+
+# Extract the outliers with differences in mean or median > 100 kW - 35 vessels
+aux_large_diff <- aux_vd %>%
+  dplyr::filter(abs(engine_diff_avg) > 100 | abs(engine_diff_med) > 100)
+```
+
+A few vessels (35) have large differences between the listed aux engine power and the mean or median auxillary engine power (1000 kw is the largest difference). We're going to continue using the median for now, but we may want to look into these vessels in the future. 
+
+### Gap fill missing values with RF
+
+```{r}
+# Use the median for now 
+model_aux_data <- aux_vd %>% 
+  dplyr::select(ssvid, aux_engine_kw = aux_engine_kw_med) %>% 
+  left_join(initial_characteristics, by = "ssvid") %>% 
+  distinct() %>% 
+  dplyr::select(ssvid, length_m, tonnage_gt, engine_kw, aux_engine_kw) %>% 
+  dplyr::filter(!is.na(length_m) & !is.na(tonnage_gt) & !is.na(engine_kw) & !is.na(aux_engine_kw)) #1,436 unique vessels - only ~20% of all unique ssvids
+```
+
+We use a conditional inference random forest to gap fill missing auxillary engine power data. We randomly split the sample into training (70%, 1,005 vessels) and testing sets. Sala et al. (2018) used a similar methodology and trained the first random forest on vessel length, engine power, and gear type. Gear type was missing for some vessels so a second random forest used only vessel length and engine power. The model with gear type performed best, but since we are only including trawlers, we're just going to use vessel length and tonnage in our model. However, we'll run a second model with vessel length, tonnage, and engine power to check. We run both models with 500 trees, 10-fold cross validation resampling with 5 repeats, and using the RMSE to tune the `mtry` parameter and select the optimal model.   
+
+#### aux_engine_kw ~ length + tonnage 
+
+```{r rf-model-aux-engine}
+set.seed(123)
+
+# Split the non-NA data 70/30
+aux_split <- initial_split(model_aux_data, prop = 0.70)
+
+# Generate training/testing data
+aux_train <- training(aux_split)
+aux_test  <- testing(aux_split)
+
+# Build model - mode regression since the outcome variable is not categorical 
+rf_aux_model <- rand_forest(mtry = tune(),
+                            trees = 500) %>% 
+  set_engine("ranger", importance = "impurity") %>% 
+  set_mode("regression")
+
+# Create recipe - want to retain ssvid as an ID column 
+aux_rec <- recipe(aux_engine_kw ~ ssvid + length_m + tonnage_gt, data = aux_train) %>% 
+  update_role(ssvid, new_role = 'ID')
+
+# Create workflow 
+aux_workflow <- workflow() %>% 
+  add_model(rf_aux_model) %>% 
+  add_recipe(aux_rec)
+
+# Resample with 10-fold cross validation
+set.seed(234)
+aux_folds <- vfold_cv(aux_train, v = 10, repeats = 5)
+
+# Tune hyperparameter 
+set.seed(345)
+aux_tune_results <- aux_workflow %>% 
+  tune_grid(resamples = aux_folds, 
+            grid = 2,
+            control = control_grid(save_pred = TRUE),
+            metrics = metric_set(rmse))
+
+# Inspect tuning results
+aux_tune_results %>% 
+  collect_metrics() #lowest mtry = 1; RMSE = 232.1676; std_err = 9.6
+
+# Select the best model
+aux_best <- aux_tune_results %>% 
+  select_best('rmse')
+
+# Update workflow with the tuned hyperparameter 
+aux_final_workflow <- aux_workflow %>% 
+  finalize_workflow(aux_best)
+
+# Last fit to predict on testing data and compare how well the model works
+last_aux_fit <- aux_final_workflow %>% 
+  last_fit(aux_split)
+
+last_aux_fit %>% 
+  collect_metrics() # RMSE = 317, R2=0.667
+
+# Extract predictions and graph them 
+compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>% 
+  ggplot(aes(x = aux_engine_kw, y = .pred))+
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  scale_x_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) + 
+  scale_y_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) +
+  theme_basic_html() +
+  labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)",
+       title = "aux ~ length + tonnage")
+
+# Save plot
+save_plots(plot_name = compare_known_vs_predicted_aux,
+           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_aux_engine_power_model_1.png"),
+           width_in = 7.5,
+           height_in = 4.5)
+
+compare_known_vs_predicted_aux
+```
+
+#### aux_engine_kw ~ length + tonnage + engine power
+
+```{r rf-model-aux-engine-2}
+### Copied from the first model 
+set.seed(123)
+# Split the non-NA data 70/30
+aux_split <- initial_split(model_aux_data, prop = 0.70)
+
+# Generate training/testing data
+aux_train <- training(aux_split)
+aux_test  <- testing(aux_split)
+
+# Build model - mode regression since the outcome variable is not categorical 
+rf_aux_model <- rand_forest(mtry = tune(),
+                            trees = 500) %>% 
+  set_engine("ranger", importance = "impurity") %>% 
+  set_mode("regression")
+
+# Resample with 10-fold cross validation
+set.seed(234)
+aux_folds <- vfold_cv(aux_train, v = 10, repeats = 5)
+
+### Update for this second model
+# Create new recipe
+aux_rec_engine <- recipe(aux_engine_kw ~ ssvid + length_m + tonnage_gt + engine_kw, data = aux_train) %>% 
+  update_role(ssvid, new_role = 'ID')
+
+# Create workflow 
+aux_workflow_engine <- workflow() %>% 
+  add_model(rf_aux_model) %>% 
+  add_recipe(aux_rec_engine)
+
+# Tune hyperparameter 
+set.seed(543)
+aux_tune_results_engine <- aux_workflow_engine %>% 
+  tune_grid(resamples = aux_folds, 
+            grid = 3,
+            control = control_grid(save_pred = TRUE),
+            metrics = metric_set(rmse))
+
+# Inspect tuning results
+aux_tune_results_engine %>% 
+  collect_metrics() #lowest mtry = 1; RMSE = 224
+
+# Select the best model
+aux_best_engine <- aux_tune_results_engine %>% 
+  select_best('rmse')
+
+# Update workflow with the tuned hyperparameter 
+aux_final_workflow_engine <- aux_workflow_engine %>% 
+  finalize_workflow(aux_best_engine)
+
+# Last fit to predict on testing data and compare how well the model works
+last_aux_fit_engine <- aux_final_workflow_engine %>% 
+  last_fit(aux_split)
+
+last_aux_fit_engine %>% 
+  collect_metrics() # RMSE=290.1, R2=0.72
+
+# Extract predictions and graph them 
+compare_known_vs_predicted_aux_2 <- collect_predictions(last_aux_fit_engine) %>% 
+  ggplot(aes(x = aux_engine_kw, y = .pred))+
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  scale_x_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) + 
+  scale_y_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) +
+  theme_basic_html() +
+  labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)",
+       title = 'aux ~ length + tonnage + engine power')
+
+# Save plot
+save_plots(plot_name = compare_known_vs_predicted_aux_2,
+           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_aux_engine_power_model_2.png"),
+           width_in = 7.5,
+           height_in = 4.5)
+
+compare_known_vs_predicted_aux_2
+```
+
+```{r}
+# Extract final model for predicting
+final_aux_model <- last_aux_fit_engine$.workflow[[1]]
+
+# How important are the different predictors? 
+final_aux_model %>% 
+  extract_fit_parsnip() %>% 
+  vip() # All pretty important, but engine power is most important, closely followed by tonnage 
+```
+
+#### Predict new values 
+
+Fill in values using the finalized model of length, tonnage, and engine power.   
+
+```{r predict-missing-values}
+# Vessels that we need aux engine size for- 5,427
+missing_aux_data <- initial_characteristics %>% 
+  dplyr::filter(!ssvid %in% model_aux_data$ssvid)
+
+# Predict using the final model 
+aux_filled <- missing_aux_data %>% 
+  bind_cols(predict(final_aux_model, new_data = missing_aux_data)) %>% 
+  dplyr::rename(rf_aux_engine_kw = .pred)
+
+# Save the predictions
+saveRDS(aux_filled, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "rf_aux_engine_predictions.rds"))
+```
+
+The EEA technical report estimates that the 2010 average ratio of auxiliary engines to main engines is 0.39 for fishing vessels. A previous analysis looking at the Mediterranean Sea fleet in 2006 found the ratio to be 0.47 for fishing vessels. From the RF gap filled data, we find an average ratio of 0.26, which might be a little low.
+
+```{r check-aux-engine-estimates}
+# Add all aux data together with the initial conditions
+# Calculate engine power from EEA estimates to compare 
+compare_aux <- initial_characteristics %>% 
+  left_join(model_aux_data, by = c("ssvid", "tonnage_gt", "length_m", "engine_kw")) %>% 
+  dplyr::rename(known_aux_engine_kw = aux_engine_kw) %>% 
+  left_join(aux_filled, by = c("ssvid", "tonnage_gt", "gear_group", "length_m", "engine_kw", "flag")) %>% 
+  dplyr::mutate(aux_engine_kw = ifelse(is.na(known_aux_engine_kw), rf_aux_engine_kw, known_aux_engine_kw),
+                aux_engine_eea = ifelse(is.na(known_aux_engine_kw), 0.39*engine_kw, known_aux_engine_kw))
+
+# Find the ratio of aux/main power 
+aux_ratio <- compare_aux %>% 
+  dplyr::mutate(aux_frac = aux_engine_kw / engine_kw,
+                aux_frac_eea = aux_engine_eea / engine_kw) %>% 
+  summarize(mean(aux_frac), mean(aux_frac_eea))
+
+# Plot known main vs. known aux 
+engine_vs_aux_engine <- compare_aux %>% 
+  ggplot(aes(x= engine_kw, y = known_aux_engine_kw)) + 
+  geom_point() + 
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  scale_x_continuous(expand = c(0,0)) + 
+  scale_y_continuous(expand = c(0,0)) +
+  theme_basic_html() +
+  labs(x = "engine power (KW)", y = "auxillary engine power (KW)")
+
+# Save plot
+save_plots(plot_name = engine_vs_aux_engine,
+           file_name = file.path(eu_project_dir, "figures", "diagnostics", "main_engine_power_vs_aux_engine_power.png"),
+           width_in = 7.5,
+           height_in = 4.5)
+
+engine_vs_aux_engine
+```
+
+```{r}
+# Finalize aux engine power estimates - 6,863 vessels
+add_aux <- compare_aux %>% 
+  dplyr::select(-known_aux_engine_kw, -rf_aux_engine_kw, -aux_engine_eea)
+```
+
+## Crew Size
+
+### Data from vessel database
+
+We first pulled results results straight from the vessel database to get estimates of crew size, but there are only 6 vessels on our list with a reported crew size in the vessel database (which isn't enough to run a model on). So we ended up also using the `feature` field to get the best crew estimates from GFW's NN per Tyler's recommendation. 
+
+The 2018 high seas paper used the FFA registries to help to fill in some of this information, but I doubt that will be useful to us since our vessels are pretty much all EU vessels. Nearly all of the vessels have an inferred neural net crew size though, so we'll use that for now to fill in the 12 that are missing using a RF model. A few vessels had two crew size estimates and we took the average to get a single crew size estimate for each vessel.      
+
+```{r vessel-database-crew}
+# Prep the model data - 6,860 vessels
+model_crew_data <- vd_nn_crew %>% 
+  mutate(crew_size = ifelse(!is.na(reg_crew_size), reg_crew_size, nn_crew_size)) %>%
+  dplyr::filter(!is.na(crew_size)) %>% 
+  group_by(ssvid) %>% 
+  summarize(crew_size = mean(crew_size)) %>% 
+  left_join(initial_characteristics, by = "ssvid") %>% 
+  distinct() %>% 
+  dplyr::mutate(flag = as.factor(flag)) %>% 
+  dplyr::select(ssvid, engine_kw, flag, gear_group, length_m, tonnage_gt, crew_size)
+
+# Check for missing data
+check_na_crew <- model_crew_data %>%
+  dplyr::filter(is.na(flag) | is.na(gear_group)) # 5 vessels - remove for now
+
+# Finalize model data - 6,855 vessels
+model_crew_data <- model_crew_data %>%
+  dplyr::filter(!(ssvid %in% check_na_crew$ssvid))
+```
+
+### Gap fill missing data with RF
+
+Conditional inference random forest to gap fill crew data. Randomly split the sample into training (70%, 4,798 vessels) and testing sets. Sala et al. (2018) used a similar approach and trained their first random forest on vessel length, flag, tonnage, and gear type. We're going to try a first model just using length, gear group, and tonnage. We'll then try a second model using length, gear group, tonnage, and flag. The models will all be run with 500 trees, 10-fold cross validation resampling with 5 repeats, and using the RMSE to tune the `mtry` parameter and select the optimal model.  
+
+#### crew ~ length + tonnage + gear_group
+
+```{r rf-crew-size-model1}
+set.seed(456)
+# Split the non-NA data 70/30
+crew_split <- initial_split(model_crew_data, prop = 0.70)
+
+# Training/testing 
+crew_train <- training(crew_split)
+crew_test  <- testing(crew_split)
+
+# Build model - mode regression since the outcome variable is not categorical 
+rf_crew_model <- rand_forest(mtry = tune(),
+                             trees = 500) %>% 
+  set_engine("ranger", importance = "impurity") %>% 
+  set_mode("regression")
+
+# Create recipe - want to retain ssvid as an ID column 
+crew_rec <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group, data = crew_train) %>% 
+  update_role(ssvid, new_role = 'ID')
+
+# Create workflow 
+crew_workflow <- workflow() %>% 
+  add_model(rf_crew_model) %>% 
+  add_recipe(crew_rec)
+
+# Resample with 10-fold cross validation
+set.seed(567)
+crew_folds <- vfold_cv(crew_train, v = 10, repeats = 5)
+
+# Tune hyperparameter 
+set.seed(678)
+crew_tune_results <- crew_workflow %>% 
+  tune_grid(resamples = crew_folds, 
+            grid = 3,
+            control = control_grid(save_pred = TRUE),
+            metrics = metric_set(rmse))
+
+# Inspect tuning results
+crew_tune_results %>% 
+  collect_metrics() #lowest mtry = 1; RMSE = 8.8
+
+# Select the best model
+crew_best <- crew_tune_results %>% 
+  select_best('rmse')
+
+# Update workflow with the tuned hyperparameter 
+crew_final_workflow <- crew_workflow %>% 
+  finalize_workflow(crew_best)
+
+# Last fit to predict on testing data and compare how well the model works
+last_crew_fit <- crew_final_workflow %>% 
+  last_fit(crew_split)
+
+last_crew_fit %>% 
+  collect_metrics() #Low R2 = 0.42, RMSE = 7.99
+
+# Extract predictions and graph them 
+compare_known_vs_predicted_crew_model1 <- collect_predictions(last_crew_fit) %>% 
+  ggplot(aes(x = crew_size, y = .pred))+
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  scale_x_continuous(expand = c(0,0)) + 
+  scale_y_continuous(expand = c(0,0)) +
+  theme_basic_html() +
+  labs(x = "known crew size", y = "predicted crew size",
+       title = 'crew ~ length + tonnage + gear_group')
+
+# Save plot
+save_plots(plot_name = compare_known_vs_predicted_crew_model1,
+           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_crew_model_1.png"),
+           width_in = 7.5,
+           height_in = 4.5)
+
+compare_known_vs_predicted_crew_model1
+```
+
+### crew ~ length + tonnage + gear group + flag
+
+```{r rf-crew-size-model2}
+### Copied from first model
+set.seed(456)
+# Split the non-NA data 70/30
+crew_split <- initial_split(model_crew_data, prop = 0.70)
+
+# Training/testing 
+crew_train <- training(crew_split)
+crew_test  <- testing(crew_split)
+
+# Resample with 10-fold cross validation
+set.seed(567)
+crew_folds <- vfold_cv(crew_train, v = 10, repeats = 5)
+
+### New for second model 
+# Build model using a different engine 
+rf_crew_model_flag <- rand_forest(mtry = tune(),
+                             trees = 500) %>% 
+  set_engine("ranger", importance = "impurity") %>% 
+  set_mode("regression")
+
+# Create the new recipe - want to retain ssvid as an ID column 
+crew_rec_flag <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag, data = crew_train) %>% 
+  update_role(ssvid, new_role = 'ID')
+
+# Create new workflow 
+crew_workflow_flag <- workflow() %>% 
+  add_model(rf_crew_model_flag) %>% 
+  add_recipe(crew_rec_flag)
+
+# Tune hyperparameter - use same resampling (crew_folds)
+set.seed(891)
+crew_tune_results_flag <- crew_workflow_flag %>% 
+  tune_grid(resamples = crew_folds, 
+            grid = 4,
+            control = control_grid(save_pred = TRUE),
+            metrics = metric_set(rmse))
+
+# Inspect tuning results
+crew_tune_results_flag %>% 
+  collect_metrics() #lowest mtry = 1; RMSE = 7.98
+
+# Select the best model
+crew_best_flag <- crew_tune_results_flag %>% 
+  select_best('rmse')
+
+# Update workflow with the tuned hyperparameter 
+crew_final_workflow_flag <- crew_workflow_flag %>% 
+  finalize_workflow(crew_best_flag)
+
+# Last fit to predict on testing data and compare how well the model works
+last_crew_fit_flag <- crew_final_workflow_flag %>% 
+  last_fit(crew_split)
+
+last_crew_fit_flag %>% 
+  collect_metrics() #RMSE = 7.18; R2 = 0.53 - better than the other one 
+
+# Extract predictions and graph them 
+compare_known_vs_predicted_crew_model2 <- collect_predictions(last_crew_fit_flag) %>% 
+  ggplot(aes(x = crew_size, y = .pred))+
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red") +
+  scale_x_continuous(expand = c(0,0)) + 
+  scale_y_continuous(expand = c(0,0)) +
+  theme_basic_html() +
+  labs(x = "known crew size", y = "predicted crew size",
+       title = 'crew ~ length + tonnage + gear_group + flag')
+
+# Save plot
+save_plots(plot_name = compare_known_vs_predicted_crew_model2,
+           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_crew_model_2.png"),
+           width_in = 7.5,
+           height_in = 4.5)
+
+compare_known_vs_predicted_crew_model2
+```
+```{r}
+# Extract final model for predicting
+final_crew_model <- last_crew_fit_flag$.workflow[[1]]
+
+# How important are the different predictors? Tonnage is most important, followed by length. 
+final_crew_model %>% 
+  extract_fit_parsnip() %>% 
+  vip()
+```
+
+#### Predict new values 
+
+Fill in values using the finalized model of length, tonnage, gear group, and flag.   
+
+```{r predict-missing-values}
+# Vessels that we need aux engine size for 
+missing_crew_data <- initial_characteristics %>% 
+  dplyr::filter(!ssvid %in% model_crew_data$ssvid)
+
+# Predict using the final model 
+crew_filled <- missing_crew_data %>% 
+  bind_cols(predict(final_crew_model, new_data = missing_crew_data)) %>% 
+  dplyr::rename(rf_crew_size = .pred)
+
+# Save the predictions
+saveRDS(crew_filled, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "rf_crew_predictions.rds"))
+```
+
+Add predictions to the other vessel characteristics  
+
+```{r add-crew-estimates}
+# Add crew estimates to other characteristics 
+add_crew <- add_aux %>% 
+  left_join(model_crew_data, by = c("ssvid", "flag", "gear_group", "length_m", "tonnage_gt", "engine_kw")) %>% 
+  left_join(crew_filled, by = c("ssvid", "flag", "gear_group", "length_m", "tonnage_gt", "engine_kw")) %>% 
+  dplyr::mutate(crew_size = ifelse(is.na(crew_size), rf_crew_size, crew_size)) %>% 
+  dplyr::select(-rf_crew_size)
+```
+
+## Design Speed
+
+Design speed (knots) can be calculated from engine power using the following equation taken from Sala et al. (2018):  
+
+$S_{design}~=~10.4818~+~(0.0012~*~Engine~Power~)~-~(3.84*10^{-8}~*~Engine~Power^{2}))$  
+
+```{r calc-design-speed}
+# Calculate design speed 
+add_design_speed <- add_crew %>% 
+  dplyr::mutate(design_speed_knots = 10.4818 + 0.0012*engine_kw -3.84710*10^(-8)*engine_kw^2)
+
+# Check average
+check_avg_design_speed <- mean(add_design_speed$design_speed_knots) #11.04 knots
+```
+
+The average design speed for the vessels of interest is 11.04 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems very reasonable.  
+
+## Specific Fuel Consumption
+
+Specific fuel consumption (g/kWh) used in Sala et al. (2018) varied by country. For EU member states they used SFC = 270 and for Norway they used SFC = 250. For auxiliary engines they used the SFC estimated by the EEA (217 g/kWh). For the main engine, they used an upper bound of the country specific estimate (when available) and the size specific estimate for remaining countries. The lower bound was just size-specific. The size specific estimates used were: 0-12 SFC = 240; 12-24 SFC = 220, >24 SFC = 180.
+
+Looking at the technical guidance for MDO engines at medium-speed the range is 203 (cruising) - 223 (maneuvering) the aux engine is still 217. This matches the estimates used in the 2018 paper. I also found the FAO technical document that used the same size-specific SFC estimates (FAO, 2015).  
+
+Are trawlers considered slow speed?? Seems like no since there are 0% of fishing vessels in the 2010 fleet that reported having slow-speed diesel engines (EEA, 2020). But just in case, the numbers are more 185 (crusing) - 204 (manouvering) and aux engine is still 217. 
+
+We'll therefore assume the upper limit on specific fuel consumption to be 270 for all trawlers flagged to EU countries, the UK, and Iceland 250 for trawlers flagged to Norway. The lower limit will be based on the size-specific estimates. We assume the specific fuel consumption of auxiliary engines to be 217 for all vessels.
+
+```{r add-sfc}
+# Main SFC 270 (EU), 250 (NOR)
+add_sfc <- add_design_speed %>% 
+  dplyr::mutate(main_sfc = ifelse(flag == 'NOR', 250, 270),
+                main_sfc_low = case_when(length_m < 12 ~ 240,
+                                         length_m >= 12 & length_m < 24 ~ 220,
+                                         TRUE ~ 180),
+                aux_sfc = 217)
+```
+
+## Net Width
+
+Width of trawling gear was estimated as part of Sala et al. (2021) using vessel-size-footprint relationships reported by [Eiggard et al](https://academic.oup.com/icesjms/article/73/suppl_1/i27/2573989#supplementary-data). The relationships are as follows:  
+
+ - $W_{BT}~=~0.6601~*~KW^{0.5078}$ 
+ - $W_{OT}~=~10.6608~*~KW^{0.2921}$ 
+ - $W_{TD}~=~0.3142~*~LOA^{1.2454}$   
+ 
+Where LOA = length overall in meters and KW is the engine power. We apply these same relationships here. 
+
+```{r add-net-width}
+add_net_width <- add_sfc %>% 
+  dplyr::mutate(gear_width = case_when(gear_group == 'BT' ~ 0.6601*engine_kw^(0.5078),
+                                       gear_group == 'OT' ~ 10.6608*engine_kw^(0.2921),
+                                       gear_group == 'TD' ~ 0.3142*length_m^(1.2454)))
+
+# Check distribution of gear width - we seem to have a couple of outliers here. For instance our max is an estimated gear width of nearly 600. That's probably not right, so we're going to apply a filter on gear width where it must be less than 100.  
+ggplot(add_net_width)+
+  geom_density(aes(gear_width,  fill = gear_group)) 
+
+# Filter - brings down to 6,606 vessels
+add_net_width <- add_net_width %>%
+  dplyr::filter(gear_width <= 100)
+
+ggplot(add_net_width)+
+  geom_density(aes(gear_width,  fill = gear_group)) 
+```
+
+## Penetration Depth
+
+Penetration depths were estimated as part of Sala et al. (2021) using averages reported by [Hiddink et al.](https://www.pnas.org/content/114/31/8301). The average penetration depths by gear are:  
+
+ - Otter trawls (OT) = 2.44 cm  
+ - Beam trawls (BT) = 2.72 cm     
+ - Towed dredges (TD) = 5.47 cm  
+ 
+```{r add-penetration-depth}
+add_penetration_depth <- add_net_width %>% 
+  dplyr::mutate(p_depth_m = case_when(gear_group == 'OT' ~ 2.44/100,
+                                      gear_group == 'BT' ~ 2.72/100,
+                                      gear_group == 'TD' ~ 5.47/100))
+```
+ 
+This is the last of the vessel characteristics, save this file.
+
+```{r save-characteristics-by-vessel}
+vessel_characteristics <- add_penetration_depth
+
+saveRDS(vessel_characteristics, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_characteristics_by_ssvid.rds"))
+```
+
+## Finalize vessel list with characteristics
+
+To finalize vessel characteristics, we need to join our table of predicted and calculated vessel characteristics back to our vessel list so we have characteristics assigned for all vessel-years. Since we've done some filtering of vessel characteristics, our final vessel list will only include the vessels for which we were able to predict and calculate all characteristics of interest. 
+
+```{r finalize-characteristics}
+# Join the characteristics to the vessel-years
+complete_vessel_characteristics <- vessels_of_interest %>% # 32,978 vessel years
+  inner_join(vessel_characteristics, by = c("ssvid", "gear_group", "flag", "length_m", "tonnage_gt", "engine_kw")) %>% 
+  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m, avg_fishing_depth_m)
+
+# We end up with a total of 31,839 vessel years
+
+# Save 
+write_csv(complete_vessel_characteristics, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_complete_vessel_characteristics_by_year.csv"))
+
+# Upload to BigQuery 
+bq_table(project = "emlab-gcp", dataset = "trawling_economics_europe", table = "complete_ais_vessel_characteristics_by_year") %>% 
+  bq_table_upload(fields = complete_vessel_characteristics, values = complete_vessel_characteristics,
+                  write_disposition = 'WRITE_TRUNCATE')
+```
