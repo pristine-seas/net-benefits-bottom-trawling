@@ -275,15 +275,6 @@ write_csv(summary_all_europe_out,
           file.path(eu_project_dir, "data", "02-processed", "catches-landings", "SAU_trawl_summary_all_europe.csv"))
 ```  
 
-<!-- ```{r} -->
-<!-- # Get entries at the highest resolution -->
-<!-- catch_by_area_hi_res <- catch_edit %>% -->
-<!--   inner_join(areas_lookup %>%  -->
-<!--                dplyr::filter(highest_res == "Y"), by = "area_code") -->
-<!-- # Save -->
-<!-- write_csv(catch_by_area_hi_res, file.path(eu_project_dir, "data", "02-processed", "catches-landings", "eurostat_catches_clean_by_area_2016_2021.csv")) -->
-<!-- ``` -->
-
 <!-- ## Visualization -->
 
 <!-- Now that we have a combined dataset of landings by flag state and country, we'll remove aggregate entries (to prevent double counting) and filter to only include data from 2016 - 2021.  -->

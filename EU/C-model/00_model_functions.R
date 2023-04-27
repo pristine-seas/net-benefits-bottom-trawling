@@ -2,10 +2,21 @@
 ### Decision making framework - Modeling functions
 ### ----------------------------------------------------------------------------
 
+### Bimomass growth function
+biomass_growth <- function(B_t, r, K, harvest_f){
+  
+  B_tplus <- B_t + r*B_t*(1-(B_t/K)) - harvest_f
+  
+  return(B_tplus)
+  
+}
+
+# ------------------------------------------------------------------------------
+
 ### Fisheries profits [fleet-level]
 # If version == "1", subsidies are not included in calculation; if version == "2", subsidies are included in calculation
 # Lengths of catchability (q_f), effort (E_f_t), the portion of biomass accessible to the fleet (phi_f), and subsidy (subs_f, if relevant) inputs must be the same. Biomass (B_t) and exvessel price (p_exvessel_t) must be single values. 
-profits_f <- function(q_f, E_f_t, phi_f, TC_f, subs_f = NULL, version = "1", B_t, p_exvessel_t){
+profits_f <- function(q_f, E_f_t, frac_fishing_f, phi_f, TC_f, subs_f = NULL, version = "1", B_t, p_exvessel_t){
   
   # Stop execution if following conditions are not met: 
   stopifnot(length(q_f) == length(E_f_t), # fleet inputs are not same length
@@ -14,7 +25,7 @@ profits_f <- function(q_f, E_f_t, phi_f, TC_f, subs_f = NULL, version = "1", B_t
             length(B_t) == 1, # anything other than a single value is provided for fraction of total costs
             length(p_exvessel_t) == 1) # anything other than a single value is provided for biomass
   
-  harvest <- q_f*E_f_t*(B_t*phi_f)
+  harvest <- pmax(q_f*(E_f_t*frac_fishing_f)*(B_t*phi_f), 0)
   revenue <- p_exvessel_t*harvest
   
   if(version == "1"){
@@ -172,19 +183,15 @@ labor_costs_f <- function(E_f_t, KW_f, crew_size_f, crew_wage_f){
 
 ### Indirect employment [fleet-level calculation]
 # 
-indirect_employment_f <- function(q_f, E_f_t, phi_f, frac_processing_f, B_t, kappa, processing_wage){
+indirect_employment_f <- function(harvest_f, frac_processing_f, kappa, processing_wage){
   
   # Stop execution if following conditions are not met:
-  stopifnot(length(q_f) == 1,
-            length(E_f_t) == 1,
-            length(phi_f) == 1,
-            length(frac_processing_f) == 1,
-            length(B_t) == 1,
+  stopifnot(length(frac_processing_f) == 1,
             length(kappa) == 1,
             length(processing_wage) == 1)   # anything other than a single value is provided 
   
   # Get value of processing sector employment
-  indirect_fte <- (q_f*E_f_t*(B_t*phi_f))*frac_processing_f*kappa
+  indirect_fte <- (harvest_f)*frac_processing_f*kappa
   upsilon <- indirect_fte*processing_wage
   
   return(list(indirect_fte = indirect_fte,
@@ -195,21 +202,21 @@ indirect_employment_f <- function(q_f, E_f_t, phi_f, frac_processing_f, B_t, kap
 
 ### Domestic food provisioning [fleet-level calculation]
 # 
-food_provisioning_f <- function(q_f, E_f_t, phi_f, frac_consumption_f, protein_content_f, B_t, p_protein_t){
+food_provisioning_f <- function(harvest_f, frac_consumption_f, protein_content_f, p_protein_t){
   
   # Stop execution if following conditions are not met:
-  stopifnot(length(q_f) == 1,
-            length(E_f_t) == 1,
-            length(phi_f) == 1,
-            length(frac_consumption_f) == 1,
-            length(B_t) == 1,
+  stopifnot(length(frac_consumption_f) == 1,
             length(protein_content_f) == 1,
             length(p_protein_t) == 1)   # anything other than a single value is provided 
   
   # Get value of replacement protein
-  phi <- (q_f*E_f_t*(B_t*phi_f))*frac_consumption_f*protein_content_f*p_protein_t
+  food_provided <- harvest_f*frac_consumption_f
+  protein_provided <- food_provided*protein_content_f
+  phi <- protein_provided*p_protein_t
   
-  return(phi)
+  return(list(food_provided = food_provided,
+              protein_provided = protein_provided,
+              phi = phi))
 }
 
 # ------------------------------------------------------------------------------
@@ -269,7 +276,7 @@ carbon_disturbed_f <- function(SVR_f, carbon_stored, cost_carbon_t, prop_resettl
   #           length(CD) == 1)   # anything other than a single value is provided 
   
   # Get total value of carbon emitted and disturbed
-  CD_f = carbon_stored*(1-(SVR_f*prop_resettle*prop_labile*(1-exp(-deg_rate_constant*t))))*cost_carbon_t
+  CD_f = carbon_stored*((SVR_f*prop_resettle*prop_labile*(1-exp(-deg_rate_constant*t))))*cost_carbon_t
   
   return(CD_f)
 }
@@ -292,14 +299,14 @@ SVR_i <- function(TD_i_t, W_i, A, penetration_depth_f){
 
 ### Swept volume ratio [fleet-level calculation]
 # 
-SVR_f <- function(E_f_t, KW_f, dist_f, W_f, A, penetration_depth_f){
+SVR_f <- function(E_f_t, frac_fishing_f,  KW_f, dist_f, W_f, A, penetration_depth_f){
   
   # # Stop execution if following conditions are not met:
   # stopifnot(length(CE) == 1,
   #           length(CD) == 1)   # anything other than a single value is provided 
   
   # Get swept volume ration for the 
-  SVR_f <- penetration_depth_f*(((E_f_t/KW_f)*dist_f*W_f)/A)
+  SVR_f <- penetration_depth_f*((((E_f_t*frac_fishing_f)/KW_f)*dist_f*W_f)/A)
   
   return(SVR_f)
 }
