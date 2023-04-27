@@ -24,9 +24,14 @@ other_states_iso2 <- c("Iceland" = "IS", "Norway" = "NO", "United Kingdom" = "UK
 
 other_states_iso3 <- c("Iceland" = "ISL", "Norway" = "NOR", "United Kingdom" = "GBR")
 
-# EU Territories (for Marine Regions): Faroe Islands (Denmark), Svalbard and Jan Mayen (Norway), Guernsey (UK), Jersey (UK)
-# Should we include Greenland (Denmark) - GRL?
-territories_iso3 <- c("Faroe Islands" = "FRO", "Svalbard and Jan Mayen" = "SJM", "Guernsey" = "GGY", "Jersey" = "JEY")
+# EU Territories (for Marine Regions + SAU): Faroe Islands (Denmark), Greenland (Denmark)
+eu_territories_iso3 <- c("Faroe Islands" = "FRO", "Greenland" = "GRL")
+
+# Other Territories (for Marine Regions + SAU): Guernsey (UK), Jersey (UK), Svalbard and Jan Mayen (Norway)
+other_territories_iso3 <- c("Guernsey" = "GGY", "Jersey" = "JEY", "Svalbard and Jan Mayen" = "SJM")
+
+# And finally, we may choose to include some additional fishing areas where EU states fish - we likely would not include these as flag states however
+other_fishing_areas_iso3 <- c("Albania" = "ALB", "Georgia" = "GEO", "Montenegro" = "MNE", "Russia" = "RUS", "Turkey" = "TUR", "Ukraine" = "UKR")
 
 ### BQ authentication ----------------------------------------------------------
 # User 
