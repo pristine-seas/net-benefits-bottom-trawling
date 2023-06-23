@@ -1,5 +1,5 @@
 ---
-title: 'Catch and Landed Value Data Processing - Gabon'
+title: 'Catch and Landed Value Data Cleaning - Gabon'
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -30,13 +30,11 @@ catch_sau <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "SAU", "SAU
 catch_national_1 <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "catch-revenue", "gabon_coastal_industrial_catches_2000_2021.csv"))
 catch_national_2 <- read_xlsx(file.path(gabon_project_dir, "data", "01-raw", "catch-revenue", "gabon_national_catches_2007_2014.xlsx"))
 price_national <- read_xlsx(file.path(gabon_project_dir, "data", "01-raw", "catch-revenue", "gabon_national_prices_2002_2014.xlsx"))
-
-# Color palettes
 ```
 
-# Clean SAU Catch and Landed Value Data
+# Clean SAU Reconstructed Catch and Landed Value Data
 
-We need to first extract the catches and landed value estimates pertaining to bottom trawling and shrimp trawling in Gabon's EEZ since we're using the public data which includes all gear types. 
+Before we can allocate the reconstructed catches and landed value estimates from Sea Around Us (SAU) to our vessels, we first need to extract the portion pertaining to bottom trawling and shrimp trawling in Gabon's EEZ since we're using the public data which includes all gear types. 
 
 ```{r warning=F, message=F}
 eez_gabon <-  bq_table_download("emlab-gcp.trawling_economics_gabon.eez_index",
@@ -59,10 +57,10 @@ catch_clean_sau <- catch_sau %>%
   dplyr::select(fishing_entity, fishing_entity_iso3, eez_name = reporting_name, eez_id, eez_iso3 = iso3, year, common_name, commercial_group, species_group, reporting_status, gear_type, catch = tonnes, landed_value, source)
 
 # Save clean catch data 
-write_csv(catch_clean_sau, file.path(gabon_project_dir, "data", "02-processed", "catch", "sau_catch_clean.csv"))
+write_csv(catch_clean_sau, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "sau_catch_clean.csv"))
 ```
 
-## Visualize data
+## Summarize
 
 All of the catches meeting this criteria between 2015-2019 is labeled as "bottom trawling", so it doesn't appear that we can differentiate between the fish and shrimp trawlers from this data.  
 
@@ -111,7 +109,7 @@ catch_sau_reporting_status_flag_plot <- catch_clean_sau %>%
   theme_basic_html()
 
 save_plots(catch_sau_reporting_status_flag_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_reporting_status_by_fishing_entity.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_SAU_trawlers_reporting_status_by_fishing_entity.png"),
            width_in = 7.5,
            height_in = 7.5)
 
@@ -141,7 +139,7 @@ catch_sau_reporting_status_plot <- catch_clean_sau %>%
   theme(strip.placement = "outside")
 
 save_plots(catch_sau_reporting_status_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_reporting_status.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_SAU_trawlers_reporting_status.png"),
            width_in = 7.5,
            height_in = 6)
 
@@ -169,7 +167,7 @@ catch_sau_commercial_group_plot <- catch_clean_sau %>%
   theme(strip.placement = "outside")
 
 save_plots(catch_sau_commercial_group_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_commercial_group.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_SAU_trawlers_commercial_group.png"),
            width_in = 7.5,
            height_in = 6.5)
 
@@ -198,7 +196,7 @@ catch_sau_species_group_plot <- catch_clean_sau %>%
   theme(strip.placement = "outside")
 
 save_plots(catch_sau_species_group_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_species_group.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_SAU_trawlers_species_group.png"),
            width_in = 7.5,
            height_in = 6)
 
@@ -216,14 +214,14 @@ catch_sau_combo_plot <- plot_grid(catch_sau_reporting_status_plot +
                                   align = "hv")
 
 save_plots(catch_sau_combo_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_trawlers_reporting_status_and_species_group.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_SAU_trawlers_reporting_status_and_species_group.png"),
            width_in = 8.5,
            height_in = 7)
 
 catch_sau_combo_plot
 ```
 
-# Clean Offical Catch and Price Data (DGPA)
+# Clean Offical Reported Catch and Price Data (DGPA)
 
 *Status as of February 22, 2023 - This data is what we currently have, pieced together from the 2014 statistical report and the table and report about shrimp trawling shared with us by Koumba Koubila from the Ministry of Fisheries via email. We have requested the full data, and this section will be updated with the full data once we obtain it.* 
 
@@ -320,6 +318,9 @@ price_national_clean <- price_national_expanded %>%
                                    species_group == "shrimp" ~ "crustaceans",
                                    T ~ species_group)) %>%
   mutate(price = price*1000) # convert CFA francs/kg to CFA francs/mt
+
+# Save clean catch data 
+write_csv(price_national_clean, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "national_prices_clean.csv"))
 ```
 
 Now that we have a pretty decent dataset of catches and prices both spanning 2007 - 2020, let's estimate landed value. 
@@ -341,10 +342,10 @@ catch_clean_national <- catch_national_all %>%
   dplyr::select(-contains("price"))
 
 # Save clean catch data 
-write_csv(catch_clean_national, file.path(gabon_project_dir, "data", "02-processed", "catch", "national_catch_clean.csv"))
+write_csv(catch_clean_national, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "national_catch_clean.csv"))
 ```
 
-## Visualize data
+## Summarize
 
 ```{r}
 # Plot total landings by species group (2007-2020)
@@ -368,7 +369,7 @@ catch_national_reporting_status_plot <- catch_clean_national %>%
   theme(strip.placement = "outside")
 
 save_plots(catch_national_reporting_status_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_DGPA_reporting_status.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_DGPA_reporting_status.png"),
            width_in = 7.5,
            height_in = 6)
 
@@ -397,7 +398,7 @@ catch_national_species_group_plot <- catch_clean_national %>%
   theme(strip.placement = "outside")
 
 save_plots(catch_national_species_group_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_DGPA_species_group.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_DGPA_species_group.png"),
            width_in = 7.5,
            height_in = 6)
 
@@ -411,9 +412,11 @@ catch_national_combo_plot <- plot_grid(catch_national_reporting_status_plot,
                                   align = "hv")
 
 save_plots(catch_national_combo_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_DGPA_reporting_status_and_species_group.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_DGPA_reporting_status_and_species_group.png"),
            width_in = 8.5,
            height_in = 7)
 
 catch_national_combo_plot
 ```
+
+# Compare

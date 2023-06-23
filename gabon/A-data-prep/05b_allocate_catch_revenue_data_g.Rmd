@@ -1,5 +1,5 @@
 ---
-title: 'Catch and Landed Value Data Processing - Gabon'
+title: 'Allocate Catches and Landed Value - Gabon'
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -28,6 +28,8 @@ catch_clean_national <- read_csv(file.path(gabon_project_dir, "data", "02-proces
 ```
 
 # Compare SAU and DGPA Data
+
+Before we allocate our catch and landed value estimates to our vessels, let's do a couple of comparisons between the two data sources (SAU reconstructions and the official data from DGPA). 
 
 ```{r}
 # Aggregate our SAU data for comparison
@@ -75,7 +77,7 @@ catch_compare_bar_plot <- catch_keep %>%
         strip.placement = "outside")
 
 save_plots(catch_compare_bar_plot, 
-           file.path(gabon_project_dir, "figures", "data-prep", "catch_SAU_DGPA_comparison_bar.png"),
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_SAU_DGPA_comparison_bar.png"),
            width_in = 7.5,
            height_in = 6)
 
@@ -84,13 +86,11 @@ catch_compare_bar_plot
 
 # Revenue Calculations
 
-Calculate revenue at both the year level and the species group-year level using our two data sources. Since we know that all licensed trawlers fishing within Gabon's EEZ are essentially Chinese (though they are domestically based and Gabon considers them to be part of the domestic fleet), we're going to merge entries from the SAU data attributed to both "Gabon" and "China". For now we will split landings across all 
+Calculate revenue at both the year level and the species group-year level using our two data sources. Since we know that all licensed trawlers fishing within Gabon's EEZ are essentially Chinese (though they are domestically based and Gabon considers them to be part of the domestic fleet), we're going to merge entries from the SAU data attributed to both "Gabon" and "China", and discard the rest. For now we will allocate catches and revenue across all vessels based on effort, but we could also consider trying to do this by company from the official data.
 
 ## Flag-year
 
 ```{r flag-year-revenue}
-# Extract the 
-
 # Catch 2016-2018 for EU, Norway, and UK within EEZs of interest
 catch_europe <- catch %>% 
   dplyr::filter(year >= 2016,

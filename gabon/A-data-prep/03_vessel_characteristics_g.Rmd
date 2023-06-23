@@ -1,5 +1,5 @@
 ---
-title: "Vessel Characteristics - Gabon"
+title: "Vessel characteristics - Gabon"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -35,8 +35,11 @@ library(vip)
 
 source(here::here("common.R"))
 
-# Load vessels of interest
-vessels_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vessel_ssvids_by_year.rds"))
+# Load full vessel list
+vessel_list <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_list_2010_2021.rds"))
+
+# Load vessels of interest for which we have AIS
+vessels_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
 ```
 
 # Initial Characteristics 
@@ -57,14 +60,14 @@ initial_characteristics <- vessels_of_interest %>%
 
 # Additional Vessel Characteristics 
 
-In addition to the vessel characteristics from the `vi_ssvid_byyear_v` table (engine size, tonnage, length, flag), other characteristics need to be added including:  
+In addition to the vessel characteristics we've been able to piece together from the national vessel registry, the statistical report, and the `vi_ssvid_byyear_v` table (engine size, tonnage, length, flag), we need to add the following additional characteristics:  
 
- - Auxiliary engine (see vessel_database + RF to fill gaps)  
- - Crew size (see vesssle_database + RF to fill gaps)  
- - Design speed (Sala et al. 2018)  
- - Specific Fuel Consumption (Sala et al. 2018)  
- - Net width (see Sala et al. 2021)  
- - Penetration depth (see Sala et al, 2021)  
+ - Auxiliary engine: (vessel_database + RF to fill gaps)  
+ - Crew size (vessel_database + RF to fill gaps)  
+ - Design speed (estimating using methodology from Sala et al. 2018)  
+ - Specific fuel consumption (estimating using methodology from Sala et al. 2018)  
+ - Net width (function of length and gross tonnage, see Sala et al. 2021)  
+ - Penetration depth (function of gear type, based on averages reported by Hiddink et al.)  
  
 ```{r query-vessel-database, eval=F}
 # Query auxillary engine estimates 
@@ -166,6 +169,7 @@ nn_crew <- bq_project_query("emlab-gcp", sql_crew) %>%
 ## Auxillary Engine
 
 ### From Vessel Database
+
 First pull results straight from the vessel database, some vessels have multiple auxiliary engine estimates, we take the median to get a single estimate per ssvid. Note: A few vessels have kind of large differences between the listed aux engine power and the median aux engine power (600 kw is the largest difference, but there are 10 additional vessels with > 100 kw difference). I continued on with using the median for now, but will need to address this with Juan when he's back.     
 
 ```{r vessel-database-aux}

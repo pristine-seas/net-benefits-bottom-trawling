@@ -1,0 +1,103 @@
+---
+title: "Process Gabon's VMS files in Biquery"
+output: html_document
+date: "2023-06-19"
+---
+
+```{r setup, include=FALSE}
+library(bigrquery)
+library(tidyverse)
+
+source(here::here("common.R"))
+
+knitr::opts_chunk$set(echo = TRUE, message = F, warning = F)
+```
+
+# Create segments
+
+```{r cars}
+segment_sql <- 'CREATE OR REPLACE TABLE 
+trawling_economics_gabon.gabon_vms_processed_v_20230619 AS
+WITH 
+
+all_data AS (
+  SELECT
+  DISTINCT
+  *,
+  CONCAT(year, "_", month) AS ym,
+  IF(datetime IS NULL, "_datetime_missing", "") AS err,
+  IF(datetime IS NULL, 1, 0) AS seq,
+  CAST(FLOOR(lat / 0.05) * 0.05 AS NUMERIC) + 0.025 AS lat_center,
+  CAST(FLOOR(lon / 0.05) * 0.05 AS NUMERIC) + 0.025 AS lon_center
+FROM
+  `emlab-gcp.trawling_economics_gabon.gabon_vms_v_20230619`
+  WHERE lat IS NOT NULL
+  AND lon IS NOT NULL
+  AND lat between -90 AND 90
+  AND lon between -180 AND 180
+),
+
+mod AS (
+  SELECT
+  *,
+  lag(datetime, 1) OVER (PARTITION BY name ORDER BY seq, datetime) AS datetime_lag,
+  lag(ym, 1) OVER (PARTITION BY name ORDER BY seq, year, month) AS ym_lag
+  FROM all_data
+),
+
+htab AS (SELECT
+    *,
+    (DATETIME_DIFF(datetime, datetime_lag, MINUTE)) / 60 AS hours,
+    DATETIME_DIFF(datetime, datetime_lag, MINUTE) / 60 >= 24 AS hour_change,
+    ym != ym_lag AS ym_change,
+FROM mod),
+
+step AS (
+  SELECT
+  *,
+  IF((hour_change) OR (ym_change AND datetime IS NULL) OR (ym_change IS NULL AND hour_change IS NULL), 1, 0) AS  geq24h,
+  1 AS point
+  FROM htab
+),
+
+segmented AS(
+  SELECT
+    *,
+    CONCAT(name, "_", CAST(
+      SUM(geq24h)
+    OVER (
+        PARTITION BY name
+        ORDER BY seq, datetime, year, month
+        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS STRING), err) AS seg_id,
+      SUM(point)
+    OVER (
+        PARTITION BY name
+        ORDER BY seq, datetime, year, month
+        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS point_in_seg
+FROM step)
+
+SELECT
+  name,
+  src,
+  seg_id,
+  point_in_seg,
+  datetime,
+  lat,
+  lon,
+  speed,
+  course,
+  year,
+  month,
+  IF(hours >= 24, NULL, hours) AS hours
+FROM segmented'
+```
+
+## Including Plots
+
+You can also embed plots, for example:
+
+```{r pressure, echo=FALSE}
+plot(pressure)
+```
+
+Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.

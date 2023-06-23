@@ -10,6 +10,7 @@ library(countrycode)
 library(rnaturalearth)
 library(rnaturalearthdata)
 library(kableExtra)
+library(lubridate)
 
 ### Misc. ----------------------------------------------------------------------
 
