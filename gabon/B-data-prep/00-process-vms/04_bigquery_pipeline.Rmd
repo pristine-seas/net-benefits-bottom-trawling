@@ -5,19 +5,26 @@ date: "2023-06-19"
 ---
 
 ```{r setup, include=FALSE}
-library(bigrquery)
-library(tidyverse)
+# Script-specific packages
+library(janitor)
+library(data.table)
+library(furrr)
+library(magrittr)
+library(lubridate)
+#devtools::install_github("jcvdav/startR")
+library(startR) # For shipname normalization
 
+# Load helper script
 source(here::here("common.R"))
-
-knitr::opts_chunk$set(echo = TRUE, message = F, warning = F)
 ```
 
 # Create segments
 
+We first want to split the raw VMS data into segments. Let's apply the same process used by GFW to do this. This manual adaptation of the process used by GFW comes from Juan Carlos Villañor Derbez. 
+
 ```{r cars}
 segment_sql <- 'CREATE OR REPLACE TABLE 
-trawling_economics_gabon.gabon_vms_processed_v_20230619 AS
+trawling_economics_gabon.vms_positions_segmented_v_20230619 AS
 WITH 
 
 all_data AS (
@@ -26,9 +33,7 @@ all_data AS (
   *,
   CONCAT(year, "_", month) AS ym,
   IF(datetime IS NULL, "_datetime_missing", "") AS err,
-  IF(datetime IS NULL, 1, 0) AS seq,
-  CAST(FLOOR(lat / 0.05) * 0.05 AS NUMERIC) + 0.025 AS lat_center,
-  CAST(FLOOR(lon / 0.05) * 0.05 AS NUMERIC) + 0.025 AS lon_center
+  IF(datetime IS NULL, 1, 0) AS seq
 FROM
   `emlab-gcp.trawling_economics_gabon.gabon_vms_v_20230619`
   WHERE lat IS NOT NULL
@@ -77,8 +82,7 @@ segmented AS(
 FROM step)
 
 SELECT
-  name,
-  src,
+  name as shipname,
   seg_id,
   point_in_seg,
   datetime,
@@ -89,15 +93,135 @@ SELECT
   year,
   month,
   IF(hours >= 24, NULL, hours) AS hours
-FROM segmented'
+FROM segmented
+ORDER BY
+  seg_id,
+  point_in_seg'
+
+bq_project_query(bq_project,
+                 segment_sql) 
 ```
 
-## Including Plots
+# Create segment summary table
 
-You can also embed plots, for example:
+```{r}
+segement_summary_sql <- "CREATE OR REPLACE TABLE 
+trawling_economics_gabon.vms_segment_info_v_20230619
+AS
+SELECT
+  seg_id,
+  COUNT(*) AS n_pos,
+  SUM(IF(speed > 0.1, 1, 0)) AS n_pos_moving,
+  SUM(hours) AS hours,
+  SUM(IF(speed > 0.1, 1, 0) * hours) AS active_hours,
+  MIN(datetime) AS first_timestamp,
+  MAX(datetime) AS last_timestamp,
+  MAX(lon) AS max_lon,
+  MIN(lon) AS min_lon,
+  MAX(lat) AS max_lat,
+  MIN(lat) AS min_lat,
+  AVG(speed) AS average_speed,
+  MIN(year) AS year_start,
+  MAX(year) AS year_end
+FROM `emlab-gcp.trawling_economics_gabon.vms_positions_segmented_2010_2019`
+  GROUP BY seg_id
+  ORDER BY seg_id"
 
-```{r pressure, echo=FALSE}
-plot(pressure)
+bq_project_query(bq_project,
+                 segement_summary_sql) 
 ```
 
-Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
+# Add fishing positions
+
+Since we don't have access to the GFW effort-prediction model, we're going to employ a few different strategies to estimate which positions are points at which our trawlers were likely fishing. 
+
+## Upload predetermined positions
+
+We had two files shared with us where effort had supposedly already been derived from the raw VMS data. I believe these files don't include all VMS positions, just those at which it was determined the vessel was fishing. So we need to do some minimal processing to these in order to try to match them back to our raw data.
+
+```{r}
+# Load files where effort has already been predicted. 
+vms_fish <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vms-effort-2010-2019", "VMS_effort_t1.csv")) %>%
+  rename(shipname = navire)
+
+vms_shrimp <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vms-effort-2010-2019", "VMS_effort_t2.csv")) %>%
+  rename(shipname = navire)
+```
+
+```{r}
+# Convert timestmaps to datetimes
+to_datetime <- function(x){
+  
+  date <- str_extract(x, "[:digit:]+-[:digit:]+-[:digit:]+")
+  nas <- is.na(date)
+  time <- str_extract(x, "[:digit:]+:[:digit:]+")
+  date <- lubridate::ymd(date)
+  date <- str_replace_all(date, "/", "-")
+  datetime <- paste0(date, " ", time, ":00")
+  datetime[nas] <- NA
+  return(datetime)
+  
+}
+
+# Get vessel names to standardize
+vms_vessel_names <- vms_fish %>%
+  bind_rows(vms_shrimp) %>% 
+  distinct(shipname) %>%
+  mutate(shipname_n = map_chr(shipname, normalize_shipname))
+
+# Process the data
+vms_fish_out <- vms_fish %>%
+  mutate(datetime = to_datetime(datetime),
+         lat = as.numeric(latitude),
+         lon = as.numeric(longitude),
+         year = year(datetime),
+         month = month(datetime)) %>%
+  left_join(vms_vessel_names, by = "shipname") 
+
+# Process the data
+vms_shrimp_out <- vms_shrimp %>%
+  mutate(datetime = to_datetime(datetime),
+         lat = as.numeric(latitude),
+         lon = as.numeric(longitude),
+         year = year(datetime),
+         month = month(datetime)) %>%
+  left_join(vms_vessel_names, by = "shipname")  
+
+# Combine
+vms_out <- vms_fish_out %>%
+  bind_rows(vms_shrimp_out) %>%
+  relocate("shipname_n", .after = "shipname") %>%
+  dplyr::select(-latitude, -longitude)
+```
+
+```{r}
+# Define table and fields
+vms_fishing_table <- bq_table(project = bq_project,
+                              table = "vms_effort_v_20230619",
+                              dataset = "trawling_economics_gabon")
+
+table_fields <- as_bq_fields(list(bq_field("datetime", "datetime"),
+                       bq_field("shipname", "string"),
+                       bq_field("shipname_n", "string"),
+                       bq_field("speed", "float"), 
+                       bq_field("lat", "float"), 
+                       bq_field("lon", "float"),
+                       bq_field("year", "string"), 
+                       bq_field("month", "string")))
+
+# Create
+vms_fishing_table %>%
+  bq_table_create(fields = table_fields, time_partitioning_field = "datetime", time_partioning_type = "YEAR")
+
+# Upload
+vms_fishing_table %>%
+  bq_table_upload(values = vms_out)
+```
+
+## Match to raw VMS data
+
+```{r}
+
+```
+
+

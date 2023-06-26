@@ -25,7 +25,7 @@ editor_options:
 source(here::here("common.R"))
 
 # Did our vessel list change and we need to requery postions? 
-new_vessel_list <- T
+new_vessel_list <- F
 ```
 
 # Get AIS positions
@@ -127,12 +127,13 @@ bq_project_query(bq_project,
                  allowLargeResults = TRUE)
 }
 ```
-
 # Binned effort
 
-Let's also create a binned version which we can use for maps and such. 
+Let's also create a binned version that includes vessel characteristics which we can use for map and summaries.
 
 ```{r sql-binned-effort, eval=F}
+if(new_vessel_list){
+
 sql_effort <- "#StandardSQL
 
 WITH 
@@ -143,12 +144,13 @@ WITH
   vessels AS (
     SELECT 
       ssvid,
+      shipname_n,
       year,
-      gear_group,
+      company,
       gear_width,
       engine_power_kw
     FROM 
-      `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+      `emlab-gcp.trawling_economics_gabon.ais_complete_vessel_characteristics_by_year`
   ),
   
   #########################
@@ -157,27 +159,24 @@ WITH
   calc_fishing_hours AS (
     SELECT 
       ssvid,
+      shipname_n,
       year,
       speed_knots,
       engine_power_kw,
       CAST(FLOOR(lat/0.01)*0.01 AS NUMERIC) + 0.005 AS lat_bin,
       CAST(FLOOR(lon/0.01)*0.01 AS NUMERIC) + 0.005 AS lon_bin,
-      gear_group,
+      company,
       ROUND(gear_width, 2) AS gear_width,
       hours,
       CASE 
-      WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
+      WHEN nnet_score = 1
       THEN hours
-      WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
-      THEN hours 
-      WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
-      THEN hours 
       ELSE 0
       END 
       AS fishing_hours,
       SAFE_CAST(eez_id AS INT64) AS eez_id
     FROM  
-      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
+      `emlab-gcp.trawling_economics_gabon.gfw_ais_positions_2016_2021`
     LEFT JOIN 
     UNNEST(regions.eez) AS eez_id
     JOIN 
@@ -192,11 +191,12 @@ WITH
   fishing_hours_binned AS (
     SELECT 
       ssvid,
+      shipname_n,
       year,
       lat_bin,
       lon_bin,
       eez_id,
-      gear_group,
+      company,
       gear_width,
       engine_power_kw,
       ROUND(sum(hours), 2) AS hours,
@@ -204,7 +204,7 @@ WITH
       ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fishing_nm
     FROM 
       calc_fishing_hours
-    GROUP BY 1,2,3,4,5,6,7,8
+    GROUP BY 1,2,3,4,5,6,7,8,9
   ),
 
   #########################
@@ -213,6 +213,8 @@ WITH
   effort_binned AS (
     SELECT 
       ssvid,
+      shipname_n,
+      company,
       year,
       lat_bin,
       lon_bin,
@@ -228,26 +230,33 @@ WITH
   #########################
   
   SELECT * FROM effort_binned"
+
+# Output table
+binned_effort_table <- bq_table(project = bq_project,
+                                table = "gfw_binned_effort_by_ssvid",
+                                dataset = "trawling_economics_gabon")
+
+# Run query and download results
+if(bq_table_exists(binned_effort_table)){
+  bq_table_delete(binned_effort_table)
+}else{
+  bq_table_create(binned_effort_table)
+}
+
+bq_project_query(bq_project, 
+                 query = sql_effort,
+                 destination_table = binned_effort_table,
+                 use_legacy_sql = FALSE,
+                 allowLargeResults = TRUE)
+}
 ```
+# Effort by EEZ
 
-```{r save-effort-to-bigquery, eval=F}
-options(scipen = 20)
-
-bq_project_query("emlab-gcp", 
-                 sql_effort,
-                 destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw_binned_effort_by_ssvid",
-                                              dataset = "trawling_economics"),
-                 write_disposition = 'WRITE_TRUNCATE',
-                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
-```
-
-
-# Effort by EEZs 
-
-Total costs will be apportioned to EEZs based on the fraction of total effort in each EEZ. This query calculates the fraction of fishing hours and fishing effort in each EEZ for every vessel-year.    
+This may not be as important for this analysis, but let's figure out the fraction of total fishing hours and fishing effort within Gabon's EEZ versus other areas for each vessel-year in case we need to use this to apportion costs or anything. 
 
 ```{r sql-frac-effort-eez, eval=F}
+if(new_vessel_list){
+  
 sql_effort_eezs <- "#StandardSQL
 
 WITH 
@@ -258,13 +267,16 @@ WITH
   effort_by_eez AS (
     SELECT 
       ssvid,
+      shipname_n,
       year,
       eez_id,
       SUM(fishing_hours) AS eez_fishing_hours,
-      SUM(fishing_effort_kwh) AS eez_effort_kwh
+      SUM(fishing_effort_kwh) AS eez_effort_kwh,
+      SUM(distance_fishing_nm) AS eez_distance_fished_nm,
+      SUM(swept_area_m2) AS eez_swept_area_m2
     FROM 
-      `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
-    GROUP BY 1,2,3
+      `emlab-gcp.trawling_economics_gabon.gfw_binned_effort_by_ssvid`
+    GROUP BY 1,2,3,4
   ),
   
   #########################
@@ -277,7 +289,7 @@ WITH
       SUM(fishing_hours) AS total_fishing_hours,
       SUM(fishing_effort_kwh) AS total_effort_kwh
     FROM 
-      `emlab-gcp.trawling_economics.gfw_binned_effort_by_ssvid`
+      `emlab-gcp.trawling_economics_gabon.gfw_binned_effort_by_ssvid`
     GROUP BY 1,2
   ),
   
@@ -299,119 +311,101 @@ WITH
   ),
   
   #########################
-  # EEZs of interest + Russia
+  # Gabon's EEZ
   
-  eezs AS (
+  gabon_eez AS (
     SELECT 
       *
     FROM 
-      `emlab-gcp.trawling_economics.eez_index_europe`
-    UNION ALL
-    SELECT 
-      eez_id,
-      reporting_name,
-      territory1 AS territory,
-      territory1_iso3 AS iso3,
-      eez_type
-    FROM 
-      `world-fishing-827.gfw_research.eez_info`
-    WHERE territory1_iso3 = 'RUS'
+      `emlab-gcp.trawling_economics_gabon.eez_index`
   ),
   
   #########################
-  # Add EEZ name  
+  # Add EEZ info back to effort  
   
   eez_info AS (
     SELECT
       ssvid,
+      shipname_n,
       year,
       eez_id,
-      iso3 AS eez_iso3,
+      iso3,
       eez_fishing_hours,
       eez_effort_kwh,
       total_fishing_hours,
       total_effort_kwh, 
       frac_hours_eez,
-      frac_effort_eez
+      frac_effort_eez,
+      eez_distance_fished_nm,
+      eez_swept_area_m2
     FROM 
       frac_effort
-    LEFT JOIN eezs
+    LEFT JOIN gabon_eez
     USING (eez_id)
   )
   
   #########################
   
   SELECT * FROM eez_info"
-```
 
-```{r save-frac-effort-to-bigquery, eval=F}
-options(scipen = 20)
+# Output table
+eez_effort_table <- bq_table(project = bq_project,
+                             table = "gfw_eez_effort_ssvid_by_year",
+                             dataset = "trawling_economics_gabon")
 
-bq_project_query("emlab-gcp", 
-                 sql_effort_eezs,
-                 destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw_fraction_effort_by_eez",
-                                              dataset = "trawling_economics"),
-                 write_disposition = 'WRITE_TRUNCATE',
-                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
-```
+# Run query and download results
+if(bq_table_exists(eez_effort_table)){
+  bq_table_delete(eez_effort_table)
+}else{
+  bq_table_create(eez_effort_table)
+}
 
-# Fleet Size
-
-To compare to the EU Annual Economic Report we need an estimate of fleet size. The latest estimates in the report are for 2018. Here we download the list of vessels from our vessels of interest table that were active in 2018.  
-
-```{r sql-2018-fleet, eval=F}
-
-sql_2018_fleet <- "#StandardSQL
-
-  #########################
-  # Select vessels of interest
-  # active in 2018
-  
-  SELECT DISTINCT
-    ssvid,
-    flag
-  FROM
-    `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
-  WHERE 
-    year = 2018"
-
-# Download vessel list
-ais_fleet_2018 <- bq_project_query("emlab-gcp",
-                                   sql_2018_fleet) %>% 
+eez_effort <- bq_project_query(bq_project, 
+                 query = sql_effort_eezs,
+                 destination_table = eez_effort_table,
+                 use_legacy_sql = FALSE,
+                 allowLargeResults = TRUE) %>%
   bq_table_download(n_max = Inf)
 
-# Save to int folder for future reference
-write_rds(ais_fleet_2018, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fleet_size_2018.rds"))
+write_rds(eez_effort, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
+
+}else{
+  
+eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
+  
+}
 ```
 
-We have 5,159 vessels active in 2018. These are all vessels flagged to European countries (EU, UK, and Norway) and have gear groups of beam trawls (BT), otter trawls (OT), or dredge-trawls (TD).   
+# Calculate days at sea and fishing days 
 
-# Calculate Days at Sea and Fishing Days 
+*Note (6/26/23) - We're not currently restricting this calculation to time spent within Gabon's EEZ. I think this is OK because we can use the table above to proportionally allocate these, but I'm just making a note to check on this later.*
 
-To compare our results to the EU Annual Economic report, we also need to calculate fishing days. Fishing days is calculated as the number of days where fishing hours is > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. The EU estimates are only for 2018, so I'll calculate fishing days per vessel in 2018 using the AIS positions table created above and download the results. I can then calculate the total fishing days and the average fishing days per vessel.       
+We need to calculate days spent at sea and fishing days for a couple of our model components. Fishing days is calculated as the number of days where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.       
 
 
 ```{r sql-fishing-days, eval=F}
+if(new_vessel_list){
+
 sql_fishing_days <- "#StandardSQL
 
 WITH 
 
   #########################
-  # Select all vessels 2016-2018
+  # Select all vessels 2016-2021
   
   vessels AS (
     SELECT 
       ssvid,
+      shipname_n,
       year,
-      gear_group,
+      company,
       flag
     FROM 
-      `emlab-gcp.trawling_economics.complete_ais_vessel_characteristics_byyear`
+      `emlab-gcp.trawling_economics_gabon.ais_complete_vessel_characteristics_by_year`
   ),
   
   #########################
-  # Get positions for 2016-2018
+  # Get positions for 2016-2021
   
   ais_positions AS ( 
     SELECT 
@@ -425,7 +419,7 @@ WITH
       speed_knots,
       elevation_m
     FROM
-      `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2018`
+      `emlab-gcp.trawling_economics_gabon.gfw_ais_positions_2016_2021`
   ),
   
   #########################
@@ -434,6 +428,8 @@ WITH
   fishing_hours_by_day AS (
     SELECT 
       ssvid,
+      shipname_n,
+      company,
       flag,
       year,
       date,
@@ -442,6 +438,8 @@ WITH
     FROM (
       SELECT 
         ssvid,
+        shipname_n,
+        company,
         flag,
         year,
         date,
@@ -449,12 +447,8 @@ WITH
         lon,
         hours,
         CASE 
-        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
+        WHEN nnet_score = 1
         THEN hours
-        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
-        THEN hours 
-        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
-        THEN hours 
         ELSE 0
         END 
         AS fishing_hours
@@ -464,7 +458,7 @@ WITH
         vessels
       USING(ssvid, year)
      )
-    GROUP BY 1,2,3,4
+    GROUP BY 1,2,3,4,5,6
   ),
   
   #########################
@@ -473,6 +467,8 @@ WITH
   fishing_days_by_vessel AS (
     SELECT 
       ssvid,
+      shipname_n,
+      company,
       flag,
       year,
       COUNT(DISTINCT date) AS days,
@@ -482,6 +478,8 @@ WITH
     FROM (
       SELECT
         ssvid,
+        shipname_n,
+        company,
         flag,
         year,
         date,
@@ -496,381 +494,37 @@ WITH
       FROM
         fishing_hours_by_day
     )
-    GROUP BY 1,2,3
+    GROUP BY 1,2,3,4,5
   )
   
   #########################
   
   SELECT * FROM fishing_days_by_vessel"
 
-# Download vessel list
-ais_fishing_days <- bq_project_query("emlab-gcp",
-                                     sql_fishing_days) %>% 
+# Output table
+total_effort_table <- bq_table(project = bq_project,
+                               table = "gfw_total_effort_ssvid_by_year",
+                               dataset = "trawling_economics_gabon")
+
+# Run query and download results
+if(bq_table_exists(total_effort_table)){
+  bq_table_delete(total_effort_table)
+}else{
+  bq_table_create(total_effort_table)
+}
+
+total_effort <- bq_project_query(bq_project, 
+                                 query = sql_fishing_days,
+                                 destination_table = total_effort_table,
+                                 use_legacy_sql = FALSE,
+                                 allowLargeResults = TRUE) %>%
   bq_table_download(n_max = Inf)
 
+write_rds(total_effort, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_total_effort_ssvid_by_year.rds"))
 
-# Save to int folder for future reference
-write_rds(ais_fishing_days, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days.rds"))
-```
-
-# Compare to EU Annual Economic Report
-
-```{r compare-eu-ais-effort, message=F, warning=F}
-# Read in the AIS effort metrics
-ais_fleet_size   <- read_rds(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fleet_size_2018.rds"))
-ais_fishing_days <- read_rds(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days.rds")) %>% 
-  dplyr::filter(year == 2018)
-
-# Replicate data from the 2018 EU economic report
-eu_report <- data.frame(eu_fleet_size = 15344,
-                        eu_fishing_days = 1853000,
-                        eu_avg_fishing_days_per_vessel = 120)
-
-# Create similar structure for AIS data 
-ais_data <- data.frame(ais_fleet_size = nrow(ais_fleet_size),
-                       ais_fishing_days = sum(ais_fishing_days$total_fishing_days),
-                       ais_avg_fishing_days_per_vessel = mean(ais_fishing_days$total_fishing_days))
-
-# Combine and find relative proportions
-compare_metrics <- eu_report %>% 
-  bind_cols(ais_data) %>% 
-  dplyr::mutate(percent_of_eu_fleet  = round((ais_fleet_size / eu_fleet_size) * 100, 2),
-                percent_of_eu_fishing_days  = round((ais_fishing_days / eu_fishing_days) * 100, 2),
-                percent_of_eu_avg_fishing_days  = round((ais_avg_fishing_days_per_vessel / eu_avg_fishing_days_per_vessel) * 100, 2)) %>% 
-  dplyr::select(eu_fleet_size, ais_fleet_size, percent_of_eu_fleet,
-                eu_fishing_days, ais_fishing_days, percent_of_eu_fishing_days,
-                eu_avg_fishing_days_per_vessel, ais_avg_fishing_days_per_vessel, percent_of_eu_avg_fishing_days)
-```
-
-## Fleet Wide
-
-2018 large-scale fleet estimates (based on Table 2-5 in the 2020 EU Annual Economic Report):  
- - Size: 15,344 active vessels    
- - Days at Sea: 1.935 million 
- - Fishing Days at Sea: 1.853 million 
- - Fuel consumption: 1.69 billion litres  
-
-2018 per vessel estimates:  
- - Days at Sea: 126 on average  
- - Fishing Days at Sea: 120 on average 
- - Fuel consumption: 110,140 litres on average   
- 
-These estimates from the EEA report exclude Greece, since they provided only partial data from 2014-2017. The estimates that include Greece aren't segmented by fleet-scale and reflect values across the entire EU fishing fleet (small-scale, large-scale, and distant water). 
-
-The fleet size and fishing day estimates from the EU report are compared to the AIS data in the table below:  
-
-```{r table-compare-effort, message=F, warning=F, echo=F}
-kable(compare_metrics,
-      col.names = c("EU Fleet Size", "AIS Fleet Size", "Percent of EU Fleet Size",
-                    "EU Total Fishing Days", "AIS Total Fishing Days", "Percent of EU Total Fishing Days",
-                    "EU Average Fishing Days per Vessel", "AIS Average Fishing Days per Vessel", "Percent of EU Average Fishing Days per Vessel"),
-      caption = "2018 Comparison. A comparison of fleet size, total fishing days, and average fishing days per vessel between the 2018 EU Annual Economic Report and the 2018 AIS data used in the trawling analysis. The percentage columns represent the percent of the EU fleet, fishing days, and average fishing days captured in the AIS data.",
-      format = 'html') %>% 
-  row_spec(0, bold = T) %>% 
-  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
-                                full_width = F) %>% 
-  kable_classic_2() 
-```
-
-The EU Annual Economic Report doesn't specify the relative breakdown of the EU fleet by gear specification so I can't tell for sure how our fleet size compares. However, the average AIS fishing days per vessel is fairly close the EU average fishing days per vessel. 
-
-# Effort Maps 
-
-```{r basemap, message=F, warning=F}
-# Vessel list 
-vessels_of_interest <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_byyear.rds"))
-
-# Load world map 
-world <- ne_countries(scale = "medium", returnclass = "sf")
-
-# Map 
-basemap <- ggplot() +
-  geom_sf(data = world,
-          fill = fishwatchr::gfw_palettes$map_country_light[1],
-          color = fishwatchr::gfw_palettes$map_country_light[2]) +
-  coord_sf(xlim = c(-180, 180), ylim = c(28, 82), expand = T)
-```
-
-## Annual Aggregate Effort Maps
-
-## 2016 
-
-```{r sql-effort-2016, message=F, warning=F}
-# Query effort for 2016
-sql_effort16 <- "#StandardSQL
-
-  SELECT
-    ssvid,
-    year,
-    lat_bin,
-    lon_bin,
-    fishing_effort_kwh
- FROM
-   `emlab-gcp.trawling_economics.gfw_binned_effort_europe_by_ssvid`
- WHERE
-   year = 2016"
-
-gfw_effort_16 <- bq_project_query("emlab-gcp", sql_effort16) %>% 
-  bq_table_download(n_max = Inf)
-
-# Save to int folder for future reference
-write_rds(gfw_effort_16, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2016.rds"))
-```
-
-```{r effort-map-2016, message=F, warning=F}
-gfw_effort_16 <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2016.rds"))
-
-# ssvid/flag for 2016
-vessels_2016 <- vessels_of_interest %>% 
-  dplyr::filter(year == 2016) %>% 
-  dplyr::select(ssvid, flag) %>% 
-  distinct()
-
-# Group by country - scale up to 0.1 degrees 
-country_effort_2016 <- gfw_effort_16 %>% 
-  left_join(vessels_2016, by = "ssvid") %>% 
-  dplyr::mutate(lat_bin = floor(lat_bin * 10) / 10,
-                lon_bin = floor(lon_bin * 10) / 10) %>%
-  group_by(flag, lat_bin, lon_bin) %>% 
-  summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
-  ungroup() %>% 
-  dplyr::filter(country_effort_kwh > 0)
-
-# Total aggregate effort 2016
-agg_effort_2016 <- country_effort_2016 %>% 
-  group_by(lat_bin, lon_bin) %>% 
-  summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
-  ungroup() %>% 
-  mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
-         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) %>% 
-  # Adjust lon to 0-360
-  mutate(lon_bin = ifelse(lon_bin < 0,
-                      lon_bin + 180,
-                      lon_bin - 180) + 180)
-
-# Map effort 
-map_2016_all <- basemap + 
-  geom_tile(data = agg_effort_2016, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
-  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
-                              trans = "log", 
-                              breaks = c(10,30,100, 300,1000),
-                              labels = c("<10","30","100", "300",">1,000"),
-                              oob = scales::squish,
-                              direction = -1) + 
-  labs(title = "Fishing Effort 2016") + 
-  theme_gfw_map(theme = "light") 
-
-# Save map 
-save_maps(plot_name = map_2016_all,
-           file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2016_tenthdegree.png"))
-```
-
-
-## 2017
-
-```{r sql-effort-2017, message=F, warning=F}
-# Query effort for 2017
-sql_effort17 <- "#StandardSQL
-
-  SELECT
-    ssvid,
-    year,
-    lat_bin,
-    lon_bin,
-    fishing_effort_kwh
- FROM
-   `emlab-gcp.trawling_economics.gfw_binned_effort_europe_by_ssvid`
- WHERE
-   year = 2017"
-
-gfw_effort_17 <- bq_project_query("emlab-gcp", sql_effort17) %>% 
-  bq_table_download(n_max = Inf)
-
-# Save to int folder for future reference
-write_rds(gfw_effort_17, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2017.rds"))
-```
-
-```{r effort-map-2017, message=F, warning=F}
-gfw_effort_17 <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2017.rds"))
-
-# ssvid/flag for 2017
-vessels_2017 <- vessels_of_interest %>% 
-  dplyr::filter(year == 2017) %>% 
-  dplyr::select(ssvid, flag) %>% 
-  distinct()
-
-# Group by country - scale up to 1 degree 
-country_effort_2017 <- gfw_effort_17 %>% 
-  left_join(vessels_2017, by = "ssvid") %>% 
-  dplyr::mutate(lat_bin = floor(lat_bin * 10) / 10,
-                lon_bin = floor(lon_bin * 10) / 10) %>%
-  group_by(flag, lat_bin, lon_bin) %>% 
-  summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
-  ungroup() %>% 
-  dplyr::filter(country_effort_kwh > 0)
-
-# Total aggregate effort 2017
-agg_effort_2017 <- country_effort_2017 %>% 
-  group_by(lat_bin, lon_bin) %>% 
-  summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
-  ungroup() %>% 
-  mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
-         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
-
-# Map effort 
-map_2017_all <- basemap + 
-  geom_tile(data = agg_effort_2017, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
-  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
-                              trans = "log", 
-                              breaks = c(10,30,100, 300,1000),
-                              labels = c("<10","30","100", "300",">1,000"),
-                              oob = scales::squish,
-                              direction = -1) + 
-  labs(title = "Fishing Effort 2017") + 
-  theme_gfw_map(theme = "light")
-
-# Save map 
-save_maps(plot_name = map_2017_all,
-           file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2017_tenthdegree.png"))
-```
-
-## 2018
-
-```{r sql-effort-2018, message=F, warning=F}
-# Query effort for 2018
-sql_effort18 <- "#StandardSQL
-
-  SELECT
-    ssvid,
-    year,
-    lat_bin,
-    lon_bin,
-    fishing_effort_kwh
- FROM
-   `emlab-gcp.trawling_economics.gfw_binned_effort_europe_by_ssvid`
- WHERE
-   year = 2018"
-
-gfw_effort_18 <- bq_project_query("emlab-gcp", sql_effort18) %>% 
-  bq_table_download(n_max = Inf)
-
-# Save to int folder for future reference
-write_rds(gfw_effort_18, file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2018.rds"))
-```
-
-```{r effort-map-2018, message=F, warning=F}
-gfw_effort_18 <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_effort_2018.rds"))
-
-# ssvid/flag for 2018
-vessels_2018 <- vessels_of_interest %>% 
-  dplyr::filter(year == 2018) %>% 
-  dplyr::select(ssvid, flag) %>% 
-  distinct()
-
-# Group by country - scale up to 1 degree 
-country_effort_2018 <- gfw_effort_18 %>% 
-  left_join(vessels_2018, by = "ssvid") %>% 
-  dplyr::mutate(lat_bin = floor(lat_bin * 10) / 10,
-                lon_bin = floor(lon_bin * 10) / 10) %>%
-  group_by(flag, lat_bin, lon_bin) %>% 
-  summarize(country_effort_kwh = sum(fishing_effort_kwh)) %>% 
-  ungroup() %>% 
-  dplyr::filter(country_effort_kwh > 0)
-
-# Total aggregate effort 2018
-agg_effort_2018 <- country_effort_2018 %>% 
-  group_by(lat_bin, lon_bin) %>% 
-  summarize(total_effort_kwh = sum(country_effort_kwh) / 1000) %>% 
-  ungroup() %>% 
-  mutate(total_effort_kwh = ifelse(total_effort_kwh > 1000, 1000, total_effort_kwh),
-         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
-
-# Map effort 
-map_2018_all <- basemap + 
-  geom_tile(data = agg_effort_2018, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
-  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
-                              trans = "log", 
-                              breaks = c(10,30,100, 300,1000),
-                              labels = c("<10","30","100", "300",">1,000"),
-                              oob = scales::squish,
-                              direction = -1) + 
-  labs(title = "Fishing Effort 2018") + 
-  theme_gfw_map(theme = "light")
-
-# Save map 
-save_maps(plot_name = map_2018_all,
-           file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2018_tenthdegree.png"))
-```
-
-## All years
-
-```{r combine-effort, message=F, warning=F}
-# Combine annual effort by flag and grid cell 
-all_effort_by_country <- country_effort_2016 %>% 
-  bind_rows(country_effort_2017) %>% 
-  bind_rows(country_effort_2018) %>% 
-  group_by(flag, lat_bin, lon_bin) %>% 
-  summarize(total_country_effort_thousand_kwh = sum(country_effort_kwh) /1000) %>% 
-  ungroup() 
-
-# Aggregate map 
-agg_effort <- all_effort_by_country %>% 
-  group_by(lat_bin, lon_bin) %>% 
-  summarize(total_effort_kwh = sum(total_country_effort_thousand_kwh)) %>% 
-  ungroup() %>% 
-  mutate(total_effort_kwh = ifelse(total_effort_kwh > 5000, 5000, total_effort_kwh),
-         total_effort_kwh = ifelse(total_effort_kwh < 10, 10, total_effort_kwh)) 
+}else{
   
-map_effort_all_years <- basemap + 
-  geom_tile(data = agg_effort, aes(x = lon_bin, y = lat_bin, fill = total_effort_kwh)) +  
-  viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
-                              trans = "log", 
-                              breaks = c(10,30,100, 300,1000, 5000),
-                              labels = c("<10","30","100", "300","1,000", ">5,000"),
-                              oob = scales::squish,
-                              direction = -1) + 
-  theme_gfw_map(theme = "light")
-
-# Save map 
-save_maps(plot_name = map_effort_all_years,
-          file_name = file.path(here::here(), "saved-plots/gfw-effort/effort_map_all_2016_2018_tenthdegree.png"))
-```
-
-## By Country
-
-```{r make-save-maps-by-country, message=F, warning=F}
-# List of countries
-flag_list <- all_effort_by_country %>% 
-  dplyr::select(flag) %>% 
-  distinct() %>% 
-  .$flag
-
-# Make and save an effort map for each country
-for(i in flag_list){
+total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_effort_total_ssvid_by_year.rds"))
   
-  flag_state <- i
-  
-  # Filter effort 
-  country_effort <- all_effort_by_country %>% 
-    dplyr::filter(flag == flag_state) %>% 
-    dplyr::mutate(total_country_effort_thousand_kwh = ifelse(total_country_effort_thousand_kwh > 3000, 3000, total_country_effort_thousand_kwh),
-                  total_country_effort_thousand_kwh = ifelse(total_country_effort_thousand_kwh < 10, 10, total_country_effort_thousand_kwh)) 
-  
-  # Make map 
-  country_map <- basemap + 
-  geom_tile(data = country_effort, aes(x = lon_bin, y = lat_bin, fill = total_country_effort_thousand_kwh)) +  
-    viridis::scale_fill_viridis(name = "Fishing energy (thousand KWh)",
-                                trans = "log", 
-                                breaks = c(10,30,100, 300,1000, 3000),
-                                labels = c("<10","30","100", "300","1,000", ">3,000"),
-                                oob = scales::squish,
-                                direction = -1) + 
-  labs(title = paste(flag_state, "Fishing Effort 2016-2018", sep = " ")) + 
-  theme_gfw_map(theme = "light") 
-  
-  # Save map 
-  save_maps(plot_name = country_map,
-            file_name = file.path(here::here(), "saved-plots/gfw-effort/", paste0("effort_map_", flag_state, "_tenthdegree.png")))
 }
 ```
-

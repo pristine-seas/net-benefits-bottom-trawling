@@ -2,8 +2,6 @@
 # Upload VMS files to Bigquery
 ################################################################################
 
-## SET UP ######################################################################
-
 # Load packages ----------------------------------------------------------------
 library(googleCloudStorageR)
 library(bigrquery)
@@ -15,7 +13,7 @@ source(here::here("common.R"))
 
 # Define table and fields
 vms_table <- bq_table(project = bq_project,
-                      table = "gabon_vms_v_20230619",
+                      table = "vms_positions_raw_v_20230619",
                       dataset = "trawling_economics_gabon")
 
 table_fields <- as_bq_fields(list(bq_field("src", "string"),

@@ -35,7 +35,6 @@ We actually know which trawlers were licensed to fish in Gabon's EEZ in 2021 and
 
 ```{r load-vms}
 # Load processed VMS data
-# Note - Need to check that this is actually representative of the raw data later on
 vms_fish <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vms-effort-2010-2019", "VMS_effort_t1.csv")) %>%
   rename(shipname = navire)
 

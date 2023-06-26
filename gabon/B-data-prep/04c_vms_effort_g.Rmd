@@ -15,19 +15,15 @@ editor_options:
 ---
 
 ```{r setup, include=FALSE, message=F, warning=F}
-#devtools::install_github("GlobalFishingWatch/gfwr")
-library(gfwr)
-#library(fishwatchr)
-library(kableExtra)
-library(rnaturalearth)
-library(rnaturalearthdata)
+# Script-specific packages
 
+# Load helper script
 source(here::here("common.R"))
 ```
 
 # Get VMS positions
 
-*Note (6/26/23) - We need to revisit the decisions about how we are estimating fishing positions from the VMS data. This appears to have been done already by the previous contact who shared the VMS data, but I'm not entirely sure what he did.*
+*Note (6/26/23) - We need to revisit the decisions about how we are estimating fishing positions from the VMS data. This appears to have been done already by the previous contact who shared the VMS data, but I'm not entirely sure what he did and how we can match it back to the raw VMS data. Unfortunately his tables of *
 
 Generate a table of VMS positions for all vessel-years where vessels are moving and the position has a fishing score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. 
 
