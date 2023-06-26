@@ -845,8 +845,8 @@ This is the last of the vessel characteristics, save this file.
 saveRDS(add_penetration_depth, 
         file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
 
-# Or load saved list
-characteristics_by_ssvid <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
+# # Or load saved list
+# characteristics_by_ssvid <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
 ```
 
 ## Finalize characteristics

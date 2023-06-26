@@ -128,10 +128,11 @@ bq_project_query(bq_project,
 
 Let's also create a binned version that includes vessel characteristics which we can use for maps and summaries.
 
-```{r sql-binned-effort, eval=F}
+```{r}
 if(new_vessel_list){
 
-sql_effort <- "#StandardSQL
+sql_effort <- "CREATE OR REPLACE TABLE
+trawling_economics_gabon.gfw_binned_effort_by_ssvid AS
 
 WITH 
 
@@ -228,33 +229,20 @@ WITH
   
   SELECT * FROM effort_binned"
 
-# Output table
-binned_effort_table <- bq_table(project = bq_project,
-                                table = "gfw_binned_effort_by_ssvid",
-                                dataset = "trawling_economics_gabon")
-
-# Run query and download results
-if(bq_table_exists(binned_effort_table)){
-  bq_table_delete(binned_effort_table)
-}else{
-  bq_table_create(binned_effort_table)
-}
-
-bq_project_query(bq_project, 
-                 query = sql_effort,
-                 destination_table = binned_effort_table,
-                 use_legacy_sql = FALSE,
-                 allowLargeResults = TRUE)
+# Run query
+bq_project_query(bq_project,
+                 sql_effort)
 }
 ```
 # Effort by EEZ
 
 This may not be as important for this analysis, but let's figure out the fraction of total fishing hours and fishing effort within Gabon's EEZ versus other areas for each vessel-year in case we need to use this to apportion costs or anything. 
 
-```{r sql-frac-effort-eez, eval=F}
+```{r}
 if(new_vessel_list){
   
-sql_effort_eezs <- "#StandardSQL
+sql_effort_eezs <- "CREATE OR REPLACE TABLE 
+trawling_economics_gabon.gfw_eez_effort_ssvid_by_year AS
 
 WITH 
 
@@ -345,23 +333,9 @@ WITH
   
   SELECT * FROM eez_info"
 
-# Output table
-eez_effort_table <- bq_table(project = bq_project,
-                             table = "gfw_eez_effort_ssvid_by_year",
-                             dataset = "trawling_economics_gabon")
-
-# Run query and download results
-if(bq_table_exists(eez_effort_table)){
-  bq_table_delete(eez_effort_table)
-}else{
-  bq_table_create(eez_effort_table)
-}
-
-eez_effort <- bq_project_query(bq_project, 
-                 query = sql_effort_eezs,
-                 destination_table = eez_effort_table,
-                 use_legacy_sql = FALSE,
-                 allowLargeResults = TRUE) %>%
+# Run query and download
+eez_effort <- bq_project_query(bq_project,
+                 sql_effort_eezs) %>%
   bq_table_download(n_max = Inf)
 
 write_rds(eez_effort, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
@@ -372,19 +346,35 @@ eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "ves
 }
 ```
 
-# Calculate days at sea and fishing days 
+# Calculate vessel totals (including days at sea and fishing days) 
 
 *Note (6/26/23) - We're not currently restricting this calculation to time spent within Gabon's EEZ. I think this is OK because we can use the table above to proportionally allocate these, but I'm just making a note to check on this later.*
 
 We need to calculate days spent at sea and fishing days for a couple of our model components. Fishing days is calculated as the number of days where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.       
 
 
-```{r sql-fishing-days, eval=F}
+```{r}
 if(new_vessel_list){
 
-sql_fishing_days <- "#StandardSQL
+sql_fishing_days <- "CREATE OR REPLACE TABLE 
+trawling_economics_gabon.gfw_total_effort_ssvid_by_year AS
 
 WITH 
+
+  #########################
+  # Aggregate effort by ssvid and year
+  
+  effort_totals AS (
+    SELECT 
+      ssvid,
+      year,
+      ROUND(SUM(fishing_effort_kwh), 2) AS total_fishing_kwh,
+      ROUND(SUM(distance_fishing_nm), 2) AS total_distance_fished_nm,
+      ROUND(SUM(swept_area_m2), 2) AS total_swept_area_m2
+    FROM 
+      `emlab-gcp.trawling_economics_gabon.gfw_binned_effort_by_ssvid`
+    GROUP BY 1,2
+  ),
 
   #########################
   # Select all vessels 2016-2021
@@ -467,10 +457,10 @@ WITH
       company,
       flag,
       year,
-      COUNT(DISTINCT date) AS days,
+      COUNT(DISTINCT date) AS total_active_days,
+      SUM(hours) AS total_active_hours,
       SUM(fishing_days) AS total_fishing_days,
-      SUM(fishing_hours) AS total_fishing_hours,
-      SUM(hours) AS total_hours
+      SUM(fishing_hours) AS total_fishing_hours
     FROM (
       SELECT
         ssvid,
@@ -495,25 +485,15 @@ WITH
   
   #########################
   
-  SELECT * FROM fishing_days_by_vessel"
+  SELECT 
+    *
+  FROM 
+    fishing_days_by_vessel
+  LEFT JOIN effort_totals USING (ssvid, year)"
 
-# Output table
-total_effort_table <- bq_table(project = bq_project,
-                               table = "gfw_total_effort_ssvid_by_year",
-                               dataset = "trawling_economics_gabon")
-
-# Run query and download results
-if(bq_table_exists(total_effort_table)){
-  bq_table_delete(total_effort_table)
-}else{
-  bq_table_create(total_effort_table)
-}
-
-total_effort <- bq_project_query(bq_project, 
-                                 query = sql_fishing_days,
-                                 destination_table = total_effort_table,
-                                 use_legacy_sql = FALSE,
-                                 allowLargeResults = TRUE) %>%
+# Run query and download
+total_effort <- bq_project_query(bq_project,
+                 sql_fishing_days) %>%
   bq_table_download(n_max = Inf)
 
 write_rds(total_effort, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_total_effort_ssvid_by_year.rds"))

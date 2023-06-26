@@ -216,6 +216,21 @@ trawling_economics_gabon.vms_total_effort_shipname_by_year AS
 WITH 
 
   #########################
+  # Aggregate effort by ssvid and year
+  
+  effort_totals AS (
+    SELECT 
+      shipname_n,
+      CAST(year as string) as year,
+      ROUND(SUM(fishing_effort_kwh), 2) AS total_fishing_kwh,
+      ROUND(SUM(distance_fishing_nm), 2) AS total_distance_fished_nm,
+      ROUND(SUM(swept_area_m2), 2) AS total_swept_area_m2
+    FROM 
+      `emlab-gcp.trawling_economics_gabon.vms_binned_effort_by_shipname`
+    GROUP BY 1,2
+  ),
+
+  #########################
   # Select all vessels
   
   vessels AS (
@@ -290,11 +305,11 @@ WITH
       shipname_n,
       company,
       flag,
-      year,
-      COUNT(DISTINCT date) AS days,
+      cast(year as string) as year,
+      COUNT(DISTINCT date) AS total_active_days,
+      SUM(hours) AS total_active_hours,
       SUM(fishing_days) AS total_fishing_days,
-      SUM(fishing_hours) AS total_fishing_hours,
-      SUM(hours) AS total_hours
+      SUM(fishing_hours) AS total_fishing_hours
     FROM (
       SELECT
         shipname_n,
@@ -318,12 +333,17 @@ WITH
   
   #########################
   
-  SELECT * FROM fishing_days_by_vessel"
+  SELECT 
+    *
+  FROM 
+    fishing_days_by_vessel
+  LEFT JOIN effort_totals USING (shipname_n, year)"
 
 # Run query and download
 total_effort <- bq_project_query(bq_project,
                  sql_fishing_days) %>%
-  bq_table_download(n_max = Inf)
+  bq_table_download(n_max = Inf) %>%
+  mutate_at(c("total_fishing_kwh", "total_distance_fished_nm", "total_swept_area_m2"), function(x) ifelse(is.na(x), 0, x))
 
 # Save
 write_rds(total_effort, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds"))
