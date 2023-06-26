@@ -35,7 +35,7 @@ all_data AS (
   IF(datetime IS NULL, "_datetime_missing", "") AS err,
   IF(datetime IS NULL, 1, 0) AS seq
 FROM
-  `emlab-gcp.trawling_economics_gabon.gabon_vms_v_20230619`
+  `emlab-gcp.trawling_economics_gabon.vms_positions_raw_v_20230619`
   WHERE lat IS NOT NULL
   AND lon IS NOT NULL
   AND lat between -90 AND 90
@@ -100,35 +100,6 @@ ORDER BY
 
 bq_project_query(bq_project,
                  segment_sql) 
-```
-
-# Create segment summary table
-
-```{r}
-segement_summary_sql <- "CREATE OR REPLACE TABLE 
-trawling_economics_gabon.vms_segment_info_v_20230619
-AS
-SELECT
-  seg_id,
-  COUNT(*) AS n_pos,
-  SUM(IF(speed > 0.1, 1, 0)) AS n_pos_moving,
-  SUM(hours) AS hours,
-  SUM(IF(speed > 0.1, 1, 0) * hours) AS active_hours,
-  MIN(datetime) AS first_timestamp,
-  MAX(datetime) AS last_timestamp,
-  MAX(lon) AS max_lon,
-  MIN(lon) AS min_lon,
-  MAX(lat) AS max_lat,
-  MIN(lat) AS min_lat,
-  AVG(speed) AS average_speed,
-  MIN(year) AS year_start,
-  MAX(year) AS year_end
-FROM `emlab-gcp.trawling_economics_gabon.vms_positions_segmented_2010_2019`
-  GROUP BY seg_id
-  ORDER BY seg_id"
-
-bq_project_query(bq_project,
-                 segement_summary_sql) 
 ```
 
 # Add fishing positions
@@ -197,7 +168,7 @@ vms_out <- vms_fish_out %>%
 ```{r}
 # Define table and fields
 vms_fishing_table <- bq_table(project = bq_project,
-                              table = "vms_effort_v_20230619",
+                              table = "vms_effort_raw_v_20230619",
                               dataset = "trawling_economics_gabon")
 
 table_fields <- as_bq_fields(list(bq_field("datetime", "datetime"),
@@ -218,10 +189,121 @@ vms_fishing_table %>%
   bq_table_upload(values = vms_out)
 ```
 
-## Match to raw VMS data
+## Match fishing positions to raw VMS data
 
 ```{r}
+trawler_vms_sql <- "CREATE OR REPLACE TABLE 
+trawling_economics_gabon.vms_positions_trawlers_processed_v_20230619 AS
 
+WITH 
+
+vessel_lookup AS(
+  SELECT
+  DISTINCT
+    name as shipname,
+    shipname_n
+  FROM
+   `emlab-gcp.trawling_economics_gabon.vms_shipname_lookup`
+),
+
+trawlers AS(
+  SELECT
+  DISTINCT
+    shipname
+  FROM
+   `emlab-gcp.trawling_economics_gabon.vms_effort_raw_v_20230619`
+),
+
+trawling_points_fishing AS (
+  SELECT
+    shipname_n,
+    datetime,
+    1 as fishing
+  FROM
+    `emlab-gcp.trawling_economics_gabon.vms_effort_raw_v_20230619`
+  WHERE datetime IS NOT NULL
+),
+
+trawling_points_fishing_named AS (
+  SELECT
+    shipname,
+    datetime,
+    1 as fishing
+  FROM
+    trawling_points_fishing
+  LEFT JOIN vessel_lookup
+  USING(shipname_n)
+),
+
+all_points_matched AS(
+  SELECT
+    *,
+    IF(fishing IS NULL, 0, 1) as fishing_score
+  FROM
+  `emlab-gcp.trawling_economics_gabon.vms_positions_segmented_v_20230619`
+  LEFT JOIN
+  trawling_points_fishing_named
+  USING (shipname, datetime)
+),
+
+trawling_points_all AS(
+  SELECT
+    *
+  FROM
+  all_points_matched
+  JOIN trawlers
+  USING (shipname)
+)
+
+SELECT 
+  shipname,
+  shipname_n,
+  datetime,
+  seg_id,
+  point_in_seg,
+  lat,
+  lon,
+  speed,
+  course,
+  year,
+  month,
+  hours,
+  fishing_score
+FROM trawling_points_all
+LEFT JOIN vessel_lookup USING(shipname)"
+
+bq_project_query(bq_project,
+                 trawler_vms_sql) 
 ```
 
+# Create segment summary table
+
+```{r}
+segement_summary_sql <- "CREATE OR REPLACE TABLE 
+trawling_economics_gabon.vms_segment_info_v_20230619
+AS
+SELECT
+  seg_id,
+  COUNT(*) AS n_pos,
+  SUM(IF(speed > 0.1, 1, 0)) AS n_pos_moving,
+  SUM(IF(fishing_score = 1, 1, 0)) AS n_pos_fishing,
+  SUM(hours) AS hours,
+  SUM(IF(speed > 0.1, 1, 0) * hours) AS active_hours,
+  SUM(IF(fishing_score = 1, 1, 0)) as fishing_hours,
+  MIN(datetime) AS first_timestamp,
+  MAX(datetime) AS last_timestamp,
+  MAX(lon) AS max_lon,
+  MIN(lon) AS min_lon,
+  MAX(lat) AS max_lat,
+  MIN(lat) AS min_lat,
+  AVG(speed) AS average_speed,
+  MIN(year) AS year_start,
+  MAX(year) AS year_end
+FROM `emlab-gcp.trawling_economics_gabon.vms_positions_trawlers_processed_v_20230619`
+GROUP BY seg_id
+ORDER BY seg_id"
+
+bq_project_query(bq_project,
+                 segement_summary_sql) 
+```
 

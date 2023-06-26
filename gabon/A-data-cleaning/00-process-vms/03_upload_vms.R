@@ -24,8 +24,6 @@ table_fields <- as_bq_fields(list(bq_field("src", "string"),
                        bq_field("lat", "float"), bq_field("lon", "float"), bq_field("speed", "float"), bq_field("course", "integer"),
                        bq_field("year", "string"), bq_field("month", "string")))
 
-
-
 # Create
 vms_table %>%
   bq_table_create(fields = table_fields, time_partitioning_field = "datetime", time_partioning_type = "YEAR")
