@@ -17,9 +17,6 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific package
-#devtools::install_github("GlobalFishingWatch/gfwr")
-#library(gfwr)
-#library(fishwatchr)
 
 # Soruce helper script
 source(here::here("common.R"))
@@ -129,7 +126,7 @@ bq_project_query(bq_project,
 ```
 # Binned effort
 
-Let's also create a binned version that includes vessel characteristics which we can use for map and summaries.
+Let's also create a binned version that includes vessel characteristics which we can use for maps and summaries.
 
 ```{r sql-binned-effort, eval=F}
 if(new_vessel_list){
@@ -372,7 +369,6 @@ write_rds(eez_effort, file.path(gabon_project_dir, "data", "02-processed", "vess
 }else{
   
 eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
-  
 }
 ```
 

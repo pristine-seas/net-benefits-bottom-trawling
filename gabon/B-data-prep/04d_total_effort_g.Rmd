@@ -16,16 +16,35 @@ editor_options:
 
 *Note (6/26/23) - Need to finish this script in a way that incorporates both AIS and VMS effort*
 
-<!-- ```{r setup, include=FALSE, message=F, warning=F} -->
-<!-- # Script-specific packages -->
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
 
-<!-- # Soruce helper script -->
-<!-- source(here::here("common.R")) -->
+# Soruce helper script
+source(here::here("common.R"))
 
-<!-- eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds")) -->
+# Load files we need
+ais_eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
 
-<!-- ais_fishing_days <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_effort_total_ssvid_by_year.rds")) -->
-<!-- ``` -->
+ais_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_total_effort_ssvid_by_year.rds"))
+
+vms_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds"))
+
+vessel_characteristics <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
+```
+
+# Vessel totals
+
+```{r}
+ais_vessel_totals <- ais_total_effort %>%
+  group_by(ssvid, shipname_n, company, flag) %>%
+  summarize(n_years_effort = n_distinct(year),
+            total_days = sum(days, na.rm = T),
+            total_fishing_days = sum(total_fishing_days, na.rm = T),
+            total_hours = sum())
+```
+
+
+
 
 <!-- # Effort Maps  -->
 
