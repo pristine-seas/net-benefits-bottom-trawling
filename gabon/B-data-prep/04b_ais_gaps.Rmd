@@ -1,0 +1,620 @@
+---
+title: "AIS gaps - Gabon"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+*Note (6/26/23) - This still needs to be adapted and run for Gabon. This has not yet been done and this script does not run.*
+
+# ```{r setup, include=FALSE, message=F, warning=F}
+# library(tidyverse)
+# library(lubridate)
+# library(kableExtra)
+# library(bigrquery)
+# 
+# source(here::here("common.R"))
+# 
+# # Setup BQ connections
+# bq_auth(email = "saraorofino@ucsb.edu")
+# ```
+# 
+# # AIS Gaps
+# 
+# ## Compare Gap Days by Distance from Shore
+# 
+# Compare the total time of AIS gaps (in gap days) for each vessel-year using a 5 nm, 10 nm, and 50 nm distance from shore. We want to avoid capturing AIS events where vessels turn off while approaching port, but we also want to capture off events in areas where there may be poor reception.  
+# 
+# ```{r sql-compare-gap-distances, eval=F}
+# sql_compare_gaps <- "#StandardSQL
+# 
+# WITH 
+# 
+#   #########################
+#   # AIS gaps 5 nm offshore 
+#   
+#   gaps_5nm AS (
+#   SELECT 
+#     ssvid,
+#     year,
+#     gap_days_5nm
+#   FROM (
+#     SELECT
+#       ssvid,
+#       EXTRACT(YEAR FROM gap_start) AS year,
+#       EXTRACT(YEAR FROM gap_end) AS year_end,
+#       FLOOR(SUM(gap_hours) / 24) AS gap_days_5nm
+#     FROM
+#       `world-fishing-827.gfw_research.ais_gap_events`
+#     WHERE
+#       ais_off.distance_from_shore_m > 5 * 1852
+#       AND ais_on.distance_from_shore_m > 5 * 1852
+#     GROUP BY
+#      ssvid,
+#      year,
+#      year_end
+#     HAVING year = year_end
+#     AND year >= 2016
+#     AND year_end <= 2020
+#   )
+#   JOIN (
+#     SELECT 
+#       *
+#     FROM 
+#       `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+#   )
+#   USING (ssvid, year)
+#   ORDER BY ssvid, year
+#   ),
+#   
+#   #########################
+#   # AIS gaps 10 nm offshore 
+#   
+#   gaps_10nm AS (
+#   SELECT 
+#     ssvid,
+#     year,
+#     gap_days_10nm
+#   FROM (
+#     SELECT
+#       ssvid,
+#       EXTRACT(YEAR FROM gap_start) AS year,
+#       EXTRACT(YEAR FROM gap_end) AS year_end,
+#       FLOOR(SUM(gap_hours) / 24) AS gap_days_10nm
+#     FROM
+#       `world-fishing-827.gfw_research.ais_gap_events`
+#     WHERE
+#       ais_off.distance_from_shore_m > 10 * 1852
+#       AND ais_on.distance_from_shore_m > 10 * 1852
+#     GROUP BY
+#      ssvid,
+#      year,
+#      year_end
+#     HAVING year = year_end
+#     AND year >= 2016
+#     AND year_end <= 2020
+#   )
+#   JOIN (
+#     SELECT 
+#       *
+#     FROM 
+#       `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+#   )
+#   USING (ssvid, year)
+#   ),
+#   
+#   #########################
+#   # AIS gaps 50 nm offshore 
+#   
+#   gaps_50nm AS (
+#   SELECT 
+#     ssvid,
+#     year,
+#     gap_days_50nm
+#   FROM (
+#     SELECT
+#       ssvid,
+#       EXTRACT(YEAR FROM gap_start) AS year,
+#       EXTRACT(YEAR FROM gap_end) AS year_end,
+#       FLOOR(SUM(gap_hours) / 24) AS gap_days_50nm
+#     FROM
+#       `world-fishing-827.gfw_research.ais_gap_events`
+#     WHERE
+#       ais_off.distance_from_shore_m > 50 * 1852
+#       AND ais_on.distance_from_shore_m > 50 * 1852
+#     GROUP BY
+#      ssvid,
+#      year,
+#      year_end
+#     HAVING year = year_end
+#     AND year >= 2016
+#     AND year_end <= 2020
+#   )
+#   JOIN (
+#     SELECT 
+#       *
+#     FROM 
+#       `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+#   )
+#   USING (ssvid, year)
+#   ),
+#   
+#   #########################
+#   # Combine and compare 
+#   
+#   compare_gaps AS (
+#   SELECT 
+#     ssvid,
+#     year,
+#     gap_days_5nm,
+#     gap_days_10nm,
+#     gap_days_50nm
+#   FROM 
+#     `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+#   LEFT JOIN
+#     gaps_5nm 
+#   USING (ssvid, year)
+#   LEFT JOIN 
+#     gaps_10nm
+#   USING (ssvid, year)
+#   LEFT JOIN 
+#     gaps_50nm 
+#   USING (ssvid,year)
+#   ORDER BY ssvid, year
+#   )
+#   
+#   #########################
+#   
+#   SELECT * FROM compare_gaps"
+# ```
+# 
+# ```{r run-compare-gaps, eval=F, message=F, warning=F}
+# compare_gaps <- bq_project_query("world-fishing-827",
+#                                  sql_compare_gaps) %>% 
+#   bq_table_download(max_results = Inf)
+# 
+# # Number of vessels-years with NA gap days (no gap days)
+# na_5nm <- compare_gaps %>% 
+#   dplyr::filter(is.na(gap_days_5nm)) #6140 vessel-years (25% NA, 75% has gaps)
+# 
+# na_10nm <- compare_gaps %>% 
+#   dplyr::filter(is.na(gap_days_10nm)) #9568 vessel-years (39% NA, 61% has gaps)
+# 
+# na_50nm <- compare_gaps %>% 
+#   dplyr::filter(is.na(gap_days_50nm)) #20442 vessel-years (83% NA, 17% has gaps)
+# 
+# # Find change in gap days from 5-10nm and from 10-50nm
+# change_days <- compare_gaps %>% 
+#   dplyr::mutate(diff_5_10 = gap_days_10nm - gap_days_5nm,
+#                 diff_10_50 = gap_days_50nm - gap_days_10nm)
+# ```
+# 
+# ```{r graph-change-in-gaps, echo=F, message=F, warning=F}
+# # Histograms of the gap days by distance
+# hist_5nm <- ggplot(change_days) + 
+#   geom_histogram(aes(x=gap_days_5nm)) + 
+#   scale_x_continuous(expand=c(0,0)) + 
+#   scale_y_continuous(expand=c(0,0), limits = c(0,6000)) + 
+#   labs(title = 'Gap Days by Vessel-Year',
+#        subtitle = '5 nm from Shore',
+#        x = 'Gaps Days') + 
+#   theme_bw()
+# 
+# hist_10nm <- ggplot(change_days) + 
+#   geom_histogram(aes(x=gap_days_10nm)) + 
+#   scale_x_continuous(expand=c(0,0)) + 
+#   scale_y_continuous(expand=c(0,0), limits = c(0,6000)) + 
+#   labs(title = 'Gap Days by Vessel-Year',
+#        subtitle = '10 nm from Shore',
+#        x = 'Gaps Days') + 
+#   theme_bw()
+# 
+# hist_50nm <- ggplot(change_days) + 
+#   geom_histogram(aes(x=gap_days_50nm)) + 
+#   scale_x_continuous(expand=c(0,0)) + 
+#   scale_y_continuous(expand=c(0,0), limits = c(0,6000)) + 
+#   labs(title = 'Gap Days by Vessel-Year',
+#        subtitle = '50 nm from Shore',
+#        x = 'Gaps Days') + 
+#   theme_bw()
+# 
+# # Histograms to compare difference in gap days 
+# diff_plot_5_10 <- ggplot(change_days) + 
+#   geom_histogram(aes(x=diff_5_10)) + 
+#   scale_x_continuous(expand=c(0,0)) + 
+#   scale_y_continuous(expand=c(0,0), limits = c(0,8000)) + 
+#   labs(title = 'Change in Gap Days by Vessel-Year',
+#        subtitle = 'From 10 nm to 5 nm From Shore',
+#        x = 'Difference in Gap Days (10nm to 5nm)') + 
+#   theme_bw()
+# 
+# diff_plot_10_50 <- ggplot(change_days) + 
+#   geom_histogram(aes(x=diff_10_50)) + 
+#   scale_x_continuous(expand=c(0,0)) + 
+#   scale_y_continuous(expand=c(0,0), limits = c(0,8000)) + 
+#   labs(title = 'Change in Gap Days by Vessel-Year',
+#        subtitle = 'From 50 nm to 10 nm From Shore',
+#        x = 'Difference in Gap Days (50 nm to 10nm)') + 
+#   theme_bw()
+# 
+# 
+# hist_5nm
+# hist_10nm
+# hist_50nm
+# diff_plot_5_10
+# diff_plot_10_50
+# ```
+# 
+# 
+# ## Fishing Hours by Distance from Shore
+# 
+# The above graphs make it seem like there would be potentially a lot of port visits captured in the closer distances (i.e. 5nm and 10nm). Check what proportion of annual fishing hours occurs within 5 nm and 10 nm of shore.  
+# 
+# ```{r sql-fishing-by-distance-from-shore, eval=F}
+# sql_annual_hours_by_distance <- "#StandardSQL
+# 
+# WITH
+# 
+#   #########################
+#   # Annual fishing hours within 5 nm
+#   
+#   fishing_within5nm AS (
+#   SELECT 
+#     year,
+#     SUM(hours) AS fishing_hours_5nm
+#   FROM 
+#     `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+#   WHERE 
+#     distance_from_shore_m < 9260
+#     AND nnet_score = 1
+#   GROUP BY year
+#   ),
+#   
+#   #########################
+#   # Annual fishing hours within 10 nm
+#   
+#   fishing_within10nm AS (
+#   SELECT 
+#     year,
+#     SUM(hours) AS fishing_hours_10nm
+#   FROM 
+#     `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+#   WHERE 
+#     distance_from_shore_m < 18520
+#     AND nnet_score = 1
+#   GROUP BY year
+#   ),
+#   
+#   #########################
+#   # Compare annual fishing hours by distance 
+#   
+#   compare_fishing_hours AS (
+#   SELECT 
+#     year,
+#     total_annual_fishing_hours,
+#     fishing_hours_5nm,
+#     fishing_hours_5nm / total_annual_fishing_hours AS fraction_hours_5nm,
+#     fishing_hours_10nm,
+#     fishing_hours_10nm / total_annual_fishing_hours AS fraction_hours_10nm
+#   FROM (
+#     SELECT 
+#       year,
+#       SUM(hours) AS total_annual_fishing_hours
+#     FROM 
+#       `emlab-gcp.trawling_economics.gfw_ais_positions_2016_2020`
+#     WHERE nnet_score = 1
+#     GROUP BY year
+#   )   
+#   LEFT JOIN   
+#     fishing_within5nm 
+#   USING (year)
+#   LEFT JOIN 
+#     fishing_within10nm 
+#   USING (year)
+#   ORDER BY year
+#   )
+#   
+#   #########################
+#   
+#   SELECT * FROM compare_fishing_hours"
+# ```
+# 
+# ```{r run-annual-hours-by-distance, eval=F, message=F, warning=F}
+# annual_fishing_hours <- bq_project_query("world-fishing-827",
+#                                          sql_annual_hours_by_distance) %>% 
+#   bq_table_download(max_results = Inf)
+# 
+# kable(annual_fishing_hours) %>% 
+#   kable_classic_2()
+# ```
+# 
+# A relatively high proportion of fishing hours (~40%) occur within 10 nm of shore and ~20% occurs within 5 nm of shore. This makes it seem like we should use a relatively close buffer so we don't miss any gaps during fishing activities. However, given the histograms above and the relatively high proportion of vessel-years with > 100 gap days (which may represent time in port) we should find a way to try and account for port visits so not to overestimate gap periods.
+# 
+# ## Adjusted AIS Gaps
+# 
+# For each vessel-year find the total time of AIS gaps in hours and days for transmission gaps that are greater than 6 hours. AIS gaps are adjusted to exclude gap hours that occur for a vessel within the start and end timestamp of a documented port visit for that same vessel. Gap hours are also exclude if the last position before the gap and the first position after the gap are both within 1 mile (1,609 meters) of port.    
+# 
+# ```{r sql-gap-port-overlap, eval=F}
+# sql_adjusted_gaps <- "#StandardSQL
+# 
+# WITH 
+# 
+#   #########################
+#   # All AIS gap events 24hr+ for all vessels 2016-2018
+#   # Exclude any gaps where AIS off and on is
+#   # within 1 mile (1609 m) of port 
+#   
+#   ais_gaps AS (
+#   SELECT 
+#       ssvid,
+#       year,
+#       year_end,
+#       gap_start,
+#       gap_end,
+#       gap_hours
+#   FROM (
+#     SELECT
+#       ssvid,
+#       EXTRACT(YEAR FROM gap_start) AS year,
+#       EXTRACT(YEAR FROM gap_end) AS year_end,
+#       gap_start,
+#       gap_end,
+#       gap_hours
+#     FROM
+#       `world-fishing-827.gfw_research.ais_gap_events`
+#     WHERE gap_hours > 24
+#     AND EXTRACT(YEAR FROM gap_start) = EXTRACT(YEAR FROM gap_end)
+#     AND EXTRACT(YEAR FROM gap_start) >= 2016
+#     AND EXTRACT(YEAR FROM gap_end) <= 2020
+#     AND (ais_off.distance_from_port_m > 1609 AND ais_on.distance_from_port_m > 1609)
+#   )
+#   JOIN (
+#     SELECT 
+#       *
+#     FROM 
+#       `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+#   )
+#   USING (ssvid, year)
+#   ),
+#   
+#   #########################
+#   # All port visits by date
+#   
+#   port_visits_by_date AS(
+#   SELECT 
+#     DISTINCT *
+#   FROM (
+#     SELECT 
+#       ssvid,
+#       start_anchorage_id,
+#       start_anchorage_lat,
+#       start_anchorage_lon,
+#       start_timestamp,
+#       end_anchorage_id,
+#       lat AS end_anchorage_lat,
+#       lon AS end_anchorage_lon,
+#       end_timestamp
+#     FROM (
+#       SELECT 
+#         ssvid,
+#         start_anchorage_id,
+#         lat AS start_anchorage_lat,
+#         lon AS start_anchorage_lon,
+#         start_timestamp,
+#         end_anchorage_id,
+#         end_timestamp
+#       FROM (
+#         SELECT 
+#           ssvid,
+#           start_anchorage_id,
+#           start_timestamp,
+#           end_anchorage_id,
+#           end_timestamp
+#         FROM
+#           `world-fishing-827.gfw_research.port_visits_no_overlapping_short_seg_v20210226`
+#         WHERE 
+#           EXTRACT(DATE FROM start_timestamp) >= '2016-01-01' 
+#           AND EXTRACT(DATE FROM end_timestamp) <= '2018-12-31'
+#       ) a
+#       JOIN (
+#         SELECT 
+#           lat,
+#           lon,
+#           s2id
+#         FROM   
+#           `world-fishing-827.anchorages.named_anchorages_v20210503`
+#       ) b
+#       ON a.start_anchorage_id = b.s2id
+#     ) c
+#     JOIN (
+#       SELECT 
+#         lat,
+#         lon,
+#         s2id
+#       FROM   
+#         `world-fishing-827.anchorages.named_anchorages_v20210503`
+#     ) d
+#     ON c.end_anchorage_id = d.s2id
+#   )
+#   WHERE ssvid IN (
+#     SELECT 
+#       ssvid
+#     FROM 
+#       `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+#   )
+#   ),
+#   
+#   #########################
+#   # Gap hours per vessel overlapping with port visits
+#   
+#   overlap_by_port_visit AS (
+#   SELECT 
+#     ssvid,
+#     start_anchorage_id,
+#     start_anchorage_lat,
+#     start_anchorage_lon,
+#     start_timestamp,
+#     end_anchorage_id,
+#     end_anchorage_lat,
+#     end_anchorage_lon,
+#     end_timestamp,
+#     TIMESTAMP_DIFF(start_timestamp, end_timestamp, HOUR) AS port_duration_hours,
+#     gap_start,
+#     gap_end,
+#     gap_hours
+#   FROM 
+#     port_visits_by_date 
+#   JOIN 
+#     ais_gaps 
+#   USING (ssvid)
+#   WHERE (gap_start BETWEEN start_timestamp AND end_timestamp)
+#     AND (gap_end BETWEEN start_timestamp AND end_timestamp)
+#   ),
+#   
+#   #########################
+#   # Retain only the port visit with the longest 
+#   # duration per gap event
+#   
+#   filtered_port_visits AS (
+#   SELECT 
+#     *
+#   FROM (
+#     SELECT
+#       ssvid,
+#       gap_start,
+#       gap_end,
+#       gap_hours,
+#       MAX(port_duration_hours) AS max_port_duration_hours
+#     FROM 
+#       overlap_by_port_visit 
+#     GROUP BY 1,2,3,4
+#   )
+#   JOIN overlap_by_port_visit 
+#   USING(ssvid, gap_start, gap_end, gap_hours)
+#   WHERE port_duration_hours = max_port_duration_hours
+#   ),
+# 
+#   #########################
+#   # Calculate total gap hours, overlapping
+#   # gap hours, adjusted gap hours, and 
+#   # adjusted gap days by vessel-year
+#   
+#   adjusted_ais_gaps AS (
+#   SELECT 
+#     ssvid,
+#     year,
+#     total_gap_hours,
+#     overlap_gap_hours,
+#     ROUND(total_gap_hours, 2) - ROUND(overlap_gap_hours, 2) AS adjusted_gap_hours,
+#     FLOOR((ROUND(total_gap_hours, 2) - ROUND(overlap_gap_hours, 2)) / 24) AS adjusted_gap_days
+#   FROM (
+#     SELECT 
+#       ssvid,
+#       year,
+#       IF(total_gap_hours IS NULL, 0, total_gap_hours) AS total_gap_hours,
+#       IF(overlap_gap_hours IS NULL, 0, overlap_gap_hours) AS overlap_gap_hours
+#     FROM (
+#       SELECT 
+#         *
+#       FROM 
+#         `emlab-gcp.trawling_economics.vessel_ssvid_byyear`
+#     )
+#     LEFT JOIN (
+#       SELECT 
+#         ssvid,
+#         year,
+#         year_end,
+#         SUM(gap_hours) AS total_gap_hours
+#       FROM
+#         ais_gaps 
+#       GROUP BY 1,2,3 
+#       HAVING year = year_end
+#     )
+#     USING (ssvid, year)
+#     LEFT JOIN (
+#       SELECT 
+#         ssvid,
+#         EXTRACT(YEAR FROM start_timestamp) AS year,
+#         EXTRACT(YEAR FROM end_timestamp) AS year_end,
+#         SUM(gap_hours) AS overlap_gap_hours
+#       FROM 
+#         filtered_port_visits 
+#       GROUP BY 1,2,3
+#       HAVING year = year_end
+#     )
+#     USING (ssvid, year, year_end)
+#    )
+#   )
+# 
+#   #########################
+#   
+#   SELECT * FROM adjusted_ais_gaps"
+# ```
+# 
+# ```{r run-adjuted-ais-gaps, eval=F, message=F, warning=F}
+# bq_project_query("emlab-gcp", 
+#                  sql_adjusted_gaps,
+#                  destination_table = bq_table(project = "emlab-gcp",
+#                                               table = "adjusted_ais_gaps_by_vessel_year",
+#                                               dataset = "trawling_economics"),
+#                  write_disposition = 'WRITE_TRUNCATE',
+#                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
+# ```
+# 
+# 
+# ```{r check-adjusted-gaps, eval=F, message=F, warning=F}
+# # Download adjusted gaps table
+# adjusted_gaps <- bq_table_download("emlab-gcp.trawling_economics.adjusted_ais_gaps_by_vessel_year",
+#                                    n_max = Inf)
+# 
+# # Vessel characteristics (for flag)
+# vessels <- readRDS(file.path(emLab_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_byyear.rds"))
+# 
+# # Fishing days and days at sea (to compare to gap days)
+# ais_fishing_days <- read_rds(file.path(emLab_project_dir, "data", "02_processed", "effort", "ais_fishing_days.rds"))
+# 
+# # Check that in every vessel year the gap hours at port don't exceed total gap hours
+# in_port_exceeds_total <- adjusted_gaps %>% 
+#   dplyr::mutate(diff_hours = total_gap_hours - overlap_gap_hours) %>% 
+#   dplyr::filter(diff_hours < 0) #Yes but just because the decimals are off a little
+# 
+# 
+# # Distribution of adjusted gap days
+# ggplot(adjusted_gaps) + 
+#   geom_histogram(aes(x=adjusted_gap_days)) + 
+#   scale_x_continuous(expand=c(0,0)) + 
+#   scale_y_continuous(expand=c(0,0), limits = c(0,3000)) + 
+#   labs(title = 'Gap Days by Vessel-Year',
+#        subtitle = 'Excluding Gaps Overlapping with Port Visits',
+#        x = 'Gaps Days') + 
+#   theme_bw()
+# 
+# # Median time in gaps vs. time at sea by flag 
+# gaps_df <- vessels %>% 
+#   dplyr::select(ssvid, year, flag) %>% 
+#   inner_join(ais_fishing_days, by = c("ssvid", "year", "flag")) %>% 
+#   inner_join(adjusted_gaps, by = c("ssvid", "year"))
+# 
+# gaps_flag <- gaps_df %>% 
+#   group_by(flag) %>% 
+#   summarize(median_days = median(days),
+#             median_gap_days = median(adjusted_gap_days, na.rm=T)) %>% 
+#   dplyr::mutate(median_prop_days_gaps = median_gap_days / median_days) # Bulgaria has higher time spent in gaps than days at sea?
+# 
+# # Overall time in gaps per year
+# gap_avg_yr <- gaps_df %>% 
+#   group_by(year) %>% 
+#   summarize(total_days = sum(days),
+#             total_gap_days = sum(adjusted_gap_days, na.rm=T)) %>% 
+#   dplyr::mutate(prop_gaps = total_gap_days / total_days) 
+# 
+# ```

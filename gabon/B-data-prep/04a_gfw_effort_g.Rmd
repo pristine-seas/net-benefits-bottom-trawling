@@ -1,5 +1,5 @@
 ---
-title: "Calculate AIS Effort - Gabon"
+title: "Calculate AIS effort - Gabon"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -16,16 +16,12 @@ editor_options:
 
 
 ```{r setup, include=FALSE, message=F, warning=F}
-library(tidyverse)
+# Script-specific package
 #devtools::install_github("GlobalFishingWatch/gfwr")
 library(gfwr)
 #library(fishwatchr)
-library(DBI)
-library(bigrquery)
-library(kableExtra)
-library(rnaturalearth)
-library(rnaturalearthdata)
 
+# Soruce helper script
 source(here::here("common.R"))
 ```
 
@@ -562,134 +558,6 @@ kable(compare_metrics,
 ```
 
 The EU Annual Economic Report doesn't specify the relative breakdown of the EU fleet by gear specification so I can't tell for sure how our fleet size compares. However, the average AIS fishing days per vessel is fairly close the EU average fishing days per vessel. 
-
-## By Country
-
-Compare our fleet size by country in 2018 to the data used to create the 2020 EU Annual Economic Report as well as numbers cited within the report. We defer the data used to create the report but when there are zero trawling vessels reported, we cross-reference with any specific numbers cited in the report.  
-
-Countries with zero trawlers in the data are: 
-
-**Finland**  
-
-From report: 52 trawlers  
-
-**Latvia** 
-
-From report: 51 pelagic trawlers 
-
-```{r fleet-size-by-country, message=F, warning=F}
-# Eu reference sheet for fleet size estimates (2018)
-eu_raw_2018 <- read_csv(file.path(emLab_project_dir, "data/01_raw/2020-12_STECF_20-06_EU_Fleet_Economic_and_Transversal_data_national_level.csv"))
-
-# reported fleets for gear types beam trawls (TBB) and demersal trawls (DTS) in 2018
-fleet_eu_report <- eu_raw_2018 %>% 
-  dplyr::filter(fishing_tech %in% c("DTS", "TBB") &
-                year == 2018 &
-                  variable_name == 'Number of vessels') %>% 
-  group_by(country_code, year) %>% 
-  summarize(n_vessels_reported = sum(value, na.rm=T)) %>% 
-  dplyr::select(flag = country_code, n_vessels_reported)
-
-# Manually update some missing countries using values from the report 
-fleet_eu_report <- fleet_eu_report %>% 
-  bind_rows(data.frame(flag = c('FIN', 'LVA'),
-                       n_vessels_reported = c(52,51)))
-
-# 2018 fleet size by flag in AIS
-fleet_by_flag <- ais_fleet_size %>% 
-  group_by(flag) %>% 
-  summarize(n_vessels_ais = n())
-
-# # From Eu report data or report where data was 0
-# fleet_eu_report <- data.frame(flag = fleet_by_flag$flag,
-#                               n_vessels_report = c(62, 14, 7, 251, 246,
-#                                                    255, 5, 52, 605, NA,
-#                                                    789, 221, 163, 220, 1255,
-#                                                    9, 51, 12, 310, NA,
-#                                                    72, 115, 11, 191))
-
-# Combine and compare 
-compare_by_flag <- fleet_by_flag %>% 
-  left_join(fleet_eu_report, by = 'flag') %>% 
-  dplyr::mutate(fraction_in_ais_report = n_vessels_ais / n_vessels_reported) 
-  # left_join(fleet_eurostat, by = "flag") %>% 
-  # dplyr::mutate(fraction_in_ais_eurostat = n_vessels_ais / n_vessels_eurostat)
-```
-
-```{r compare-fleet-by-country, message=F, warning=F, echo=F}
-kable(compare_by_flag,
-      col.names = c("Flag", "Number of Trawlers in AIS", "Number of Trawlers in EU Report", "Fraction of Report Trawlers in AIS"),
-      caption = "2018 Comparison. A comparison by country of the trawling fleet size found in the AIS data to the trawling fleets reported in the data underlying the EU Annual Economic Report. The percentage columns represent the percent of each country's trawling fleet captured in the AIS data. The EU Annual Economic report contains only demersal and beam trawls.",
-      format = 'html') %>% 
-  row_spec(0, bold = T) %>% 
-  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
-                                full_width = F) %>% 
-  kable_classic_2() 
-```
-
-These data may reflect an underestimate of fleet size in some cases. In particular for fleets where we appear to see more than 100% of the fleet in AIS, such as Spain, Estonia, Poland, Denmark, and the Netherlands. We are also missing data for Norway. We examine each of these in a little more detail using additional grey literature sources to try and refine our estimates of fleet size.
-
-### Spain
-
-According to a report on the Spanish fleet from the [Ministry of Agriculture, Fisheries, and Food](https://www.mapa.gob.es/es/pesca/temas/registro-flota/catalogo-flota-19-04-2021_tcm30-556538.pdf), the Spanish trawler fleet consists of 863 vessels (Table 3). 
-
-### Estonia
-
-According to the Estonian Ministry of Rural Affairs [Annual Report on the Fishing Fleet of Estonia](https://www.agri.ee/sites/default/files/content/kalandus/kalalaevastik-aastaaruanne-2018.pdf), Estonia's trawling fleet consisted of 26 vessels in 2018.  
-
-### Poland
-
-According to an EU [Country Profile on Poland](https://www.eumofa.eu/documents/20178/61322/Poland.pdf/25d9d07c-3611-4a78-9c14-ba4545b15a21), 16% of the Polish fishing fleet in 2018 were trawlers. There were a total of 827 vessels in the Polish fishing fleet in 2018, making approximately 132 of them trawlers.  
-
-### Denmark
-
-According to the [2018 Denmark Fleet Report](https://ec.europa.eu/oceans-and-fisheries/system/files/2019-09/2018-fleet-capacity-report-denmark_en.pdf), the Danish fleet consisted of 237 trawlers and 39 dredgers in 2018.  
-
-### Netherlands
-
-According to the [2018 Netherlands Fleet report](https://ec.europa.eu/oceans-and-fisheries/system/files/2020-09/2019-fleet-capacity-report-netherlands_en.pdf) (Table 14), the Dutch trawling fleet consisted of 323 vessels in 2018.  
-
-### Norway
-
-According to the complete 2018 report on Fishermen, Fishing Vessels, and Licenses (downloaded [here](https://www.fiskeridir.no/English/Fisheries/Statistics/Fishermen-fishing-vessels-and-licenses)), the Norwegian trawler fleet consists of 196 vessels (Table 22). 
-
-### Revised Estimates by Country
-
-```{r revised-by-country-estimates, message=F, warning=F}
-revised_by_flag <- fleet_by_flag %>% 
-  left_join(fleet_eu_report, by = "flag") %>% 
-  dplyr::rename(n_vessels = n_vessels_reported) %>% 
-  dplyr::mutate(n_vessels = case_when(flag == "ESP" ~ 863,
-                                      flag == "NOR" ~ 196,
-                                      flag == "EST" ~ 26,
-                                      flag == "NLD" ~ 323,
-                                      flag == "DNK" ~ 276,
-                                      flag == "POL" ~ 132,
-                                      TRUE ~ n_vessels)) %>% 
-  dplyr::mutate(fraction_in_ais = n_vessels_ais / n_vessels)
-
-# Save for reference
-write_csv(revised_by_flag, file.path(emLab_project_dir, "data", "02_processed", "effort", "fraction_in_ais_2018.csv"))
-```
-
-Adjusting for the above information, the revised percentage of fleets captured in AIS is shown in the Table below.  
-
-```{r revised-table, message=F, warning=F, echo=F}
-prop_ais_table <- kable(revised_by_flag,
-      col.names = c("Flag", "Number of Trawlers in AIS", "Number of Trawlers in Fleet", "Fraction of Trawlers in AIS"),
-      caption = "2018 Comparison. A comparison by country of the trawling fleet size found in the AIS data to the trawling fleets reported in a combination of grey literature. Most of the estimates are derived from the EU Annual Economic Report, but revised estimates are presented for Spain, Norway, Estonia, Netherlands, Denmark and Poland. The percentage columns represent the percent of each country's trawling fleet captured in the AIS data.",
-      format = 'html') %>% 
-  row_spec(0, bold = T) %>% 
-  kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
-                                full_width = F) %>% 
-  kable_classic_2() 
-
-prop_ais_table
-```
-
-```{r save-table, message=F, warning=F}
-save_kable(prop_ais_table,file.path(here::here(), "saved-plots/gfw-effort/prop_active_in_ais_table.png"),density=300,zoom=4)
-```
 
 # Effort Maps 
 
