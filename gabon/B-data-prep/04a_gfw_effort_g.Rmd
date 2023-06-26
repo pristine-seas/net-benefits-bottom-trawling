@@ -18,20 +18,26 @@ editor_options:
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific package
 #devtools::install_github("GlobalFishingWatch/gfwr")
-library(gfwr)
+#library(gfwr)
 #library(fishwatchr)
 
 # Soruce helper script
 source(here::here("common.R"))
+
+# Did our vessel list change and we need to requery postions? 
+new_vessel_list <- T
 ```
 
 # Get AIS positions
 
-Generate a table of AIS positions for all vessel-years where vessels are moving and the position has a nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. 
+We first need to generate a table of AIS positions for all vessel-years where vessels are moving and the position has a nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. 
 
 *Note - This query costs $5 or more to run, and therefore should be done sparingly*
 
-```{r sql-ais-positions, eval=F}
+```{r}
+if(new_vessel_list){
+
+# Note - this query costs a few $ to run, and therefore should be done sparingly
 sql_ais_positions <- "#StandardSQL
 
 WITH 
@@ -54,7 +60,7 @@ WITH
     SELECT 
       seg_id
     FROM 
-     `world-fishing-827.gfw_research.pipe_v20201001_segs`
+     `world-fishing-827.pipe_production_v20201001.research_segs`
     WHERE  good_seg
     AND positions > 10 
     AND NOT overlapping_and_short
@@ -78,13 +84,14 @@ WITH
         nnet_score,
         speed_knots,
         implied_speed_knots,
+        meters_to_prev as distance_from_prev_m,
         distance_from_shore_m,
         distance_from_port_m,
         elevation_m,
         regions
       FROM
-        `world-fishing-827.gfw_research.pipe_v20201001`
-      WHERE _partitiontime between '2013-01-01' and '2021-12-31'
+        `world-fishing-827.pipe_production_v20201001.research_messages`
+      WHERE _partitiontime between '2016-01-01' and '2021-12-31'
       AND speed_knots > 0 
       AND nnet_score IS NOT NULL
       AND seg_id IN (
@@ -100,22 +107,30 @@ WITH
   #########################
   
   SELECT * FROM ais_positions"
+
+# Output table
+position_table <- bq_table(project = bq_project,
+                           table = "gfw_ais_positions_2016_2021",
+                           dataset = "trawling_economics_gabon")
+
+# Run query and download results
+if(bq_table_exists(position_table)){
+  bq_table_delete(position_table)
+}else{
+  bq_table_create(position_table)
+}
+
+bq_project_query(bq_project, 
+                 query = sql_ais_positions,
+                 destination_table = position_table,
+                 use_legacy_sql = FALSE,
+                 allowLargeResults = TRUE)
+}
 ```
 
-```{r save-positions-to-bigquery, eval=F}
-options(scipen = 20)
+# Binned effort
 
-bq_project_query("emlab-gcp", 
-                 sql_ais_positions,
-                 destination_table = bq_table(project = "emlab-gcp",
-                                              table = "gfw_ais_positions_2013_2021",
-                                              dataset = "trawling_economics_gabon"),
-                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
-```
-# Binned Effort
-
-
-
+Let's also create a binned version which we can use for maps and such. 
 
 ```{r sql-binned-effort, eval=F}
 sql_effort <- "#StandardSQL

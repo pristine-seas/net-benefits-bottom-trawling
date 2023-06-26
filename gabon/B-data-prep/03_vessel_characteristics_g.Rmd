@@ -831,7 +831,7 @@ Penetration depths were estimated as part of Sala et al. (2021) using averages r
  - Beam trawls (BT) = 2.72 cm     
  - Towed dredges (TD) = 5.47 cm  
  
-```{r add-penetration-depth}
+```{r}
 add_penetration_depth <- add_net_width %>% 
   dplyr::mutate(p_depth_m = case_when(gear_group == 'OT' ~ 2.44/100,
                                       gear_group == 'BT' ~ 2.72/100,
@@ -840,32 +840,55 @@ add_penetration_depth <- add_net_width %>%
  
 This is the last of the vessel characteristics, save this file.
 
-```{r save-characteristics-by-vessel}
+```{r}
+# Save
 saveRDS(add_penetration_depth, 
         file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
+
+# Or load saved list
+characteristics_by_ssvid <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
 ```
 
-<!-- ## Finalize characteristics -->
+## Finalize characteristics
 
-<!-- To finalize vessel characteristics, join the `add_penetration_depth` back to the `vessel_ssvids_byyear.rds` to get all characteristics for all vessel-years.  -->
+It will be helpful for our queries to add the vessel characteristics back to the list of vessel-years so we can match these to the raw AIS and VMS data later on. 
 
-<!-- ```{r finalize-characteristics} -->
-<!-- vessels_byyear <- readRDS(file.path(emLab_gabon_project_dir, "data", "02_processed", "vessel_characteristics", "vessel_ssvids_byyear.rds")) -->
+```{r}
+# Load lists of vessel-years in the VMS and AIS data
+vms_vessels_by_year <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_names_by_year.rds"))
 
-<!-- characteristics_by_ssvid <- readRDS(file.path(emLab_gabon_project_dir, "data", "02_processed", "vessel_characteristics", "characteristics_by_ssvid.rds")) -->
+gfw_vessels_by_year <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
 
-<!-- # Join the characteristics to the vessel-years -->
-<!-- complete_vessel_characteristics <- vessels_byyear %>%  -->
-<!--   left_join(characteristics_by_ssvid, by = c("ssvid", "gear_group", "flag", "length_m", "tonnage_gt", "engine_kw")) %>%  -->
-<!--   dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m, avg_fishing_depth_m) -->
+# Join the characteristics to the VMS vessel-years
+vms_complete_vessel_characteristics <- vms_vessels_by_year %>%
+  left_join(characteristics_by_ssvid, by = c("shipname_n")) %>%
+  dplyr::select(ssvid, year, shipname, shipname_n, company, flag, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m)
 
-<!-- # Save  -->
-<!-- write_csv(complete_vessel_characteristics, file.path(emLab_gabon_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv")) -->
+# Save
+write_csv(vms_complete_vessel_characteristics, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_complete_vessel_characteristics_by_year.csv"))
 
-<!-- # Upload to BigQuery  -->
-<!-- options(scipen = 20) -->
-<!-- bq_table(project = "emlab-gcp", dataset = "trawling_economics", table = "complete_ais_vessel_characteristics_byyear") %>%  -->
-<!--   bq_table_upload(fields = complete_vessel_characteristics, values = complete_vessel_characteristics, -->
-<!--                   write_disposition = 'WRITE_TRUNCATE') -->
-<!-- ``` -->
+# Upload to Bigquery
+bq_table(project = bq_project, 
+         dataset = "trawling_economics_gabon", 
+         table = "vms_complete_vessel_characteristics_by_year") %>%
+  bq_table_upload(fields = vms_complete_vessel_characteristics, 
+                  values = vms_complete_vessel_characteristics,
+                  write_disposition = 'WRITE_TRUNCATE')
+
+# Join the characteristics to the AIS vessel-years
+ais_complete_vessel_characteristics <- gfw_vessels_by_year %>%
+  left_join(characteristics_by_ssvid, by = c("ssvid")) %>%
+  dplyr::select(ssvid, year, shipname_n, company, flag, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m)
+
+# Save
+write_csv(ais_complete_vessel_characteristics, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "ais_complete_vessel_characteristics_by_year.csv"))
+
+# Upload to Bigquery
+bq_table(project = bq_project, 
+         dataset = "trawling_economics_gabon", 
+         table = "ais_complete_vessel_characteristics_by_year") %>%
+  bq_table_upload(fields = ais_complete_vessel_characteristics, 
+                  values = ais_complete_vessel_characteristics,
+                  write_disposition = 'WRITE_TRUNCATE')
+```
 
