@@ -1,5 +1,5 @@
 ---
-title: "Total Costs"
+title: "Total costs - Gabon"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -14,27 +14,19 @@ editor_options:
   chunk_output_type: inline
 ---
 
-
 ```{r setup, include=FALSE, message=F, warning=F}
-library(tidyverse)
-library(missForest)
-library(kableExtra)
-library(ggrepel)
-library(bigrquery)
+# library(missForest)
+# library(kableExtra)
+# library(ggrepel)
 
 source(here::here("common.R"))
 
 # Read in fuel costs and labor costs 
-fuel_cost  <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2018usd.csv"))
-labor_cost <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2018usd.csv"))
+fuel_cost_ais  <- read_csv(file.path(gabon_project_dir, "data", "02_processed", "costs", "ais_fuel_costs_vessel_year_2021usd.csv"))
+labor_cost_ais <- read_csv(file.path(gabon_project_dir, "data", "02_processed", "costs", "ais_labor_costs_2021usd.csv"))
 
-# EU and Norway references for total costs
-eu_ref  <- read_csv(file.path(emLab_project_dir, "data/02_processed/eu_ref_2016_to_2019.csv"))
-nor_ref <- read_csv(file.path(emLab_project_dir, "data/02_processed/nor_ref_trawls_2016_2018.csv"))
-
-# ILO Labor estimates for comparison
-ilo_wages <- read_csv(file.path(emLab_project_dir, "data/01_raw/EAR_4HRL_SEX_OCU_CUR_NB_A.csv"))
-ilo_hrs_worked <- read_csv(file.path(emLab_project_dir, "data/01_raw/HOW_XEES_SEX_ECO_NB_A.csv"))
+fuel_cost_vms  <- read_csv(file.path(gabon_project_dir, "data/02_processed/costs/fuel_costs_vessel_year_2018usd.csv"))
+labor_cost_vms <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2018usd.csv"))
 ```
 
 # Combine Fuel and Labor Costs
@@ -80,7 +72,6 @@ kable(cost_summary,
 
 # Fraction of Total Costs
 
-*1.20.22 - updated years for the study are only 2016-2018 so we filter the final data set to only include these years*  
 ## EU Total Costs
 
 All costs from the EU Annual Economic Report including: energy costs, other variable costs, other non-variable costs, crew wages, unpaid labor costs, repair & maintenance costs, and rights costs (value of quota and other fishing rights)
@@ -107,7 +98,6 @@ nor_fraction_total_costs <- nor_ref %>%
   dplyr::select(flag, year, fraction_fuel_and_labor)
 ```
 
-
 ## Combine
 
 ```{r combine-fraction-of-total-cost, message=F, warning=F}
@@ -123,176 +113,177 @@ frac_total_cost_na <- frac_total_costs %>%
   dplyr::filter(is.na(fraction_total_cost)) #Gapfill 6.4% of observations (998)
 ```
 
-## Gapfill 
+<!-- ## Gapfill  -->
 
-### Method 1
+<!-- ### Method 1 -->
 
-Gapfilling takes the same process as method 1 for labor costs and uses the following ranked system:  
+<!-- Gapfilling takes the same process as method 1 for labor costs and uses the following ranked system:   -->
 
- 1. Fill with the fraction of total cost by flag, year, and length class (an in country average by year and length)     
- 2. Fill with the fraction of total cost by year, length class, and gear group (an EU average by year, length, and gear group)  
- 3. Fill with the fraction of total cost by year and length class (an EU average by year and length class)  
- 4. Fill with the fraction of total cost by length class and gear (an EU average by length class and gear)  
- 5. Fill with the fraction of total cost by length class (an EU average by length class)   
+<!--  1. Fill with the fraction of total cost by flag, year, and length class (an in country average by year and length)      -->
+<!--  2. Fill with the fraction of total cost by year, length class, and gear group (an EU average by year, length, and gear group)   -->
+<!--  3. Fill with the fraction of total cost by year and length class (an EU average by year and length class)   -->
+<!--  4. Fill with the fraction of total cost by length class and gear (an EU average by length class and gear)   -->
+<!--  5. Fill with the fraction of total cost by length class (an EU average by length class)    -->
 
-```{r gapfill-fraction-ranked, message=F, warning=F}
-# Estimate some different averages for gap filling 
-# First order by flag-year-length class (regardless of gear group)
-fraction_costs_1st <- frac_total_costs %>% 
-  dplyr::filter(!is.na(fraction_total_cost)) %>% 
-  group_by(flag, year, length_class) %>% 
-  dplyr::summarize(avg_fraction_1st = mean(fraction_total_cost))
-  
-# Second order by year-length class-gear group (an EU average by year, length and gear)
-fraction_costs_2nd <- frac_total_costs %>% 
-  dplyr::filter(!is.na(fraction_total_cost)) %>% 
-  group_by(year, length_class, gear_group) %>% 
-  dplyr::summarize(avg_fraction_2nd = mean(fraction_total_cost))
-  
-# Third order by year-length class (an EU average by year, length class)
-fraction_costs_3rd <- frac_total_costs %>% 
-  dplyr::filter(!is.na(fraction_total_cost)) %>% 
-  group_by(year, length_class) %>% 
-  dplyr::summarize(avg_fraction_3rd = mean(fraction_total_cost))
+<!-- ```{r gapfill-fraction-ranked, message=F, warning=F} -->
+<!-- # Estimate some different averages for gap filling  -->
+<!-- # First order by flag-year-length class (regardless of gear group) -->
+<!-- fraction_costs_1st <- frac_total_costs %>%  -->
+<!--   dplyr::filter(!is.na(fraction_total_cost)) %>%  -->
+<!--   group_by(flag, year, length_class) %>%  -->
+<!--   dplyr::summarize(avg_fraction_1st = mean(fraction_total_cost)) -->
 
-# Fourth order by gear-length class (EU average by gear & length class)
-fraction_costs_4th <- frac_total_costs %>% 
-  dplyr::filter(!is.na(fraction_total_cost)) %>% 
-  group_by(length_class, gear_group) %>% 
-  dplyr::summarize(avg_fraction_4th = mean(fraction_total_cost))
+<!-- # Second order by year-length class-gear group (an EU average by year, length and gear) -->
+<!-- fraction_costs_2nd <- frac_total_costs %>%  -->
+<!--   dplyr::filter(!is.na(fraction_total_cost)) %>%  -->
+<!--   group_by(year, length_class, gear_group) %>%  -->
+<!--   dplyr::summarize(avg_fraction_2nd = mean(fraction_total_cost)) -->
 
-# Lastly gapfill by length class (EU average by length class)
-fraction_costs_5th <- frac_total_costs %>% 
-  dplyr::filter(!is.na(fraction_total_cost)) %>% 
-  group_by(length_class) %>% 
-  dplyr::summarize(avg_fraction_5th = mean(fraction_total_cost))
+<!-- # Third order by year-length class (an EU average by year, length class) -->
+<!-- fraction_costs_3rd <- frac_total_costs %>%  -->
+<!--   dplyr::filter(!is.na(fraction_total_cost)) %>%  -->
+<!--   group_by(year, length_class) %>%  -->
+<!--   dplyr::summarize(avg_fraction_3rd = mean(fraction_total_cost)) -->
 
-# Gap fill labor costs 
-gapfill_nas <- frac_total_cost_na %>% 
-  left_join(fraction_costs_1st, by = c("flag", "year", "length_class")) %>% 
-  left_join(fraction_costs_2nd, by = c("year", "length_class", "gear_group")) %>% 
-  left_join(fraction_costs_3rd, by = c("year", "length_class")) %>% 
-  left_join(fraction_costs_4th, by = c("length_class", "gear_group")) %>% 
-  left_join(fraction_costs_5th, by = "length_class") %>% 
-  # First fill in labor cost per day with 1st option
-  dplyr::mutate(fraction_total_cost_gf = avg_fraction_1st) %>% 
-  # Conditionally fill in with other options
-  dplyr::mutate(fraction_total_cost_gf = case_when(is.na(fraction_total_cost_gf) & !is.na(avg_fraction_2nd) ~ avg_fraction_2nd,
-                                               is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) &
-                                                 !is.na(avg_fraction_3rd) ~ avg_fraction_3rd,
-                                               is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) & 
-                                                 is.na(avg_fraction_3rd) & !is.na(avg_fraction_4th) ~ avg_fraction_4th, 
-                                               is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) & 
-                                                 is.na(avg_fraction_3rd) & is.na(avg_fraction_4th) &
-                                                 !is.na(avg_fraction_5th) ~ avg_fraction_5th,
-                                               TRUE ~ fraction_total_cost_gf)) %>% 
-  dplyr::select(ssvid, year, flag, length_class, fraction_total_cost_gf)
+<!-- # Fourth order by gear-length class (EU average by gear & length class) -->
+<!-- fraction_costs_4th <- frac_total_costs %>%  -->
+<!--   dplyr::filter(!is.na(fraction_total_cost)) %>%  -->
+<!--   group_by(length_class, gear_group) %>%  -->
+<!--   dplyr::summarize(avg_fraction_4th = mean(fraction_total_cost)) -->
 
-# Add back into the full dataframe 
-frac_total_cost_gapfill_ranked <- frac_total_costs %>% 
-  left_join(gapfill_nas) %>% 
-  dplyr::mutate(gapfilled_frac_tc = if_else(is.na(fraction_total_cost), "Yes", "No"),
-                fraction_total_cost = if_else(is.na(fraction_total_cost), fraction_total_cost_gf, fraction_total_cost)) %>% 
-  dplyr::select(-fraction_total_cost_gf)
-```
+<!-- # Lastly gapfill by length class (EU average by length class) -->
+<!-- fraction_costs_5th <- frac_total_costs %>%  -->
+<!--   dplyr::filter(!is.na(fraction_total_cost)) %>%  -->
+<!--   group_by(length_class) %>%  -->
+<!--   dplyr::summarize(avg_fraction_5th = mean(fraction_total_cost)) -->
 
-```{r save-gf-method-1, message=F, warning=F}
-write_rds(frac_total_cost_gapfill_ranked, file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_ranked.rds"))
-```
+<!-- # Gap fill labor costs  -->
+<!-- gapfill_nas <- frac_total_cost_na %>%  -->
+<!--   left_join(fraction_costs_1st, by = c("flag", "year", "length_class")) %>%  -->
+<!--   left_join(fraction_costs_2nd, by = c("year", "length_class", "gear_group")) %>%  -->
+<!--   left_join(fraction_costs_3rd, by = c("year", "length_class")) %>%  -->
+<!--   left_join(fraction_costs_4th, by = c("length_class", "gear_group")) %>%  -->
+<!--   left_join(fraction_costs_5th, by = "length_class") %>%  -->
+<!--   # First fill in labor cost per day with 1st option -->
+<!--   dplyr::mutate(fraction_total_cost_gf = avg_fraction_1st) %>%  -->
+<!--   # Conditionally fill in with other options -->
+<!--   dplyr::mutate(fraction_total_cost_gf = case_when(is.na(fraction_total_cost_gf) & !is.na(avg_fraction_2nd) ~ avg_fraction_2nd, -->
+<!--                                                is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) & -->
+<!--                                                  !is.na(avg_fraction_3rd) ~ avg_fraction_3rd, -->
+<!--                                                is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) &  -->
+<!--                                                  is.na(avg_fraction_3rd) & !is.na(avg_fraction_4th) ~ avg_fraction_4th,  -->
+<!--                                                is.na(fraction_total_cost_gf) & is.na(avg_fraction_2nd) &  -->
+<!--                                                  is.na(avg_fraction_3rd) & is.na(avg_fraction_4th) & -->
+<!--                                                  !is.na(avg_fraction_5th) ~ avg_fraction_5th, -->
+<!--                                                TRUE ~ fraction_total_cost_gf)) %>%  -->
+<!--   dplyr::select(ssvid, year, flag, length_class, fraction_total_cost_gf) -->
 
-### Method 2
+<!-- # Add back into the full dataframe  -->
+<!-- frac_total_cost_gapfill_ranked <- frac_total_costs %>%  -->
+<!--   left_join(gapfill_nas) %>%  -->
+<!--   dplyr::mutate(gapfilled_frac_tc = if_else(is.na(fraction_total_cost), "Yes", "No"), -->
+<!--                 fraction_total_cost = if_else(is.na(fraction_total_cost), fraction_total_cost_gf, fraction_total_cost)) %>%  -->
+<!--   dplyr::select(-fraction_total_cost_gf) -->
+<!-- ``` -->
 
-Similar to labor costs we test a second method of gapfilling using the `missForest` package to impute missing values using a random forest trained on the observed values of the data matrix to predict the missing values.
+<!-- ```{r save-gf-method-1, message=F, warning=F} -->
+<!-- write_rds(frac_total_cost_gapfill_ranked, file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_ranked.rds")) -->
+<!-- ``` -->
 
-```{r gapfill-fraction-rf, message=F, warning=F}
-frac_total_cost_for_rf <- frac_total_costs %>% 
-  # Gapfill only based on flag, year, gear group, and length class
-  dplyr::select(flag, year, gear_group, length_class, fraction_total_cost) %>% 
-  dplyr::mutate_at(vars(flag, gear_group, length_class), funs(factor(.)))
+<!-- ### Method 2 -->
 
-set.seed(102)
-# Generate imputed data for labor cost per day 
-imputed_frac_tc <- missForest(as.data.frame(frac_total_cost_for_rf))
+<!-- Similar to labor costs we test a second method of gapfilling using the `missForest` package to impute missing values using a random forest trained on the observed values of the data matrix to predict the missing values. -->
 
-frac_tc_gf <- imputed_frac_tc$ximp %>% 
-  dplyr::rename(fraction_total_cost_gf = fraction_total_cost) %>% 
-  .$fraction_total_cost_gf
+<!-- ```{r gapfill-fraction-rf, message=F, warning=F} -->
+<!-- frac_total_cost_for_rf <- frac_total_costs %>%  -->
+<!--   # Gapfill only based on flag, year, gear group, and length class -->
+<!--   dplyr::select(flag, year, gear_group, length_class, fraction_total_cost) %>%  -->
+<!--   dplyr::mutate_at(vars(flag, gear_group, length_class), funs(factor(.))) -->
 
-# Check out of box error 
-rf_error <- imputed_frac_tc$OOBerror # basically 0%
+<!-- set.seed(102) -->
+<!-- # Generate imputed data for labor cost per day  -->
+<!-- imputed_frac_tc <- missForest(as.data.frame(frac_total_cost_for_rf)) -->
 
-# Complete data 
-frac_total_cost_gapfill_rf <- frac_total_costs %>% 
-  dplyr::mutate(gapfilled_frac_tc = if_else(is.na(fraction_total_cost), "Yes", "No")) %>% 
-  bind_cols(frac_tc_gf) %>% 
-  dplyr::rename(fraction_total_cost_gf = ...37) %>% 
-  dplyr::mutate(fraction_total_cost = if_else(is.na(fraction_total_cost), fraction_total_cost_gf, fraction_total_cost)) %>% 
-  dplyr::select(-fraction_total_cost_gf)
-```
+<!-- frac_tc_gf <- imputed_frac_tc$ximp %>%  -->
+<!--   dplyr::rename(fraction_total_cost_gf = fraction_total_cost) %>%  -->
+<!--   .$fraction_total_cost_gf -->
 
-```{r save-gf-method-2, message=F, warning=F}
-write_rds(frac_total_cost_gapfill_rf, file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_rf.rds"))
-```
+<!-- # Check out of box error  -->
+<!-- rf_error <- imputed_frac_tc$OOBerror # basically 0% -->
 
+<!-- # Complete data  -->
+<!-- frac_total_cost_gapfill_rf <- frac_total_costs %>%  -->
+<!--   dplyr::mutate(gapfilled_frac_tc = if_else(is.na(fraction_total_cost), "Yes", "No")) %>%  -->
+<!--   bind_cols(frac_tc_gf) %>%  -->
+<!--   dplyr::rename(fraction_total_cost_gf = ...37) %>%  -->
+<!--   dplyr::mutate(fraction_total_cost = if_else(is.na(fraction_total_cost), fraction_total_cost_gf, fraction_total_cost)) %>%  -->
+<!--   dplyr::select(-fraction_total_cost_gf) -->
+<!-- ``` -->
 
-### Combine Results 
-
-Combine the results of both gapfilling methods to compare
-
-```{r combine-gf-total-costs, message=F, warning=F}
-tc_gapfill_rank <- readRDS(file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_ranked.rds"))
-tc_gapfill_rf   <- readRDS(file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_rf.rds"))
+<!-- ```{r save-gf-method-2, message=F, warning=F} -->
+<!-- write_rds(frac_total_cost_gapfill_rf, file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_rf.rds")) -->
+<!-- ``` -->
 
 
-# Combine results of both methods
-frac_total_cost_gf <- tc_gapfill_rank %>% 
-  dplyr::rename(fraction_total_cost_ranked = fraction_total_cost) %>% 
-  left_join(tc_gapfill_rf) %>% 
-  dplyr::rename(fraction_total_cost_rf = fraction_total_cost) 
+<!-- ### Combine Results  -->
 
-# Fraction of total cost by flag and year for both methods 
-frac_tc_year_flag <- frac_total_cost_gf %>% 
-  group_by(flag, year) %>% 
-  summarize(avg_frac_ranked = mean(fraction_total_cost_ranked),
-            avg_frac_rf = mean(fraction_total_cost_rf))
+<!-- Combine the results of both gapfilling methods to compare -->
 
-# Graph comparison
-frac_by_flag_plot <- ggplot() + 
-  geom_point(data = frac_tc_year_flag, aes(x=year, y=avg_frac_ranked),
-             color = 'midnightblue',
-             alpha = 0.6) + 
-  geom_line(data = frac_tc_year_flag, aes(x=year, y=avg_frac_ranked, id=flag),
-            color = 'midnightblue',
-            alpha = 0.6) + 
-  geom_point(data = frac_tc_year_flag, aes(x=year, y=avg_frac_rf),
-             color = 'red',
-             alpha = 0.6) + 
-  geom_line(data = frac_tc_year_flag, aes(x=year, y=avg_frac_rf, id=flag),
-            color = 'red',
-            alpha = 0.6) + 
-  facet_wrap(~flag) + 
-  scale_y_continuous(expand = c(0,0),
-                     limits = c(0,1),
-                     breaks = seq(0.25,1,by=0.25)) + 
-  scale_x_continuous(expand = c(0.03,0.03),
-                     breaks = c(2016,2017,2018)) + 
-  labs(x = "Year",
-       y = "Fraction of Total Cost",
-       title = "Fuel and Labor as a Fraction of Total Cost by Flag and Year",
-       subtitle = "Blue = Ranked gapfilling, Red = RF gapfilling") + 
-  theme_bw()
-```
+<!-- ```{r combine-gf-total-costs, message=F, warning=F} -->
+<!-- tc_gapfill_rank <- readRDS(file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_ranked.rds")) -->
+<!-- tc_gapfill_rf   <- readRDS(file.path(emLab_project_dir, "data/02_processed/costs/fraction_total_cost_gapfill_rf.rds")) -->
 
-```{r save-fraction-plot, message=F, warning=F}
-ggsave(frac_by_flag_plot,
-       file = file.path(here::here(), "/saved-plots/cost-comparisons/frac_tc_ranked_vs_frac_tc_rf_by_flag_year.png"),
-       width = 15,
-       height = 8)
-```
+
+<!-- # Combine results of both methods -->
+<!-- frac_total_cost_gf <- tc_gapfill_rank %>%  -->
+<!--   dplyr::rename(fraction_total_cost_ranked = fraction_total_cost) %>%  -->
+<!--   left_join(tc_gapfill_rf) %>%  -->
+<!--   dplyr::rename(fraction_total_cost_rf = fraction_total_cost)  -->
+
+<!-- # Fraction of total cost by flag and year for both methods  -->
+<!-- frac_tc_year_flag <- frac_total_cost_gf %>%  -->
+<!--   group_by(flag, year) %>%  -->
+<!--   summarize(avg_frac_ranked = mean(fraction_total_cost_ranked), -->
+<!--             avg_frac_rf = mean(fraction_total_cost_rf)) -->
+
+<!-- # Graph comparison -->
+<!-- frac_by_flag_plot <- ggplot() +  -->
+<!--   geom_point(data = frac_tc_year_flag, aes(x=year, y=avg_frac_ranked), -->
+<!--              color = 'midnightblue', -->
+<!--              alpha = 0.6) +  -->
+<!--   geom_line(data = frac_tc_year_flag, aes(x=year, y=avg_frac_ranked, id=flag), -->
+<!--             color = 'midnightblue', -->
+<!--             alpha = 0.6) +  -->
+<!--   geom_point(data = frac_tc_year_flag, aes(x=year, y=avg_frac_rf), -->
+<!--              color = 'red', -->
+<!--              alpha = 0.6) +  -->
+<!--   geom_line(data = frac_tc_year_flag, aes(x=year, y=avg_frac_rf, id=flag), -->
+<!--             color = 'red', -->
+<!--             alpha = 0.6) +  -->
+<!--   facet_wrap(~flag) +  -->
+<!--   scale_y_continuous(expand = c(0,0), -->
+<!--                      limits = c(0,1), -->
+<!--                      breaks = seq(0.25,1,by=0.25)) +  -->
+<!--   scale_x_continuous(expand = c(0.03,0.03), -->
+<!--                      breaks = c(2016,2017,2018)) +  -->
+<!--   labs(x = "Year", -->
+<!--        y = "Fraction of Total Cost", -->
+<!--        title = "Fuel and Labor as a Fraction of Total Cost by Flag and Year", -->
+<!--        subtitle = "Blue = Ranked gapfilling, Red = RF gapfilling") +  -->
+<!--   theme_bw() -->
+<!-- ``` -->
+
+<!-- ```{r save-fraction-plot, message=F, warning=F} -->
+<!-- ggsave(frac_by_flag_plot, -->
+<!--        file = file.path(here::here(), "/saved-plots/cost-comparisons/frac_tc_ranked_vs_frac_tc_rf_by_flag_year.png"), -->
+<!--        width = 15, -->
+<!--        height = 8) -->
+<!-- ``` -->
 
 ### Examine Low Results
 
 The fraction of total cost for Great Britain and Denmark seem low - what expenses dominate the total costs for these countries?  
+
 ```{r total-cost-uk-denmark, message=F, warning=F}
 # Find the fraction of total cost from different cost categories 
 uk_costs <- eu_ref %>% 
@@ -386,7 +377,6 @@ frac_total_cost_gf_updated <- frac_total_cost_gf %>%
                 fraction_total_cost_rf = if_else(!is.na(updated_fraction_total_cost), updated_fraction_total_cost, fraction_total_cost_rf)) %>% 
   dplyr::select(-updated_fraction_total_cost)
 ```
-
 
 ## Calculate Total Costs
 
@@ -969,7 +959,6 @@ europe_costs <- apportioned_costs %>%
 # Save output
 write_csv(europe_costs, file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_tc_europe_2018usd.csv"))
 ```
-
 
 # Flag-Year Total Costs
 
