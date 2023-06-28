@@ -145,7 +145,7 @@ revenue_year_species_out <- revenue_year_species %>%
 Bring all revenue for each year to 2021 USD. Inflation rates are based on the CPI using the formula $CPI_{2021}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://www.bls.gov/cpi/data.htm). 
 
 ```{r}
-# Convert to 2018 USD
+# Convert to 2021 USD
 revenue_year_2021_usd <- revenue_year_out %>% 
   left_join(rates, by = "year") %>% 
   dplyr::mutate(revenue_usd_low = revenue_usd_low * infl_rate,
@@ -189,19 +189,22 @@ rev_year_species_graph <- revenue_year_species_2021_usd %>%
   mutate(rev_low_mil = revenue_usd_low / 1000000,
          rev_high_mil = revenue_usd_high / 1000000) %>% 
   ggplot() + 
-  geom_errorbar(aes(x = year, ymin = rev_low_mil, ymax = rev_high_mil, color = species_group), width = 0.2) +
+  geom_errorbar(aes(x = year, ymin = rev_low_mil, ymax = rev_high_mil, color = fct_rev(species_group)), width = 0.2) +
   labs(x = 'Year',
        y = 'Revenue (million USD)',
-       title = "Annual Revenue",
+       title = "Annual revenue from the Gabonese trawl fishery (2010 - 2021)",
        color = "Species Group") + 
   theme_basic_html()
 
 # Save
 save_plots(rev_year_species_graph,
-           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "revenue_by_year_species.png"))
+           file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "revenue_by_year_species.png"),
+           width_in = 5.5,
+           height_in = 3.5)
 
 rev_year_species_graph
 ```
+
 <!-- # Compare Revenues -->
 
 <!-- Compare the SAU revenue by flag and year to the total revenue from the EU Annual Economic Report and the Profitability of Norweigan Fishing Fleets Report.     -->

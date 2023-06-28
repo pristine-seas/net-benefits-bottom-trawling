@@ -127,7 +127,7 @@ eez_sf <- st_read(file.path(emLab_data_dir, "marine-regions-eez-v11", "World_EEZ
 gabon_eez_sf <- eez_sf %>%
   dplyr::filter(eez_ter1_name == "Gabon")
 
-gabon_eez_layer <- geom_sf(data = gabon_eez_sf, aes(group = admin), color = "black", fill = NA, size = 0.1)
+gabon_eez_layer <- geom_sf(data = gabon_eez_sf, aes(group = mrgid), color = "black", fill = NA, size = 0.1)
 
 # Basic mapping theme
 theme_basic_map <- function(base_size = 12, base_family = "") {
