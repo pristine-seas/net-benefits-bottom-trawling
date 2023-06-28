@@ -34,24 +34,6 @@ gabon_labor_costs <- data.frame(year = 2010:2021,
 
 # Average income/consumption per day (2017) from Our World in Data is $12.34
 # Alternatively, we could use the median which is $9.67
-
-# And inflation information to adjust to 2021 USD
-ref_cpi <- 271.0
-
-# inflation rates 2010-2021
-rates <- data.frame(year = c(2010:2021),
-                    infl_rate = c(ref_cpi/218.1, 
-                                  ref_cpi/224.9, 
-                                  ref_cpi/229.6, 
-                                  ref_cpi/233.0, 
-                                  ref_cpi/236.7, 
-                                  ref_cpi/237.0, 
-                                  ref_cpi/240.0, 
-                                  ref_cpi/245.1, 
-                                  ref_cpi/251.1, 
-                                  ref_cpi/255.7, 
-                                  ref_cpi/258.8, 
-                                  ref_cpi/271.0))
 ```
 
 # Vessel-Level Labor Costs

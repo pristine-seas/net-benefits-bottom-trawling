@@ -354,3 +354,37 @@ total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "v
   
 }
 ```
+
+# Summarize
+
+## Effort maps by year
+
+```{r}
+sql_binned_effort <- "
+SELECT
+  company,
+  year,
+  lat_bin,
+  lon_bin,
+  SUM(fishing_hours) as fishing_hours,
+  SUM(fishing_effort_kwh) as fishing_kwh,
+  SUM(swept_area_m2) as swept_area_m2
+FROM
+  `emlab-gcp.trawling_economics_gabon.vms_binned_effort_by_shipname`
+GROUP BY
+  1,2,3,4"
+
+company_effort_binned <- bq_project_query(bq_project,
+                                          sql_binned_effort) %>%
+  bq_table_download(n_max = Inf)
+```
+```{r}
+test <- company_effort_binned %>%
+  dplyr::filter(fishing_hours > 0) %>%
+  ggplot()+
+  geom_raster(aes(x = lon_bin, y = lat_bin, fill = fishing_hours))+
+  #map_layer+
+  facet_wrap(~year)+
+  scale_fill_viridis_c()
+```
+

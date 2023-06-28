@@ -504,3 +504,48 @@ total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "v
   
 }
 ```
+
+# Summarize
+
+## Effort maps by year
+
+```{r}
+sql_binned_effort <- "
+SELECT
+  company,
+  year,
+  lat_bin,
+  lon_bin,
+  SUM(fishing_hours) as fishing_hours,
+  SUM(fishing_effort_kwh) as fishing_kwh,
+  SUM(swept_area_m2) as swept_area_m2
+FROM
+  `emlab-gcp.trawling_economics_gabon.gfw_binned_effort_by_ssvid`
+GROUP BY
+  1,2,3,4"
+
+company_effort_binned <- bq_project_query(bq_project,
+                                          sql_binned_effort) %>%
+  bq_table_download(n_max = Inf)
+```
+
+```{r}
+binned_effort_map <- company_effort_binned %>%
+  dplyr::filter(fishing_hours > 0) %>%
+  dplyr::filter(year > 2019) %>%
+  group_by(year, lat_bin, lon_bin) %>%
+  summarize(fishing_hours = sum(fishing_hours, na.rm = T)) %>%
+  ggplot()+
+  geom_raster(aes(x = lon_bin, y = lat_bin, fill = fishing_hours))+
+  map_layer+
+  gabon_eez_layer+
+  facet_wrap(~year)+
+  scale_fill_gradientn(colors = colorRamps::matlab.like(10))+
+  theme_basic_map()+
+  coord_sf(xlim = c(7, 11), ylim = c(-6.1, 1))
+
+save_plots(binned_effort_map,
+           file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "gfw_fishing_effort_hours_maps.png"))
+
+binned_effort_map
+```

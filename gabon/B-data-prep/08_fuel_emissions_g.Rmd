@@ -15,12 +15,16 @@ editor_options:
 ---
 
 ```{r setup, include=FALSE, message=F, warning=F}
-library(tidyverse)
+# Script-specific packages
 
+# Load helper script
 source(here::here("common.R"))
 
+# Vessel list
+# vessel_list <- read_rds(file.path(emLab_project_dir, ""))
+
 # Total Costs 
-total_costs <- read_csv(file.path(emLab_project_dir, "data/02_processed/costs/vessel_year_costs_2018usd.csv"))
+total_costs <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
 ```
 
 

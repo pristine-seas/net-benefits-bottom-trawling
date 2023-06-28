@@ -23,69 +23,131 @@ editor_options:
 source(here::here("common.R"))
 
 # Load files we need
-ais_eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
+# ais_eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
 
 ais_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_total_effort_ssvid_by_year.rds"))
 
-vms_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds"))
+vms_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds")) %>%
+  mutate(year = as.numeric(year))
 
-vessel_characteristics <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
+vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_list_2016_2021.rds"))
 ```
 
-# Vessel totals
+# Vessel-year totals
+
+First let's summarize by vessel-years...
 
 ```{r}
-# Summarize AIS
-ais_vessel_totals <- ais_total_effort %>%
-  group_by(ssvid, shipname_n) %>%
-  summarize(n_years_effort = n_distinct(year),
-            total_active_days = sum(total_active_days, na.rm = T),
-            total_active_hours = sum(total_active_hours, na.rm = T),
-            total_fishing_days = sum(total_fishing_days, na.rm = T),
-            total_fishing_hours = sum(total_fishing_hours, na.rm = T),
-            total_fishing_kwh = sum(total_fishing_kwh, na.rm = T),
-            total_distance_fished_nm = sum(total_distance_fished_nm),
-            total_swept_area_m2 = sum(total_swept_area_m2)) %>%
-  ungroup()
-
-# Summarize VMS
-vms_vessel_totals <- vms_total_effort %>%
-  group_by(shipname_n) %>%
-  summarize(n_years_effort = n_distinct(year),
-            total_active_days = sum(total_active_days, na.rm = T),
-            total_active_hours = sum(total_active_hours, na.rm = T),
-            total_fishing_days = sum(total_fishing_days, na.rm = T),
-            total_fishing_hours = sum(total_fishing_hours, na.rm = T),
-            total_fishing_kwh = sum(total_fishing_kwh, na.rm = T),
-            total_distance_fished_nm = sum(total_distance_fished_nm),
-            total_swept_area_m2 = sum(total_swept_area_m2)) %>%
-  ungroup()
-
-# Combine
-vessel_totals <- ais_vessel_totals %>%
-  bind_rows(vms_vessel_totals) %>%
+# Get totals by vessel-year
+vessel_year_totals <- ais_total_effort %>%
+  bind_rows(vms_total_effort) %>%
   mutate(ssvid = case_when(shipname_n == "RENOVATION2" ~ "211347002",
                            T ~ ssvid)) %>%
-  mutate(avg_active_days = total_active_days/n_years_effort,
-         avg_active_hours = total_active_hours/n_years_effort,
-         avg_fishing_days = total_fishing_days/n_years_effort,
-         avg_fishing_hours = total_fishing_hours/n_years_effort,
-         avg_fishing_kwh = total_fishing_kwh/n_years_effort,
-         avg_distance_fished_nm = total_distance_fished_nm/n_years_effort,
-         avg_swept_area_m2 = total_swept_area_m2/n_years_effort)
+  left_join(vessel_list %>% rename(ssvid = mmsi), by = c("ssvid", "shipname_n", "company", "flag")) %>%
+  dplyr::select(ssvid, shipname_n, year, company, type, flag, length_m, width_m, tonnage_gt, engine_power_kw, total_active_days, total_active_hours, total_fishing_days, total_fishing_hours, total_fishing_kwh, total_distance_fished_nm, total_swept_area_m2) %>%
+  rename_at(vars(contains("total")), ~ str_replace(., "total_", "")) %>%
+  arrange(shipname_n, year)
+
+# Save
+saveRDS(vessel_year_totals, 
+        file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_fishing_effort_by_vessel_year.rds"))
 ```
 
-Now let's join back to our vessel characteristics table
+## Summarize
 
 ```{r}
-# Add
-vessel_characteristics_effort <- vessel_characteristics %>%
-  left_join(vessel_totals, by = c("ssvid", "shipname_n"))
-  
-# Save
-saveRDS(vessel_characteristics_effort, 
-        file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid_effort.rds"))
+effort_by_type_dat <- vessel_year_totals %>%
+  group_by(year, type) %>%
+  summarize_at(vars(contains("active"), contains("fishing")), ~sum(., na.rm = T)) %>%
+  gather("effort_type", "effort", 3:7) %>%
+  mutate(measure = case_when(effort_type %in% c("active_days", "fishing_days") ~ "days",
+                             effort_type %in% c("active_hours", "fishing_hours") ~ "hours",
+                             effort_type %in% c("fishing_kwh") ~ "kwh"),
+         effort_cat = map(effort_type, function(x) str_split_1(x, "_")[1])) 
+
+effort_by_type_plot <- effort_by_type_dat %>%
+  dplyr::filter(effort_cat == "fishing") %>%
+  ggplot()+
+  aes(x = year, y = effort, fill = type)+
+  geom_bar(stat = "identity") +
+  facet_grid(rows = vars(measure), cols = vars(type), scales = "free_y")+
+  theme_basic_html()
+
+save_plots(effort_by_type_plot,
+           file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "effort_by_type_timeseries_plot.png"),
+           width_in = 7.5,
+           height_in = 6)
+
+effort_by_type_plot
 ```
+
+```{r}
+effort_by_company_dat <- vessel_year_totals %>%
+  group_by(year, company, type) %>%
+  summarize_at(vars(contains("active"), contains("fishing")), ~sum(., na.rm = T)) %>%
+  ungroup() %>%
+  complete(company, year) %>%
+  fill(type) %>%
+  #mutate_at(vars(contains("active"), contains("fishing")), ~ifelse(is.na(.), 0, .)) %>%
+  gather("effort_type", "effort", 4:8) %>%
+  mutate(measure = case_when(effort_type %in% c("active_days", "fishing_days") ~ "days",
+                             effort_type %in% c("active_hours", "fishing_hours") ~ "hours",
+                             effort_type %in% c("fishing_kwh") ~ "kwh"),
+         effort_cat = map(effort_type, function(x) str_split_1(x, "_")[1])) 
+
+effort_by_company_plot <- effort_by_company_dat %>%
+  dplyr::filter(effort_cat == "fishing") %>%
+  ggplot()+
+  aes(x = year, y = effort, fill = type)+
+  geom_bar(stat = "identity") +
+  facet_grid(rows = vars(measure), cols = vars(company), scales = "free_y")+
+  theme_basic_html()
+
+save_plots(effort_by_company_plot,
+           file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "effort_by_company_timeseries_plot.png"),
+           width_in = 7.5,
+           height_in = 6)
+
+effort_by_company_plot
+```
+
+<!-- # Year totals -->
+
+<!-- Now let's summarize by year...  -->
+
+<!-- ```{r} -->
+<!-- # Annual summary -->
+
+
+<!-- # Combine -->
+<!-- vessel_totals <- ais_vessel_totals %>% -->
+<!--   bind_rows(vms_vessel_totals) %>% -->
+<!--   mutate(ssvid = case_when(shipname_n == "RENOVATION2" ~ "211347002", -->
+<!--                            T ~ ssvid)) %>% -->
+<!--   mutate(avg_active_days = total_active_days/n_years_effort, -->
+<!--          avg_active_hours = total_active_hours/n_years_effort, -->
+<!--          avg_fishing_days = total_fishing_days/n_years_effort, -->
+<!--          avg_fishing_hours = total_fishing_hours/n_years_effort, -->
+<!--          avg_fishing_kwh = total_fishing_kwh/n_years_effort, -->
+<!--          avg_distance_fished_nm = total_distance_fished_nm/n_years_effort, -->
+<!--          avg_swept_area_m2 = total_swept_area_m2/n_years_effort) -->
+<!-- ``` -->
+
+<!-- Now let's join back to our vessel characteristics table -->
+
+<!-- ```{r} -->
+<!-- # Add -->
+<!-- vessel_characteristics_effort <- vessel_characteristics %>% -->
+<!--   left_join(vessel_totals, by = c("ssvid", "shipname_n")) -->
+
+<!-- # Save -->
+<!-- saveRDS(vessel_characteristics_effort,  -->
+<!--         file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid_effort.rds")) -->
+<!-- ``` -->
+
+<!-- # Vessel totals -->
+
+
 
 <!-- # Effort Maps  -->
 

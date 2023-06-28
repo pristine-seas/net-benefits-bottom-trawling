@@ -14,6 +14,24 @@ library(lubridate)
 
 ### Misc. ----------------------------------------------------------------------
 
+# And inflation information to adjust to 2021 USD
+ref_cpi <- 271.0
+
+# inflation rates 2010-2021
+rates <- data.frame(year = c(2010:2021),
+                    infl_rate = c(ref_cpi/218.1, 
+                                  ref_cpi/224.9, 
+                                  ref_cpi/229.6, 
+                                  ref_cpi/233.0, 
+                                  ref_cpi/236.7, 
+                                  ref_cpi/237.0, 
+                                  ref_cpi/240.0, 
+                                  ref_cpi/245.1, 
+                                  ref_cpi/251.1, 
+                                  ref_cpi/255.7, 
+                                  ref_cpi/258.8, 
+                                  ref_cpi/271.0))
+
 # EU States: Austria, Belgium, Bulgaria, Croatia, Cyprus, Czech Republic, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden  
 eu_states_iso2 <- c("Austria" = "AU", "Belgium" = "BE", "Bulgaria" = "BG", "Croatia" = "HR", "Cyprus" = "CY", "Czech Republic" = "CZ", "Denmark" = "DK", "Estonia" = "EE", "Finland" = "FI", "France" = "FR", "Germany" = "DE", "Greece" = "EL", "Hungary" = "HU", "Ireland" = "IE", "Italy" = "IT", "Latvia" = "LV", "Lithuania" = "LT", "Luxembourg" = "LU", "Malta" = "MT", "Netherlands" = "NL", "Poland" = "PL", "Portugal" = "PT", "Romania" = "RO", "Slovakia" = "SK", "Slovenia" = "SI", "Spain" = "ES", "Sweden" = "SE")
 
@@ -85,7 +103,31 @@ prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
 world_moll <- world %>%
   sf::st_transform(crs = st_crs(prj_moll))
 
-map_layer_moll <- geom_sf(data = world_moll, aes(group = admin), color = "white", fill = "black", size = 0.1)
+map_layer_moll <- geom_sf(data = world_moll, aes(group = admin), color = NA, fill = "grey60", size = 0.1)
+
+# Get EEZ data (Marine Regions v11)
+eez_sf <- st_read(file.path(emLab_data_dir, "marine-regions-eez-v11", "World_EEZ_v11_20191118_gpkg", "eez_v11.gpkg")) %>%
+  janitor::clean_names() %>%
+  dplyr::select(mrgid,
+                eez_name = geoname,
+                eez_type = pol_type,
+                eez_ter1_name = territory1,
+                eez_ter1_iso3 = iso_ter1,
+                eez_sov1_name = sovereign1,
+                eez_ter2_name = territory2,
+                eez_ter2_iso3 = iso_ter2,
+                eez_sov2_name = sovereign2,
+                eez_ter3_name = territory3,
+                eez_ter3_iso3 = iso_ter3,
+                eez_sov3_name = sovereign3,
+                eez_area_km = area_km2)
+  #sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
+
+# Extract Gabon's EEZ boundaries
+gabon_eez_sf <- eez_sf %>%
+  dplyr::filter(eez_ter1_name == "Gabon")
+
+gabon_eez_layer <- geom_sf(data = gabon_eez_sf, aes(group = admin), color = "black", fill = NA, size = 0.1)
 
 # Basic mapping theme
 theme_basic_map <- function(base_size = 12, base_family = "") {
