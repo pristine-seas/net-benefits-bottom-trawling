@@ -61,8 +61,8 @@ vessels_by_year <- fish_vessels_by_year %>%
   group_by(year) %>%
   mutate(total = sum(n, na.rm = T)) %>%
   spread(type, n) %>%
-  relocate(total, .after = shrimp) %>%
-  dplyr::filter(year >= 2016)
+  relocate(total, .after = shrimp)
+  #dplyr::filter(year >= 2016)
 
 # Make PNG table
 vessels_by_year_table <- basic_table_html(input_data = vessels_by_year,
@@ -75,27 +75,27 @@ vessels_by_year_table <- basic_table_html(input_data = vessels_by_year,
                                           fig_caption = "Trawlers in Gabonese VMS data")
 
 save_table(table_name = vessels_by_year_table,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-list", "vms_vessels_by_year_table.png"))
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vms_vessels_by_year_table.png"))
 
 vessels_by_year_table
 ```
 
 ```{r}
-# Total vessel years in VMS data between 2016-2019
+# Total vessel years in VMS data
 vms_vessel_years <- sum(vessels_by_year$total, na.rm = T)
 
 # Unique vessels in VMS data between 2016-2019
 vms_unique_vessels <- vms_fish %>%
   bind_rows(vms_shrimp) %>%
   mutate(year = year(datetime)) %>%
-  dplyr::filter(year >= 2016) %>%
+  #dplyr::filter(year >= 2016) %>%
   distinct(shipname)
 
 # Unique vessel-years in data
 vms_vessel_years_full <- vms_fish %>%
   bind_rows(vms_shrimp) %>%
   mutate(year = year(datetime)) %>%
-  dplyr::filter(year >= 2016) %>%
+  #dplyr::filter(year >= 2016) %>%
   distinct(shipname, year) %>%
   mutate(shipname_n = map_chr(shipname, normalize_shipname)) %>% # normalize vessel names
   relocate(shipname_n, .after = shipname)
@@ -108,7 +108,7 @@ write_rds(vms_vessel_years_full, file.path(gabon_project_dir, "data", "02-proces
 fish_vessels <- vms_fish %>%
   mutate(year = year(datetime)) %>%
   distinct(year, shipname) %>%
-  dplyr::filter(year >= 2016) %>%
+  #dplyr::filter(year >= 2016) %>%
   group_by(shipname) %>%
   summarize(n_years_data = n_distinct(year),
             year_start = min(year, na.rm = T),
@@ -118,7 +118,7 @@ fish_vessels <- vms_fish %>%
 shrimp_vessels <- vms_shrimp %>%
   mutate(year = year(datetime)) %>%
   distinct(year, shipname) %>%
-  dplyr::filter(year >= 2016) %>%
+  #dplyr::filter(year >= 2016) %>%
   group_by(shipname) %>%
   summarize(n_years_data = n_distinct(year),
             year_start = min(year, na.rm = T),
@@ -292,7 +292,7 @@ vessel_list_initial_table <- basic_table_html(input_data = vessel_summary_type_f
                                           fig_caption = "")
 
 save_table(table_name = vessel_list_initial_table,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-list", "vessel_list_summary_table.png"))
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vessel_list_summary_table.png"))
 
 vessel_list_initial_table
 ```
@@ -307,7 +307,7 @@ vessel_list_length_distribution <- vessel_list_raw %>%
 
 # Save
 save_plots(vessel_list_length_distribution,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-list", "vms_vessel_list_length_distribution.png"),
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vms_vessel_list_length_distribution.png"),
            width_in = 5,
            height_in = 4)
 
@@ -352,7 +352,8 @@ Let's look for all trawlers active in Gabon's EEZ between 2013-2021. This query 
 
 ```{r}
 if(rerun_gfw){
-sql_trawlers <- "#StandardSQL
+sql_trawlers <- "CREATE OR REPLACE TABLE
+trawling_economics_gabon.gfw_gabon_vessel_list_raw AS
 
 WITH 
 
@@ -456,31 +457,17 @@ WITH
   SELECT * FROM gabon_trawlers"
 
 # Output table
-trawler_table <- bq_table(project = bq_project,
-                          table = "gfw_gabon_vessel_list",
-                          dataset = "trawling_economics_gabon")
-
-# Run query and download results
-if(bq_table_exists(trawler_table)){
-  bq_table_delete(trawler_table)
-}else{
-  bq_table_create(trawler_table)
-}
-
 trawlers <- bq_project_query(bq_project, 
-                             query = sql_trawlers,
-                             destination_table = trawler_table,
-                             use_legacy_sql = FALSE,
-                             allowLargeResults = TRUE) %>%
+                             query = sql_trawlers) %>%
     bq_table_download(n_max = Inf)
 
 # Save to project folder
-write_rds(trawlers, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessels_2013_2021_raw.rds"))
+write_rds(trawlers, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2013_2021_raw.rds"))
 
 }else{
   
 # Load it in
-trawlers <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessels_2013_2021_raw.rds"))
+trawlers <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2013_2021_raw.rds"))
 }
 ```
 
@@ -499,21 +486,36 @@ unique_mmsi_all <- trawlers %>%
             last_year = max(year)) %>%
   ungroup()
 
-# Count MMSI by flag
-trawlers_by_flag_all <- unique_mmsi_all %>% 
-  group_by(flag) %>% 
-  summarize(n_vessels = n())
+# Count MMSI by flag and year
+trawlers_by_flag_all <- trawlers %>% 
+  dplyr::select(ssvid, shipname, flag, year) %>% 
+  distinct() %>%
+  group_by(flag, year) %>% 
+  summarize(n_vessels = n()) %>%
+  ungroup() %>%
+  complete(flag, year) %>%
+  spread("year", "n_vessels") %>%
+  mutate_all(~ifelse(is.na(.), "", .)) %>%
+  mutate(flag = ifelse(flag == "", "Unknown", flag))
 
 # Make PNG table
 gfw_vessels_all_table <- basic_table_html(input_data = trawlers_by_flag_all,
                                           column_names = c(
                                             "Flag State",
-                                            "Trawlers (n)"
+                                            "2013",
+                                            "2014",
+                                            "2015",
+                                            "2016",
+                                            "2017",
+                                            "2018",
+                                            "2019",
+                                            "2020",
+                                            "2021"
                                           ),
                                           fig_caption = "")
 
 save_table(table_name = gfw_vessels_all_table,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-list", "gfw_vessels_by_flag.png"))
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "gfw_vessels_by_flag_raw.png"))
 
 gfw_vessels_all_table
 ```
@@ -572,6 +574,8 @@ vessels_of_interest_gfw <- trawlers_gabon
 ```
 
 Since the GFW data is not the basis of our vessel list for this analysis, we're going skip applying any additional sort of additional inclusion rule - We're going to try to match as many of the GFW vessels back to our vessel list as possible regardless of how much they fished in Gabon's EEZ (as long as they DID fish there and weren't just transiting). 
+
+*Note (6/28/23) - It's worth going back and looking into the trawlers with fishing hours in Gabon's EEZ that aren't on our vessel list. There are quite a few from Spain, and a few Chinese flagged ones that we don't have*
 
 <!-- ## Inclusion rule  -->
 
@@ -734,7 +738,7 @@ vessel_list_final <- vessel_list_raw %>%
 
 # Save this list to the int data folder 
 write_rds(vessel_list_final, 
-          file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_list_2016_2021.rds"))
+          file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds"))
 
 # And also upload to Bigquery
 bq_table(project = "emlab-gcp",

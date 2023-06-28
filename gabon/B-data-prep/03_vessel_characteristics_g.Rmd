@@ -32,13 +32,10 @@ library(vip)
 source(here::here("common.R"))
 
 # Load full vessel list
-vessels_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_list_2016_2021.rds"))
-
-# # Load vessels of interest for which we have AIS
-# vessels_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
+vessels_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds"))
 
 # Extract vessels for which we have AIS
-vessels_ais <- vessel_list %>%
+vessels_ais <- vessels_of_interest %>%
   dplyr::filter(ais)
 ```
 
@@ -75,7 +72,7 @@ In addition to the vessel characteristics we've been able to piece together from
  
  I don't think we're going to have these pieces of information available for any of our vessels from GFW (especially since only 8 of our 35 vessels appear in the GFW data), but let's check just in case. 
  
-```{r query-vessel-database-gabon, eval=F}
+```{r}
 # Query auxillary engine estimates 
 sql_aux <- "#StandardSQL
 
@@ -276,7 +273,7 @@ Conditional inference random forest to gap fill auxiliary engine data. Randomly 
 
 #### aux_engine_kw ~ length + tonnage 
 
-```{r rf-model-aux-engine}
+```{r}
 set.seed(123)
 
 # Split the non-NA data 70/30
@@ -485,6 +482,24 @@ aux_ratio <- compare_aux %>%
 add_aux <- compare_aux %>% 
   dplyr::select(-rf_aux_engine_kw, -aux_engine_kw) %>%
   rename(aux_engine_kw = aux_engine_eea)
+```
+
+Let's plot the distribution of auxilary engine power...
+
+```{r}
+# Summarize by type and flag
+aux_power_distribution <- add_aux %>%
+  ggplot()+
+  geom_density_ridges(aes(x = aux_engine_kw, y = company, group = company, fill = type), alpha = 0.7)+
+  theme_basic_html()
+
+# Save
+save_plots(aux_power_distribution,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "aux_engine_power_distribution.png"),
+           width_in = 5,
+           height_in = 4)
+
+aux_power_distribution
 ```
 
 ## Crew Size
@@ -759,6 +774,25 @@ add_crew <- add_aux %>%
   dplyr::select(-rf_crew_size)
 ```
 
+Let's plot the distribution of crew size...
+
+```{r}
+# Summarize by type and flag
+crew_size_distribution <- add_crew %>%
+  ggplot()+
+  geom_density_ridges(aes(x = crew_size, y = company, group = company, fill = type), alpha = 0.7)+
+  theme_basic_html()
+
+# Save
+save_plots(crew_size_distribution,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "crew_size_distribution.png"),
+           width_in = 5,
+           height_in = 4)
+
+crew_size_distribution
+```
+
+
 ## Design Speed
 
 Design speed (knots) can be calculated from engine power using the following equation taken from Sala et al. (2018):  
@@ -798,8 +832,6 @@ add_sfc <- add_design_speed %>%
 
 ## Net width
 
-*Note (6/26/23) - We haven't received better information on the exact gear configuration used by Gabonese vessels, so we're going to assume them to be otter trawls as these are the most common for now.*
-
 Width of trawling gear was estimated as part of Sala et al. (2021) using vessel-size-footprint relationships reported by [Eiggard et al](https://academic.oup.com/icesjms/article/73/suppl_1/i27/2573989#supplementary-data). The relationships are as follows:  
 
  - $W_{BT}~=~0.6601~*~KW^{0.5078}$ 
@@ -808,6 +840,10 @@ Width of trawling gear was estimated as part of Sala et al. (2021) using vessel-
  
 Where LOA = length overall in meters and KW is the engine power. 
 
+Casale et al. (2017) reports that the shrimp trawlers all used a double-rig shrimp trawling configuration. The demersal trawlers either used double-rig or single bottom otter trawl configurations (all with wood or steel flat otter boards).
+
+*Note (6/26/23) - We're assuming that the OT equation is therefore best, but I need to check on this.*
+
 ```{r add-net-width}
 add_net_width <- add_sfc %>% 
   mutate(gear_group = "OT") %>%
@@ -815,15 +851,27 @@ add_net_width <- add_sfc %>%
                   case_when(gear_group == 'BT' ~ 0.6601*engine_kw^(0.5078),
                             gear_group == 'OT' ~ 10.6608 * engine_kw ^ (0.2921),
                             gear_group == 'TD' ~ 0.3142*length_m^(1.2454)))
+```
 
-# Check distribution of gear width 
-ggplot(add_net_width)+
-  geom_density(aes(gear_width, fill = company)) 
+```{r}
+# Summarize by type and flag
+net_width_distribution <- add_net_width %>%
+  ggplot()+
+  geom_density_ridges(aes(x = gear_width, y = company, group = company, fill = type), alpha = 0.7)+
+  theme_basic_html()
+
+# Save
+save_plots(net_width_distribution,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "net_width_distribution.png"),
+           width_in = 5,
+           height_in = 4)
+
+net_width_distribution
 ```
 
 ## Penetration Depth
 
-*Note (6/26/23) - We haven't received better information on the exact gear configuration used by Gabonese vessels, so we're going to assume them to all be otter trawls for now as these are the most common.*
+*Note (6/26/23) - Again, check the gear configuration.*
 
 Penetration depths were estimated as part of Sala et al. (2021) using averages reported by [Hiddink et al.](https://www.pnas.org/content/114/31/8301). The average penetration depths by gear are:  
 
@@ -841,6 +889,8 @@ add_penetration_depth <- add_net_width %>%
 This is the last of the vessel characteristics, save this file.
 
 ```{r}
+characteristics_by_ssvid <- add_penetration_depth
+
 # Save
 saveRDS(add_penetration_depth, 
         file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
@@ -874,7 +924,9 @@ bq_table(project = bq_project,
   bq_table_upload(fields = vms_complete_vessel_characteristics, 
                   values = vms_complete_vessel_characteristics,
                   write_disposition = 'WRITE_TRUNCATE')
-
+```
+```{r}
+# And do the same for the GFW vessels
 # Join the characteristics to the AIS vessel-years
 ais_complete_vessel_characteristics <- gfw_vessels_by_year %>%
   left_join(characteristics_by_ssvid, by = c("ssvid")) %>%

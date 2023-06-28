@@ -94,7 +94,7 @@ year_max <- 2021
 world <- ne_countries(scale = "medium", returnclass = "sf")
 
 # Basic map layer for plotting
-map_layer <- geom_sf(data = world, aes(group = admin), color = "white", fill = "black", size = 0.1)
+map_layer <- geom_sf(data = world, aes(group = admin), color = "white", fill = "grey60", size = 0.1)
 
 # Mollewide projection
 prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
@@ -148,8 +148,8 @@ theme_basic_map <- function(base_size = 12, base_family = "") {
           legend.key.height = unit(0.01, 'npc'),
           legend.key.width = unit(0.05, 'npc'),
           legend.background =  element_blank(),
-          legend.title = element_text(hjust = 0.5),
-          legend.margin = margin(t = 0, r = 0, b = 0, l = 0, unit ='cm'))
+          legend.title = element_text(hjust = 0.5))
+          #legend.margin = margin(t = 0, r = 0, b = 0, l = 0, unit ='cm'))
 }
 
 # Save high resolution maps (larger size than plots)

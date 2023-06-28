@@ -19,6 +19,8 @@ editor_options:
 
 # Load helper script
 source(here::here("common.R"))
+
+rerun_sql <- T
 ```
 
 # Get VMS positions
@@ -27,10 +29,24 @@ source(here::here("common.R"))
 
 Generate a table of VMS positions for all vessel-years where vessels are moving and the position has a fishing score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. 
 
-We've already processed the VMS data and hosted it in Bigqueryso that we can approach this process much the same way that we did with the GFW AIS data. This process is even simpler because we don't have to try to remove AIS/VMS duplicates because the 8 vessels that we don't have VMS data for are the same vessels that we DO have AIS data for. We will need to revist this if we get newer years of VMS data though. 
+We've already processed the VMS data and hosted it in Bigquery so that we can approach this process much the same way that we did with the GFW AIS data. This process is even simpler because we don't have to try to remove AIS/VMS duplicates because the 8 vessels that we don't have VMS data for are the same vessels that we DO have AIS data for. We will need to revisit this if we get newer years of VMS data though. 
+
+Jean A. Mensa estimated fishing activity for the Gabonese fleet using the following steps: 
+
+1. Interpolate raw VMS data to 15 mins intervals and calculate speed with a centered difference method.
+2. Extract date-times of start and finish of the trawl from observers data (not available for all vessels and years unfortunately)
+3. Extract VMS data for the vessels and times that had the observer on board.
+4. Filter the raw VMS data between two arbitrary values of speed (these represent the lower and upper limit of trawling speed)
+5. Compute fishing effort by filtering VMS data on these speeds and summing all time intervals that pass the filter
+6. Compare this value of fishing effort to the one that I can directly compute from the observers data
+7. Repeat steps 4, 5, and 6 for many min/max couples of speed look for the minimum RMS of the difference in efforts from VMS and observers.
+8. Use the speed limits that produce the minimum RMS to filter all interpolated VMS data and obtain estimates of fishing effort even when observers are not on board
+
+The issue with this method is that it's very difficult to match back to the raw data, which we need in order to calculate fuel costs and CO2 emissions. Therefore, we'll also utilize the approach of Casale et al. (2017) and estimate fishing behavor based on speed. They used the following rationale: Each 2-hourly position was assigned to one of two behaviors according to vessel speed [fishing (0 < speed < 5 knots) and steaming (speed >= 5 knots)]
 
 ```{r sql-ais-positions, eval=F}
-sql_vms_positions <- "#StandardSQL
+sql_vms_positions <- "CREATE OR REPLACE TABLE 
+trawling_economics_gabon.vms_positions_2010_2019 AS
 
 WITH 
 
@@ -54,8 +70,8 @@ WITH
       seg_id
     FROM 
      `emlab-gcp.trawling_economics_gabon.vms_segment_info_v_20230619`
-    WHERE  n_pos > 10 
-    AND average_speed > 0
+    WHERE average_speed > 0
+    # AND n_pos > 10 
   ), 
 
   #########################
@@ -63,14 +79,19 @@ WITH
   
   vms_positions AS ( 
     SELECT 
-      *
+      *,
+      CASE WHEN
+      speed > 0 AND speed < 5
+      THEN 1
+      ELSE 0
+      END
+      AS fishing_score_2
     FROM (
       SELECT 
         *
       FROM
         `emlab-gcp.trawling_economics_gabon.vms_positions_trawlers_processed_v_20230619`
-      WHERE fishing_score IS NOT NULL
-      AND seg_id IN (
+      WHERE seg_id IN (
         SELECT
           seg_id
         FROM
@@ -84,23 +105,9 @@ WITH
   
   SELECT * FROM vms_positions"
 
-# Output table
-position_table <- bq_table(project = bq_project,
-                           table = "vms_positions_2010_2019",
-                           dataset = "trawling_economics_gabon")
-
-# Run query and download results
-if(bq_table_exists(position_table)){
-  bq_table_delete(position_table)
-}else{
-  bq_table_create(position_table)
-}
-
+# Run query 
 bq_project_query(bq_project, 
-                 query = sql_vms_positions,
-                 destination_table = position_table,
-                 use_legacy_sql = FALSE,
-                 allowLargeResults = TRUE)
+                 query = sql_vms_positions)
 ```
 
 # Binned effort
@@ -146,7 +153,13 @@ WITH
       THEN hours
       ELSE 0
       END 
-      AS fishing_hours
+      AS fishing_hours,
+      CASE 
+      WHEN fishing_score_2 = 1
+      THEN hours
+      ELSE 0
+      END 
+      AS fishing_hours_2
     FROM  
       `emlab-gcp.trawling_economics_gabon.vms_positions_2010_2019`
     JOIN 
@@ -169,7 +182,9 @@ WITH
       engine_power_kw,
       ROUND(sum(hours), 2) AS hours,
       ROUND(SUM(fishing_hours), 2) AS fishing_hours,
-      ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fishing_nm
+      ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fishing_nm,
+      ROUND(SUM(fishing_hours_2), 2) AS fishing_hours_2,
+      ROUND(SUM(fishing_hours_2*speed_knots), 2) AS distance_fishing_nm_2
     FROM 
       calc_fishing_hours
     GROUP BY 1,2,3,4,5,6,7
@@ -188,7 +203,11 @@ WITH
       fishing_hours,
       ROUND(fishing_hours * engine_power_kw, 2) AS fishing_effort_kwh,
       distance_fishing_nm,
-      ROUND(gear_width * distance_fishing_nm * 1852, 2) AS swept_area_m2
+      ROUND(gear_width * distance_fishing_nm * 1852, 2) AS swept_area_m2,
+      fishing_hours_2,
+      ROUND(fishing_hours_2 * engine_power_kw, 2) AS fishing_effort_kwh_2,
+      distance_fishing_nm_2,
+      ROUND(gear_width * distance_fishing_nm_2 * 1852, 2) AS swept_area_m2_2
     FROM 
       fishing_hours_binned
   )
@@ -204,12 +223,13 @@ bq_project_query(bq_project,
 
 # Calculate days at sea and fishing days 
 
-*Note (6/26/23) - We're not currently restricting this calculation to time spent within Gabon's EEZ, but I think our VMS data should all fall within that area. Note to self to check on this later.*
+*Note (6/26/23) - We're not explicitely restricting this calculation to points within Gabon's EEZ, but I think our VMS data should all fall within that area. Note to verify this later.*
 
 We need to calculate days spent at sea and fishing days for a couple of our model components. Fishing days is calculated as the number of days where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.       
 
 
-```{r sql-fishing-days, eval=F}
+```{r}
+if(rerun_sql){
 sql_fishing_days <- "CREATE OR REPLACE TABLE 
 trawling_economics_gabon.vms_total_effort_shipname_by_year AS
 
@@ -224,7 +244,10 @@ WITH
       CAST(year as string) as year,
       ROUND(SUM(fishing_effort_kwh), 2) AS total_fishing_kwh,
       ROUND(SUM(distance_fishing_nm), 2) AS total_distance_fished_nm,
-      ROUND(SUM(swept_area_m2), 2) AS total_swept_area_m2
+      ROUND(SUM(swept_area_m2), 2) AS total_swept_area_m2,
+      ROUND(SUM(fishing_effort_kwh_2), 2) AS total_fishing_kwh_2,
+      ROUND(SUM(distance_fishing_nm_2), 2) AS total_distance_fished_nm_2,
+      ROUND(SUM(swept_area_m2_2), 2) AS total_swept_area_m2_2
     FROM 
       `emlab-gcp.trawling_economics_gabon.vms_binned_effort_by_shipname`
     GROUP BY 1,2
@@ -255,6 +278,7 @@ WITH
       lon,
       hours,
       fishing_score,
+      fishing_score_2,
       speed as speed_knots
     FROM
       `emlab-gcp.trawling_economics_gabon.vms_positions_2010_2019`
@@ -271,7 +295,8 @@ WITH
       year,
       date,
       ROUND(SUM(hours), 2) AS hours,
-      ROUND(SUM(fishing_hours), 2) AS fishing_hours
+      ROUND(SUM(fishing_hours), 2) AS fishing_hours,
+      ROUND(SUM(fishing_hours_2), 2) AS fishing_hours_2
     FROM (
       SELECT 
         shipname_n,
@@ -287,7 +312,13 @@ WITH
         THEN hours
         ELSE 0
         END 
-        AS fishing_hours
+        AS fishing_hours,
+        CASE 
+        WHEN fishing_score_2 = 1
+        THEN hours
+        ELSE 0
+        END 
+        AS fishing_hours_2
       FROM  
         vms_positions
       JOIN 
@@ -309,7 +340,9 @@ WITH
       COUNT(DISTINCT date) AS total_active_days,
       SUM(hours) AS total_active_hours,
       SUM(fishing_days) AS total_fishing_days,
-      SUM(fishing_hours) AS total_fishing_hours
+      SUM(fishing_hours) AS total_fishing_hours,
+      SUM(fishing_days_2) AS total_fishing_days_2,
+      SUM(fishing_hours_2) AS total_fishing_hours_2
     FROM (
       SELECT
         shipname_n,
@@ -324,7 +357,14 @@ WITH
         THEN 1
         ELSE 0
         END
-        AS fishing_days
+        AS fishing_days,
+        fishing_hours_2,
+        CASE 
+        WHEN fishing_hours_2 >= 1
+        THEN 1
+        ELSE 0
+        END
+        AS fishing_days_2
       FROM
         fishing_hours_by_day
     )
@@ -343,7 +383,8 @@ WITH
 total_effort <- bq_project_query(bq_project,
                  sql_fishing_days) %>%
   bq_table_download(n_max = Inf) %>%
-  mutate_at(c("total_fishing_kwh", "total_distance_fished_nm", "total_swept_area_m2"), function(x) ifelse(is.na(x), 0, x))
+  mutate_at(c("total_fishing_kwh", "total_distance_fished_nm", "total_swept_area_m2",
+              "total_fishing_kwh_2", "total_distance_fished_nm_2", "total_swept_area_m2_2"), function(x) ifelse(is.na(x), 0, x))
 
 # Save
 write_rds(total_effort, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds"))
@@ -368,7 +409,10 @@ SELECT
   lon_bin,
   SUM(fishing_hours) as fishing_hours,
   SUM(fishing_effort_kwh) as fishing_kwh,
-  SUM(swept_area_m2) as swept_area_m2
+  SUM(swept_area_m2) as swept_area_m2,
+  SUM(fishing_hours_2) as fishing_hours_2,
+  SUM(fishing_effort_kwh_2) as fishing_kwh_2,
+  SUM(swept_area_m2_2) as swept_area_m2_2
 FROM
   `emlab-gcp.trawling_economics_gabon.vms_binned_effort_by_shipname`
 GROUP BY
@@ -378,13 +422,58 @@ company_effort_binned <- bq_project_query(bq_project,
                                           sql_binned_effort) %>%
   bq_table_download(n_max = Inf)
 ```
+
 ```{r}
-test <- company_effort_binned %>%
-  dplyr::filter(fishing_hours > 0) %>%
+binned_effort_map <- company_effort_binned %>%
+  dplyr::filter(fishing_hours_2 > 0) %>%
+  group_by(year, lat_bin, lon_bin) %>%
+  summarize(fishing_hours = sum(fishing_hours_2, na.rm = T)) %>%
   ggplot()+
   geom_raster(aes(x = lon_bin, y = lat_bin, fill = fishing_hours))+
-  #map_layer+
-  facet_wrap(~year)+
-  scale_fill_viridis_c()
+  map_layer+
+  gabon_eez_layer+
+  facet_wrap(~year, nrow = 1)+
+  scale_fill_gradientn(colors = colorRamps::matlab.like(10))+
+  theme_basic_map()+
+  coord_sf(xlim = c(7, 11), ylim = c(-6.1, 1))+
+  labs(title = "Fishing effort in the Gabonese EEZ from VMS data",
+       subtitle = "0.01° resolution",
+       x = "",
+       y = "",
+       fill = "Fishing hours")+
+  theme(axis.text = element_blank())
+
+save_plots(binned_effort_map,
+           file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vms_fishing_hours_by_year_map.png"))
+
+binned_effort_map
+```
+
+```{r}
+binned_effort_map_company <- company_effort_binned %>%
+  dplyr::filter(fishing_hours_2 > 0) %>%
+  group_by(year, lat_bin, lon_bin, company) %>%
+  summarize(fishing_hours = sum(fishing_hours_2, na.rm = T)) %>%
+  ggplot()+
+  geom_raster(aes(x = lon_bin, y = lat_bin, fill = fishing_hours))+
+  map_layer+
+  gabon_eez_layer+
+  facet_grid(rows = vars(company), cols = vars(year))+
+  scale_fill_gradientn(colors = colorRamps::matlab.like(10))+
+  theme_basic_map()+
+  coord_sf(xlim = c(7, 11), ylim = c(-6.1, 1))+
+  labs(title = "Fishing effort in the Gabonese EEZ from VMS data",
+       subtitle = "0.01° resolution",
+       x = "",
+       y = "",
+       fill = "Fishing hours")+
+  theme(axis.text = element_blank())
+
+save_plots(binned_effort_map_company,
+           file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vms_fishing_hours_by_year_company_map.png"),
+           width_in = 12,
+           height_in = 6)
+
+binned_effort_map_company
 ```
 
