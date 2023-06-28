@@ -4,69 +4,64 @@ output: html_document
 ---
 
 ```{r setup, include = FALSE}
-knitr::opts_chunk$set(echo = TRUE)
-
+# Script-specific packages
 library(raster)
-library(tidyverse)
-library(DBI)
-library(bigrquery)
-library(sf)
-library(connections)
 library(terra)
 
-options(scipen = 20)
-
+# Load helper script
 source(here::here("common.R"))
 
-co2_paper_path <- "~/juanmayorga@ucsb.edu - Google Drive/Shared drives/emlab/projects/current-projects/trawling-co2"
-
-emLab_project_dir <- "~/juanmayorga@ucsb.edu - Google Drive/Shared drives/emlab/projects/current-projects/trawling-economics" 
-
-emLab_shrd_data_dir <- "~/juanmayorga@ucsb.edu - Google Drive/Shared drives/emlab/data" 
+# Path to the CO2 paper repository
+co2_paper_path <- file.path(emLab_projects_dir, "trawling-co2")
 ```
 
-# Are we using the same vessels as in the global co2 paper?
+# Vessels of interest
+
+Are we using the same vessels as in the global CO2 paper?
 
 ```{r, eval = F}
 global_paper_ssvid <- read_csv(file = file.path(co2_paper_path, "data", "02_processed_data", "vessels_of_interest_v2.csv"))
 
-eu_paper_ssvid <- read_csv(file.path(emLab_project_dir, "data/02_processed/vessel_characteristics/complete_ais_vessel_characteristics_byyear.csv"))
+gabon_ssvid <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "ais_complete_vessel_characteristics_by_year.csv"))
 
-ssvid_not_in_global <- eu_paper_ssvid %>% 
-  distinct(ssvid, flag, gear_group) %>% 
+# All 8 of our Gabonese trawlers for which we have AIS data ARE included in the global dataset.
+ssvid_not_in_global <- gabon_ssvid %>% 
+  distinct(ssvid, flag) %>% 
   anti_join(global_paper_ssvid %>% select(ssvid))
   
-ssvid_not_in_global %>% 
-  group_by(flag) %>% 
-  summarize(n=n_distinct(ssvid)) %>% 
-  arrange(desc(n))
+# ssvid_not_in_global %>% 
+#   group_by(flag) %>% 
+#   summarize(n=n_distinct(ssvid)) %>% 
+#   arrange(desc(n))
 ```
 
-```{r, eval = F}
-gfw_research <- connection_open(bigquery(),
-                                project = "world-fishing-827",
-                                dataset = "gfw_research",
-                                billing = "world-fishing-827",      
-                                use_legacy_sql = FALSE,
-                                allowLargeResults = TRUE)
+# ```{r, eval = F}
+# gfw_research <- connection_open(bigquery(),
+#                                 project = "world-fishing-827",
+#                                 dataset = "gfw_research",
+#                                 billing = "world-fishing-827",      
+#                                 use_legacy_sql = FALSE,
+#                                 allowLargeResults = TRUE)
+# 
+# nasty_ssvid <- tbl(gfw_research, "pipe_v20201001_segs") %>% 
+#   filter(dist_avg_pos_sat_vessel_km > 3000,
+#          sat_positions_known > 5,
+#          first_timestamp < TIMESTAMP("2020-12-31"),
+#          last_timestamp > TIMESTAMP("2016-01-01")) %>% 
+#   group_by(ssvid) %>% 
+#   summarize(positions = sum(positions, na.rm = T)) %>% 
+#   ungroup() %>% 
+#   filter(positions > 50) %>% 
+#   select(ssvid) %>% 
+#   collect()
+# 
+# ssvid_not_in_global %>% 
+#   filter(!ssvid %in% as.numeric(nasty_ssvid$ssvid))
+# ```
 
-nasty_ssvid <- tbl(gfw_research, "pipe_v20201001_segs") %>% 
-  filter(dist_avg_pos_sat_vessel_km > 3000,
-         sat_positions_known > 5,
-         first_timestamp < TIMESTAMP("2020-12-31"),
-         last_timestamp > TIMESTAMP("2016-01-01")) %>% 
-  group_by(ssvid) %>% 
-  summarize(positions = sum(positions, na.rm = T)) %>% 
-  ungroup() %>% 
-  filter(positions > 50) %>% 
-  select(ssvid) %>% 
-  collect()
+# Estimate country sediment disturbance and CO2 emissions
 
-ssvid_not_in_global %>% 
-  filter(!ssvid %in% as.numeric(nasty_ssvid$ssvid))
-```
-
-# Estimate country sediment disturbance and co2 emissions
+Let's load in our model parameters used in the global paper
 
 ```{r}
 model_params <- rast(c(file.path(co2_paper_path, "data", "02_processed_data",  "carbon_raster.tif"),
@@ -79,10 +74,11 @@ model_params <- rast(c(file.path(co2_paper_path, "data", "02_processed_data",  "
 
 names(model_params) <- c("carbon", "depletion_factor","p_labile", "k_decay","depth","cell_km2", "cell_km3")
 
+# Depletion factor ranges from 0.272 to 1
 model_params$depletion_factor
 ```
 
-Helper function 
+Next, define some helper functions.
 
 ```{r}
 recursive_union <- function(x){
@@ -102,241 +98,355 @@ recursive_union <- function(x){
 ```
 
 ```{r}
-bq_project <- connection_open(bigquery(),
-                                project = "emlab-gcp",
-                                dataset = "trawling_economics",
-                                billing = "emlab-gcp",      
-                                use_legacy_sql = FALSE,
-                                allowLargeResults = TRUE)
-
-ssvid_of_interest <- bq_project %>% 
-  tbl("complete_ais_vessel_characteristics_byyear") %>% 
-  distinct(flag, ssvid, year, gear_group) %>% 
-  mutate(sov_iso3 = if_else(flag =="FRO", "DNK", flag),
+vessel_years_of_interest <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "emissions", "vessel_year_fuel_emissions.csv")) %>%
+  distinct(ssvid, shipname_n, company, flag, year) %>%
+  mutate(gear_group = "OT",
          p_depth = case_when(
            gear_group == "OT" ~  2.44/100,
            gear_group == "BT" ~  2.72/100,
            gear_group == "TD" ~  5.47/100,
            gear_group == "HD" ~  16.11/100
          ))
-
-(fleet_size_by_flag <- ssvid_of_interest %>% 
-    group_by(sov_iso3) %>% 
-    summarize(n = n_distinct(ssvid)) %>% 
-    collect())
-
-eu_isos <- unique(fleet_size_by_flag$sov_iso3)
+  
+# bq_project <- connection_open(bigquery(),
+#                                 project = "emlab-gcp",
+#                                 dataset = "trawling_economics",
+#                                 billing = "emlab-gcp",      
+#                                 use_legacy_sql = FALSE,
+#                                 allowLargeResults = TRUE)
+# 
+# ssvid_of_interest <- bq_project %>% 
+#   tbl("complete_ais_vessel_characteristics_byyear") %>% 
+#   distinct(flag, ssvid, year, gear_group) %>% 
+#   mutate(sov_iso3 = if_else(flag =="FRO", "DNK", flag),
+#          p_depth = case_when(
+#            gear_group == "OT" ~  2.44/100,
+#            gear_group == "BT" ~  2.72/100,
+#            gear_group == "TD" ~  5.47/100,
+#            gear_group == "HD" ~  16.11/100
+#          ))
+# 
+# (fleet_size_by_flag <- ssvid_of_interest %>% 
+#     group_by(sov_iso3) %>% 
+#     summarize(n = n_distinct(ssvid)) %>% 
+#     collect())
+# 
+# eu_isos <- unique(fleet_size_by_flag$sov_iso3)
 ```
 
 ```{r}
-get_cntry_effort <- function(iso3_code){
-  
-  cntry_fleet <- ssvid_of_interest %>% 
-    filter(sov_iso3 == iso3_code) %>% 
-    select(ssvid, year, gear_group, p_depth)
-  
-  cntry_effort <- bq_project %>%
-    tbl("gfw_binned_effort_by_ssvid") %>% 
-    inner_join(cntry_fleet) %>% 
-    filter(fishing_hours > 0) %>% 
-    group_by(year, lon_bin, lat_bin) %>% 
-    summarise(area_km2 = sum(swept_area_m2, na.rm = T)/10^6,
-              vol_km3 = sum(p_depth*swept_area_m2, na.rm = T)/10^9) %>% 
-    ungroup() %>% 
-    select(lon_bin, lat_bin, vol_km3, area_km2, year) %>% 
-    collect()
-  
-  return(cntry_effort)
-  
-}
+# get_cntry_effort <- function(iso3_code){
+#   
+#   cntry_fleet <- ssvid_of_interest %>% 
+#     filter(sov_iso3 == iso3_code) %>% 
+#     select(ssvid, year, gear_group, p_depth)
+#   
+#   cntry_effort <- bq_project %>%
+#     tbl("gfw_binned_effort_by_ssvid") %>% 
+#     inner_join(cntry_fleet) %>% 
+#     filter(fishing_hours > 0) %>% 
+#     group_by(year, lon_bin, lat_bin) %>% 
+#     summarise(area_km2 = sum(swept_area_m2, na.rm = T)/10^6,
+#               vol_km3 = sum(p_depth*swept_area_m2, na.rm = T)/10^9) %>% 
+#     ungroup() %>% 
+#     select(lon_bin, lat_bin, vol_km3, area_km2, year) %>% 
+#     collect()
+#   
+#   return(cntry_effort)
+#   
+# }
 
-estimate_cntry_sv <- function(effort_df){
+# Make raster of swept volume
+estimate_sv <- function(effort_df){
   
-  cntry_sv <- effort_df %>% 
-    select(lon_bin, lat_bin, vol_km3, year) %>% 
-    group_split(year, keep = F) %>% 
+  sv <- effort_df %>% 
+    select(x, y, vol_km3, year) %>% 
+    group_split(year, .keep = F) %>%
     map(.f = terra::rast,
-        type="xyz", 
+        type="xyz",
         crs = "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs")
   
-  names(cntry_sv) <- paste0("sv_", unique(unique(effort_df$year)))
+  names(sv) <- paste0("sv_", unique(effort_df$year))
   
-  return(cntry_sv)
-  
-}
-
-crop_params <- function(model_params, cntry_sv){
-  
-  cntry_ext <- cntry_sv %>% 
-    map(terra::ext) %>% 
-    recursive_union()
-  
-  cntry_params <- terra::crop(model_params, 
-                              cntry_ext)
-  return(cntry_params)
+  return(sv)
   
 }
 
-estimate_SVR <- function(cntry_sv, cntry_params){
+# Crop model rasters - Need to figure out what's going on with 2020 and 2019 here... 
+crop_params <- function(model_params, sv){
+
+  # ext <- sv %>%
+  #   map(terra::ext) 
+  #%>% recursive_union()
   
-  cntry_svr <- cntry_sv %>% 
+  new_ext <- ext(c(6.922446, 11.180539, -6.447264, 1.073769))
+  
+  params <- terra::crop(model_params,
+                        new_ext)
+                        #ext$sv_2015)
+                        #ext$sv_2021)
+  return(params)
+
+}
+
+# Estimate swept volume ratio
+estimate_SVR <- function(sv, params){
+  
+  svr <- sv %>% 
     map(.f = terra::resample, 
-        y = cntry_params$carbon, 
+        y = params$carbon, 
         method = "bilinear") %>% 
-    map(.f = ~.x/cntry_params$cell_km3) %>% 
+    map(.f = ~.x/params$cell_km3) %>% 
     terra::rast() 
   
-  names(cntry_svr) <- str_replace(names(cntry_sv),  "sv", "svr")
+  names(svr) <- str_replace(names(sv),  "sv", "svr")
   
-  return(cntry_svr)
+  return(svr)
   
 }
 
-calculate_co2_flux <- function(cntry_svr, cntry_params){
+calculate_co2_flux <- function(svr, params){
+  
+  browser()
   
   p_crd <- 0.87
   
-  cntry_c <- (cntry_svr*p_crd*cntry_params$p_labile)*(1-exp(-cntry_params$k_decay))*cntry_params$carbon*cntry_params$depletion_factor
+  c <- (svr*p_crd*params$p_labile)*(1-exp(-params$k_decay))*params$carbon*params$depletion_factor
   
-  cntry_co2 <- cntry_c*22722*1000*3.67
+  co2 <- c*22722*1000*3.67 # Turns ? units of C into mmol of CO2
   
-  names(cntry_co2) <-  str_replace(names(cntry_svr), "svr", "mmol_co2")
+  names(co2) <-  str_replace(names(svr), "svr", "mmol_co2")
   
-  return(cntry_co2)
-  
-}
-```
-
-```{r}
-run_cntry_calcs <- function(iso_code){
-  #browser()
-  cntr_effort_df <- get_cntry_effort(iso_code)
-  
-  cntry_sv <- estimate_cntry_sv(cntr_effort_df)
-  
-  cntry_params <- crop_params(model_params, cntry_sv)
-  
-  cntry_svr <- estimate_SVR(cntry_sv, cntry_params)
-  
-  cntry_co2_efflux <- calculate_co2_flux(cntry_svr, cntry_params)
-  
-  cntry_results <- cntry_params
-  
-  add(cntry_results) <- cntry_co2_efflux
-  
-  add(cntry_results) <- cntry_svr
-  
-  cntry_results_df <- cntry_results %>% 
-     terra::as.data.frame(xy = T) %>% 
-     rename(lon = x,  lat = y)
-  
-  terra::writeRaster(cntry_results,
-                     file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0(iso_code,"_results.tif")),
-                     overwrite = T)
-  
-  write_csv(cntry_results_df,
-             file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0(iso_code,"_results.csv")))
-
-  cntry_results_df %>%
-    select(lon, lat, contains("co2"), ocean_depth_m = depth, area_km2 = cell_km2) %>%
-    write_csv(file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0(iso_code, "_inputs_for_coupled_model.csv")))
+  return(co2)
   
 }
 ```
 
-```{r}
-# all_runs <- walk(eu_isos[4:5],
-#                 run_cntry_calcs)
-
-#tmp <- run_cntry_calcs(iso_code = "NOR")
-```
-
-#  Summarize by country
+Now, run model for our vessels of interest. 
 
 ```{r}
-result_files <- list.files(file.path(emLab_project_dir, "data", "03_output", "co2_efflux"), 
-                         pattern = "results.csv", 
-                         full.names = T)
-
-results_ls <- result_files %>% 
-  map(read_csv, col_types = cols(.default = col_double())
-  )
-
-names(results_ls) <- eu_isos
-
-results_df <- map_df(results_ls, ~as.data.frame(.x), .id="id")
-
-results_df %>% 
-  select(country = id, contains("co2")) %>% 
-  group_by(country) %>% 
-  summarise_all(sum,na.rm = T) %>% 
-  mutate_at(vars(contains("co2")), 
-            ~round(.x/(22722*1000)/10^6/0.277, 3)) 
-  pivot_longer(col = -country,  names_to = c('year'), names_prefix = "mmol_co2_", values_to = "million_tons_co2") %>% 
-  mutate(million_tons_co2_high = round(million_tons_co2/0.277, 3))
-```
-
-
-# All vessels of interest
-
-```{r}
-all_fleet <-  ssvid_of_interest %>% 
-    select(ssvid, year, gear_group, p_depth)
-
-eu_effort_df <- bq_project %>%
-    tbl("gfw_binned_effort_by_ssvid") %>% 
-    inner_join(all_fleet) %>% 
-    filter(fishing_hours > 0) %>% 
-    group_by(year, lon_bin, lat_bin) %>% 
-    summarise(area_km2 = sum(swept_area_m2, na.rm = T)/10^6,
-              vol_km3 = sum(p_depth*swept_area_m2, na.rm = T)/10^9) %>% 
-    ungroup() %>% 
-    select(lon_bin, lat_bin, vol_km3, area_km2, year) %>% 
-    collect()
-
-eu_sv <- eu_effort_df %>% 
-  estimate_cntry_sv()
-
-eu_params <- crop_params(model_params, eu_sv)
-  
-eu_svr <- estimate_SVR(eu_sv, eu_params)
-  
-eu_co2_efflux <- calculate_co2_flux(eu_svr, eu_params)
-  
-```
-```{r}
-eu_results <- eu_params
-  
-add(eu_results) <- eu_co2_efflux
-  
-add(eu_results) <- eu_svr
-  
-terra::writeRaster(eu_results,
-                     file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0("EU","_results.tif")),
-                     overwrite = T)
-
+# Define vessel-years
+all_fleet <-  vessel_years_of_interest %>% 
+    select(ssvid, shipname_n, year, p_depth) %>%
+  mutate(year = as.character(year), ssvid = as.character(ssvid))
 ```
 
 ```{r}
-eu_results <- terra::rast(file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0("EU","_results.tif")))
+# Get binned effort
+effort_binned_ais <- bq_table_download("emlab-gcp.trawling_economics_gabon.gfw_binned_effort_by_ssvid",
+                               n_max = Inf)
 
-eu_results_df <- eu_results %>% 
-     terra::as.data.frame(xy = T)
+effort_binned_vms <- bq_table_download("emlab-gcp.trawling_economics_gabon.vms_binned_effort_by_shipname",
+                               n_max = Inf) %>%
+  dplyr::select(-fishing_hours, -fishing_effort_kwh, -distance_fishing_nm, -swept_area_m2) %>%
+  rename_at(vars(contains("_2")), ~str_replace(., "_2", ""))
 
+# Summarize by bin
+effort_df <- effort_binned_ais %>%
+  mutate(year = as.character(year)) %>%
+  bind_rows(effort_binned_vms) %>%
+  mutate(gear_group = "OT",
+         p_depth = case_when(
+           gear_group == "OT" ~  2.44/100,
+           gear_group == "BT" ~  2.72/100,
+           gear_group == "TD" ~  5.47/100,
+           gear_group == "HD" ~  16.11/100)) %>%
+  dplyr::filter(fishing_hours > 0) %>%
+  group_by(year, lon_bin, lat_bin) %>%
+  summarise(area_km2 = sum(swept_area_m2, na.rm = T)/1e6,
+            vol_km3 = sum(p_depth*swept_area_m2, na.rm = T)/1e9) %>% 
+  ungroup() %>% 
+  select(lon_bin, lat_bin, vol_km3, area_km2, year) %>% 
+  collect() %>%
+  rename(x = lon_bin, y = lat_bin) %>%
+  dplyr::filter(!(year %in% c(2018, 2019, 2020))) # These years are misbehaving, so we're going to remove them for now. 
+```
 
+```{r}
+# Get swept volume
+sv <- estimate_sv(effort_df)
 
-     rename(lon = x,  lat = y)
+# Let's check our results - not visible, but let's keep going
+plot(sv$sv_2010)
 
-write_csv(eu_results_df,
-             file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0("EU","_results.csv")))
+# Crop model rasters
+params <- crop_params(model_params, sv)
 
-  eu_results_df %>%
-    select(lon, lat, contains("co2"), ocean_depth_m = depth, area_km2 = cell_km2) %>%
-    write_csv(file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0("EU", "_inputs_for_coupled_model.csv")))
+# Plot
+plot(params$carbon)
+  
+# Estimate SVR
+svr <- estimate_SVR(sv, params)
+
+# Let's check our results
+plot(svr)
+  
+# And finally, calculate CO2 efflux
+co2_efflux <- calculate_co2_flux(svr, params)
+
+# Let's check our results
+plot(co2_efflux)
+```
+
+```{r}
+# Aggregate and save results
+results <- params
+  
+add(results) <- co2_efflux
+  
+add(results) <- svr
+  
+# Save raster layer
+terra::writeRaster(results,
+                   file.path(gabon_project_dir, "data", "02-processed", "emissions", "gabon_efflux_results.tif"),
+                   overwrite = T)
+
+# Convert to df
+results_df <- results %>%
+  terra::as.data.frame(xy = T) %>%
+  mutate_all(~ifelse(is.nan(.), NA, .))
+
+# # Convert to df
+# results_df <- results %>%
+#   map_df(.f = terra::as.data.frame(., xy = T))
+
+# Save
+write_csv(results_df,
+          file.path(gabon_project_dir, "data", "02-processed", "emissions", "gabon_efflux_results.csv"))
+```
+
+# Summarize results
+
+```{r}
+# And now, summarize results
+#results_df <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "emissions", "gabon_efflux_results.csv"))
+results_co2_efflux <- results_df %>%
+  select(lon = x, lat = y, contains("co2"), ocean_depth_m = depth, area_km2 = cell_km2) %>%
+  gather("year", "mmol_co2", contains("co2")) %>%
+  dplyr::filter(!is.na(mmol_co2)) %>%
+  mutate(year = as.numeric(str_replace(year, "mmol_co2_", "")),
+         mt_co2 = round(mmol_co2/(22722*1000)/0.277, 3),
+         c_emissions = mt_co2*(1/3.67),
+         c_value_low = c_emissions*51,
+         c_value_high = c_emissions*190)
+```
+## Maps
+
+```{r}
+binned_efflux_map <- results_co2_efflux %>%
+  group_by(year, lat, lon) %>%
+  summarize(mt_co2 = sum(mt_co2, na.rm = T)) %>%
+  #dplyr::filter(year == 2017)
+  ggplot()+
+  geom_raster(aes(x = lon, y = lat, fill = mt_co2/1e3))+
+  map_layer+
+  gabon_eez_layer+
+  facet_grid(cols = vars(year))+
+  scale_fill_gradientn(colors = colorRamps::matlab.like(10))+
+  theme_basic_map()+
+  coord_sf(xlim = c(7, 11), ylim = c(-6.1, 1))+
+  labs(title = "CO2 efflux from trawling in the Gabonese EEZ",
+       subtitle = "0.01° resolution",
+       x = "",
+       y = "",
+       fill = "CO2 efflux (thousand mt)")+
+  theme(axis.text = element_blank())
+
+save_plots(binned_efflux_map,
+           file.path(gabon_project_dir, "figures", "data-prep", "emissions", "co2_efflux_by_year_map.png"),
+           width_in = 12,
+           height_in = 6)
+
+binned_efflux_map
+```
+
+## By year
+
+```{r}
+sum_by_year <- results_co2_efflux %>% 
+  group_by(year) %>% 
+  summarize(total_co2_emissions = sum(mt_co2),
+            total_c_emissions = sum(c_emissions),
+            total_c_value_low = sum(c_value_low),
+            total_c_value_high = sum(c_value_high)) %>%
+  mutate_at(vars(contains("total")), ~ ./1e6) 
+
+sum_by_year
+```
+
+```{r}
+# Calculate annual average cost and revenue
+avg_annual <- sum_by_year %>%
+  summarize(avg_co2_emissions = sum(total_co2_emissions)/n_distinct(year)*1e6,
+            avg_c_emissions = sum(total_c_emissions)/n_distinct(year)*1e6,
+            avg_c_value_low = sum(total_c_value_low)/n_distinct(year),
+            avg_c_value_high = sum(total_c_value_high)/n_distinct(year))
+
+avg_annual
 ```
 
 
-
-
+# ```{r}
+# run_cntry_calcs <- function(iso_code){
+#   #browser()
+#   cntr_effort_df <- get_cntry_effort(iso_code)
+#   
+#   cntry_sv <- estimate_cntry_sv(cntr_effort_df)
+#   
+#   cntry_params <- crop_params(model_params, cntry_sv)
+#   
+#   cntry_svr <- estimate_SVR(cntry_sv, cntry_params)
+#   
+#   cntry_co2_efflux <- calculate_co2_flux(cntry_svr, cntry_params)
+#   
+#   cntry_results <- cntry_params
+#   
+#   add(cntry_results) <- cntry_co2_efflux
+#   
+#   add(cntry_results) <- cntry_svr
+#   
+#   cntry_results_df <- cntry_results %>% 
+#      terra::as.data.frame(xy = T) %>% 
+#      rename(lon = x,  lat = y)
+#   
+#   terra::writeRaster(cntry_results,
+#                      file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0(iso_code,"_results.tif")),
+#                      overwrite = T)
+#   
+#   write_csv(cntry_results_df,
+#              file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0(iso_code,"_results.csv")))
+# 
+#   cntry_results_df %>%
+#     select(lon, lat, contains("co2"), ocean_depth_m = depth, area_km2 = cell_km2) %>%
+#     write_csv(file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0(iso_code, "_inputs_for_coupled_model.csv")))
+#   
+# }
+# ```
+# 
+# #  Summarize results
+# 
+# ```{r}
+# result_files <- list.files(file.path(eu_project_dir, "data", "03-output", "co2-efflux"), 
+#                          pattern = "results.csv", 
+#                          full.names = T)
+# 
+# results_ls <- result_files %>% 
+#   map(read_csv, col_types = cols(.default = col_double())
+#   )
+# 
+# names(results_ls) <- eu_isos
+# 
+# results_df <- map_df(results_ls, ~as.data.frame(.x), .id="id")
+# 
+# results_df %>% 
+#   select(country = id, contains("co2")) %>% 
+#   group_by(country) %>% 
+#   summarise_all(sum,na.rm = T) %>% 
+#   mutate_at(vars(contains("co2")), 
+#             ~round(.x/(22722*1000)/10^6/0.277, 3)) 
+#   pivot_longer(col = -country,  names_to = c('year'), names_prefix = "mmol_co2_", values_to = "million_tons_co2") %>% 
+#   mutate(million_tons_co2_high = round(million_tons_co2/0.277, 3))
+# ```
+# 
 
 
