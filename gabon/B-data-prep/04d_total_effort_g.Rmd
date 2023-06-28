@@ -30,7 +30,8 @@ vms_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed"
   dplyr::select(-c(total_fishing_days, total_fishing_hours, total_fishing_kwh, total_distance_fished_nm, total_swept_area_m2)) %>%
   rename_at(vars(contains("_2")), ~str_replace(., "_2", ""))
 
-vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_list_2016_2021.rds"))
+# Vessel list
+vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds"))
 ```
 
 # Vessel-year totals

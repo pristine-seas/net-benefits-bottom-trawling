@@ -20,11 +20,15 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
-# Vessel list
-# vessel_list <- read_rds(file.path(emLab_project_dir, ""))
+# # Vessel list
+# vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds")) %>%
+#   dplyr::select(ssvid, shipname_n, company, flag)
 
 # Total Costs 
 total_costs <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
+  # mutate(ssvid = case_when(shipname_n == "RENOVATION2" ~ "211347002",
+  #                          T ~ as.character(ssvid))) %>%
+  # left_join(vessel_list %>% rename(ssvid = mmsi), by = c("ssvid", "shipname_n", "company", "flag"))
 ```
 
 
@@ -39,64 +43,90 @@ ef <- 3.17
 # Calculate emissions
 emissions <- total_costs %>% 
   dplyr::mutate(emissions_low = total_fuel_consumption_low * ef,
-                emissions_low_with_gaps = total_fuel_consumption_with_gaps_low * ef, 
-                emissions_high = total_fuel_consumption_high * ef, 
-                emissions_high_with_gaps = total_fuel_consumption_with_gaps_high * ef)
-  
+                emissions_high = total_fuel_consumption_high * ef)
 ```
 
-```{r save-emissions, message=F, warning=F}
+# Value Emissions
+
+In order to put a cost on the magnitude of CO2 emitted, we need to do two steps:
+1. Convert tons of CO2 to tons of carbon, since that's what we're valuing;
+2. Apply the social cost of carbon
+
+```{r}
+emissions_valued <- emissions %>%
+  mutate(c_emissions_low = emissions_low*(1/3.67),
+         c_emissions_high = emissions_high*(1/3.67),
+         c_value_low = c_emissions_low*51,
+         c_value_high = c_emissions_high*190)
+```
+
+```{r}
 # Save emissions
-write_csv(emissions, file.path(emLab_project_dir, "data/02_processed/emissions/vessel_year_fuel_emissions.csv"))
+write_csv(emissions, file.path(gabon_project_dir, "data", "02-processed", "emissions", "vessel_year_fuel_emissions.csv"))
 ```
 
 # Summarize Emissions
 
 Summary of emissions by year and emissions by flag.
 
-```{r emissions-summary, message=F, warning=F}
-sum_by_year <- emissions %>% 
+```{r}
+sum_by_year <- emissions_valued %>% 
   group_by(year) %>% 
   summarize(total_emissions_low = sum(emissions_low),
-            total_emissions_low_gaps = sum(emissions_low_with_gaps),
             total_emissions_high = sum(emissions_high),
-            total_emissions_high_gaps = sum(emissions_high_with_gaps))
+            total_c_low = sum(c_emissions_low),
+            total_c_high = sum(c_emissions_high),
+            total_c_value_low = sum(c_value_low),
+            total_c_value_high = sum(c_value_high)) %>%
+  mutate_at(vars(contains("total")), ~ ./1e6) 
 
-sum_by_flag <- emissions %>% 
-  group_by(flag, year) %>% 
+sum_by_year
+```
+```{r}
+# Calculate annual average cost and revenue
+avg_annual <- sum_by_year %>%
+  summarize(avg_emissions_low = sum(total_emissions_low)/n_distinct(year)*1e6,
+            avg_emissions_high = sum(total_emissions_high)/n_distinct(year)*1e6,
+            avg_c_low = sum(total_c_low)/n_distinct(year)*1e6,
+            avg_c_high = sum(total_c_high)/n_distinct(year)*1e6,
+            avg_c_value_low = sum(total_c_value_low)/n_distinct(year),
+            avg_c_value_high = sum(total_c_value_high)/n_distinct(year)) %>%
+  mutate(company = "All")
+
+avg_annual
+```
+
+```{r emissions-summary, message=F, warning=F}
+sum_by_company <- emissions_valued %>% 
+  group_by(company, year) %>% 
   summarize(total_emissions_low = sum(emissions_low),
-            total_emissions_low_gaps = sum(emissions_low_with_gaps),
             total_emissions_high = sum(emissions_high),
-            total_emissions_high_gaps = sum(emissions_high_with_gaps))
+            total_c_low = sum(c_emissions_low),
+            total_c_high = sum(c_emissions_high),
+            total_c_value_low = sum(c_value_low),
+            total_c_value_high = sum(c_value_high)) %>%
+  ungroup() %>%
+  complete(company, year)
 
 # Graph by flag and year
-emissions_plot <- ggplot(sum_by_flag) + 
+emissions_plot_company <- ggplot(sum_by_company) + 
   geom_point(aes(x=year, y=total_emissions_low), color = 'red') + 
-  geom_line(aes(x=year, y=total_emissions_low, id=flag), color = 'red') + 
-  geom_point(aes(x=year, y=total_emissions_low_gaps), color = 'midnightblue') + 
-  geom_line(aes(x=year, y=total_emissions_low_gaps, id=flag), color = 'midnightblue') + 
+  geom_line(aes(x=year, y=total_emissions_low, id=company), color = 'red') + 
   geom_point(aes(x=year, y=total_emissions_high), color = 'purple') + 
-  geom_line(aes(x=year, y=total_emissions_high, id=flag), color = 'purple') + 
-  geom_point(aes(x=year, y=total_emissions_high_gaps), color = 'forestgreen') + 
-  geom_line(aes(x=year, y=total_emissions_high_gaps, id=flag), color = 'forestgreen') + 
+  geom_line(aes(x=year, y=total_emissions_high, id=company), color = 'purple') + 
   labs(x = "Year",
        y = "CO2 Emissions (tons)",
-       title = "Total CO2 Emissions from Fuel by Flag",
-       subtitle = "Red-low estimate, blue-low estimate with gaps, purple-high estimate, green-high estimate with gaps") + 
+       title = "Total CO2 emissions from fuel by company",
+       subtitle = "Red-low estimate, purple-high estimate") + 
   scale_x_continuous(expand = c(0.05,0.05),
-                     breaks = c(2016,2017,2018)) + 
-  scale_y_continuous(expand =c(0,0),
-                     limits = c(0, 800000),
-                     breaks = seq(0,800000,by=200000)) + 
-  facet_wrap(~flag) + 
+                     breaks = c(2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2020,2021)) + 
+  facet_wrap(~company, ncol =1) + 
   theme_bw()
 
-```
+save_plots(emissions_plot_company,
+           file.path(gabon_project_dir, "figures", "data-prep", "emissions", "co2_emissions_by_company_year.png"),
+           width_in = 6,
+           height_in = 6.5)
 
-```{r save-emissions-plot}
-ggsave(emissions_plot,
-       file = file.path(here::here(), "/saved-plots/emissions/emissions_by_flag_year.png"),
-       width = 15,
-       height = 8)
+emissions_plot_company
 ```
-

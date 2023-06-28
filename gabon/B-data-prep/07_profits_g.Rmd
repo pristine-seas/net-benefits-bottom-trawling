@@ -128,13 +128,14 @@ avg_annual <- profits_year %>%
 
 avg_annual
 ```
+
 ```{r}
 # Make plot of revenue by year
 profit_year_graph <- profits_year %>% 
   ggplot() + 
   geom_errorbar(aes(x = year, ymin = profit_low, ymax = profit_high), width = 0.2, color = "midnightblue") +
   geom_hline(yintercept = avg_annual$avg_profit_low, lty = "dashed")+
-  annotate("text", x = 2020.75, y = avg_annual$avg_profit_low*1.1, label = paste0("$", round(avg_annual$avg_profit_low, 1), " million"))+
+  annotate("text", x = 2020.75, y = avg_annual$avg_profit_low*1.4, label = paste0("$", round(avg_annual$avg_profit_low, 1), " million"))+
   labs(x = 'Year',
        y = 'Profits (million USD)',
        title = "Annual Fisheries Profits") + 
@@ -143,8 +144,10 @@ profit_year_graph <- profits_year %>%
 # Save
 save_plots(profit_year_graph,
            file.path(gabon_project_dir, "figures", "data-prep", "profits", "profits_simple_by_year.png"),
-           width_in = 7.5,
+           width_in = 12,
            height_in = 6)
+
+profit_year_graph
 ```
 
 
