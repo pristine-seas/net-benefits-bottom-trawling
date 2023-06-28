@@ -23,12 +23,12 @@ editor_options:
 source(here::here("common.R"))
 
 # Load files we need
-# ais_eez_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_eez_effort_ssvid_by_year.rds"))
-
 ais_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_total_effort_ssvid_by_year.rds"))
 
 vms_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds")) %>%
-  mutate(year = as.numeric(year))
+  mutate(year = as.numeric(year)) %>%
+  dplyr::select(-c(total_fishing_days, total_fishing_hours, total_fishing_kwh, total_distance_fished_nm, total_swept_area_m2)) %>%
+  rename_at(vars(contains("_2")), ~str_replace(., "_2", ""))
 
 vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_list_2016_2021.rds"))
 ```
@@ -88,7 +88,6 @@ effort_by_company_dat <- vessel_year_totals %>%
   ungroup() %>%
   complete(company, year) %>%
   fill(type) %>%
-  #mutate_at(vars(contains("active"), contains("fishing")), ~ifelse(is.na(.), 0, .)) %>%
   gather("effort_type", "effort", 4:8) %>%
   mutate(measure = case_when(effort_type %in% c("active_days", "fishing_days") ~ "days",
                              effort_type %in% c("active_hours", "fishing_hours") ~ "hours",
@@ -105,8 +104,8 @@ effort_by_company_plot <- effort_by_company_dat %>%
 
 save_plots(effort_by_company_plot,
            file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "effort_by_company_timeseries_plot.png"),
-           width_in = 7.5,
-           height_in = 6)
+           width_in = 7,
+           height_in = 7)
 
 effort_by_company_plot
 ```

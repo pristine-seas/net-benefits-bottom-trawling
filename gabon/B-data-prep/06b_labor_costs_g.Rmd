@@ -30,10 +30,15 @@ source(here::here("common.R"))
 ```{r}
 # Labor costs for Gabon
 gabon_labor_costs <- data.frame(year = 2010:2021,
-                                labor_cost_per_day = 9.67) 
+                                labor_cost_per_day = 9.67)
 
-# Average income/consumption per day (2017) from Our World in Data is $12.34
-# Alternatively, we could use the median which is $9.67
+# Since we only have the one time point which was in 2017 (the median), let's convert those dollars to their annual equivalents. 
+gabon_labor_costs <- gabon_labor_costs %>%
+  left_join(rates, by = "year") %>%
+  mutate(labor_cost_per_day = labor_cost_per_day*(1/infl_rate)) %>%
+  dplyr::select(-infl_rate, -cpi)
+
+# Alternatively, we could use the average income/consumption per day (2017) from Our World in Data is $12.34
 ```
 
 # Vessel-Level Labor Costs
@@ -56,6 +61,9 @@ vessel_characteristics_ais <- read_csv(file.path(gabon_project_dir, "data", "02-
 vessel_characteristics_vms <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_complete_vessel_characteristics_by_year.csv")) %>% 
   dplyr::select(shipname_n, year, flag, length_m, crew_size, company)
 ```
+
+## AIS
+
 ```{r}
 # Add characteristics
 vessel_years_ais <- vessel_year_costs_ais %>% 
@@ -72,14 +80,19 @@ vessel_year_labor_costs_ais <- vessel_years_ais %>%
   mutate(total_labor_cost = days * crew_size * labor_cost_per_day) %>% 
   left_join(rates, by = "year") %>%
   mutate(total_labor_cost = total_labor_cost*infl_rate) %>%
-  dplyr::select(ssvid, year, flag, company, days, total_labor_cost, labor_cost_per_day)
+  dplyr::select(ssvid, year, flag, company, crew_size, days, total_labor_cost, labor_cost_per_day) %>%
+  mutate(fte_positions = round((days/83)*crew_size, 0))
+```
 
+```{r}
 # Check for NAs 
 labor_cost_na_ais <- vessel_year_labor_costs_ais %>% 
   dplyr::filter(is.na(total_labor_cost)) #0
 
 write_csv(vessel_year_labor_costs_ais, file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_labor_costs_2021usd.csv"))
 ```
+
+## VMS
 
 ```{r}
 # Add characteristics
@@ -97,7 +110,8 @@ vessel_year_labor_costs_vms <- vessel_years_vms %>%
   mutate(total_labor_cost = days * crew_size * labor_cost_per_day) %>% 
   left_join(rates, by = "year") %>%
   mutate(total_labor_cost = total_labor_cost*infl_rate) %>%
-  dplyr::select(shipname_n, year, flag, company, days, total_labor_cost, labor_cost_per_day)
+  dplyr::select(shipname_n, year, flag, company, crew_size, days, total_labor_cost, labor_cost_per_day) %>%
+  mutate(fte_positions = round((days/83)*crew_size, 0))
 
 # Check for NAs 
 labor_cost_na_vms <- vessel_year_labor_costs_vms %>% 
@@ -111,6 +125,36 @@ write_csv(vessel_year_labor_costs_vms, file.path(gabon_project_dir, "data", "02-
 ```{r}
 all_labor_costs <- vessel_year_labor_costs_ais %>%
   bind_rows(vessel_year_labor_costs_vms)
+```
+
+# Summarize Labor Costs
+
+```{r}
+# Labor costs by year 
+all_labor_costs %>% 
+  group_by(year) %>% 
+  summarise(labor_cost_mil_usd = sum(total_labor_cost)/10^6,
+            crew_jobs = round(sum(crew_size)),
+            fte_jobs = sum(fte_positions)) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Labor costs by company and year
+all_labor_costs %>% 
+  group_by(company, year) %>% 
+  summarise(labor_cost_mil_usd = sum(total_labor_cost)/10^6,
+            crew_jobs = round(sum(crew_size)),
+            fte_jobs = sum(fte_positions)) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Avg annual labor by company
+all_labor_costs %>% 
+  dplyr::filter(year == 2017) %>%
+  group_by(company) %>% 
+  summarise(n_years = n_distinct(year),
+            labor_cost_mil_usd = sum(total_labor_cost)/10^6/n_years,
+            crew_jobs = sum(crew_size)/n_years,
+            fte_jobs = sum(fte_positions)/n_years) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
 ```
 
 
@@ -269,24 +313,6 @@ all_labor_costs <- vessel_year_labor_costs_ais %>%
 <!-- ```{r save-labor-costs, message=F, warning=F} -->
 <!-- write_csv(compare_gf, file.path(emLab_project_dir, "data/02_processed/costs/labor_costs_gapfilled_2018usd.csv")) -->
 <!-- ``` -->
-
-# Summarize Labor Costs
-
-```{r}
-# Labor costs by year 
-all_labor_costs %>% 
-  group_by(year) %>% 
-  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6) %>%
-  dplyr::mutate_if(is.numeric, round, 2)
-
-# Labor costs by company
-all_labor_costs %>% 
-  group_by(company) %>% 
-  summarise(total_labor_cost_mil_usd = sum(total_labor_cost)/10^6,
-            n_years = n_distinct(year)) %>%
-  mutate(avg_labor_cost_mil_usd = total_labor_cost_mil_usd/n_years) %>%
-  dplyr::mutate_if(is.numeric, round, 2)
-```
 
 <!-- ```{r} -->
 <!-- # Make boxplot -->

@@ -67,6 +67,12 @@ fuel_mdo <- fuel_juan %>%
   dplyr::mutate(fuel_type = 'mdo') %>% 
   dplyr::select(date, price_usd_mt = price, fuel_type)
 
+# Join world bank data
+fuels_wb <- fuel_wb_africa %>%
+  mutate(date = ymd(paste0(year, "-01", "01")),
+         fuel_type = "diesel") %>%
+  dplyr::select(date, price_usd_mt, fuel_type)
+
 # Join fuel types for 2013-2016
 fuels_comp <- fuel_gavin %>% 
   dplyr::filter(date >= '2010-01-01') %>% 
@@ -77,12 +83,14 @@ fuels_comp <- fuel_gavin %>%
 price_plot <- ggplot() +
   geom_line(data = fuels_comp,
             aes(x=date, y=price_usd_mt, group = fuel_type, color = fuel_type)) + 
+  geom_point(data = fuels_wb,
+             aes(x=date, y = price_usd_mt), color = "black")+
   scale_x_date(expand = c(0,0), 
                date_breaks = "1 years",
                date_labels = "%Y") + 
   scale_y_continuous(expand = c(0,0), 
-                     limits = c(150, 1200),
-                     breaks = seq(300, 1200, by=300)) + 
+                     limits = c(150, 1500),
+                     breaks = seq(300, 1500, by=300)) + 
   scale_colour_brewer(palette = "Set1") + 
   labs(x = "Date", 
        y = "Fuel Price (USD / metric ton)",
@@ -92,7 +100,9 @@ price_plot <- ggplot() +
 
 # Save
 save_plots(price_plot,
-           file.path(gabon_project_dir, "figures", "data-prep", "fuel-costs", "fuel_price_comparison.png"))
+           file.path(gabon_project_dir, "figures", "data-prep", "fuel-costs", "fuel_price_comparison.png"),
+           width_in = 6.5,
+           height_in = 4.5)
 
 price_plot
 ```
@@ -117,7 +127,7 @@ mgo_fuel_price <- mgo_fuel_price %>%
   bind_rows(fuel_price_add)
 
 # Save to project folder
-write_csv(mgo_fuel_price, file.path(gabon_project_dir, "data", "02-processed", "mgo_fuel_prices_2010_2021.csv"))
+write_csv(mgo_fuel_price, file.path(gabon_project_dir, "data", "02-processed", "costs", "mgo_fuel_prices_2010_2021.csv"))
 
 # Write table to Bigquery for fuel cost calculation
 bq_table(project = bq_project, 
@@ -295,6 +305,7 @@ fuel_cost <- bq_project_query(bq_project,
                               sql_fuel_cost) %>% 
   bq_table_download(n_max = Inf)
 ```
+
 ```{r gf-fuel-costs, message=F, warning=F}
 # Find where estimates are missing
 fuel_cost_na_ais <- fuel_cost %>% 
@@ -306,7 +317,7 @@ fuel_cost_na_ais <- fuel_cost %>%
 
 Now we repeat the process for our VMS data. 
 
-*Note (6/26/23) - Look into implied speed from GFW and how we might need to add this to the VMS data. For now, just setting equal to speed*
+*Note (6/26/23) - Look into implied speed from GFW and how this differs from speed. We might need to add this to the VMS data, and it may also solve some of our issues with the speed field. For now, just setting equal to speed.*
 
 ```{r sql-fuel-cost, eval=F}
 sql_fuel_cost_vms <- "#StandardSQL
@@ -354,12 +365,12 @@ WITH
     SELECT 
       *,
       CASE
-      WHEN fishing_score = 1 AND fishing_hours > 0
+      WHEN fishing_hours > 0
       THEN 0.75
       ELSE 0.9*((POW(implied_speed_knots/design_speed_knots, 3) + 0.285)/1.285)
       END 
       AS main_load_factor,
-      IF(fishing_score = 1 AND fishing_hours > 0, .5, .3) AS aux_load_factor
+      IF(fishing_hours > 0, .5, .3) AS aux_load_factor
     FROM (
       SELECT
         shipname_n,
@@ -370,7 +381,7 @@ WITH
         hours,
         fishing_score,
         CASE 
-        WHEN fishing_score = 1
+        WHEN fishing_score_2 = 1
         THEN hours
         ELSE 0
         END 
@@ -477,25 +488,6 @@ fuel_cost_na_vms <- fuel_cost_vms %>%
 Bring all fuel costs for each vessel-year to 2021 USD. Inflation rates are based on the CPI using the formula $CPI_{2021}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://www.bls.gov/cpi/data.htm). 
 
 ```{r}
-ref_cpi <- 271.0
-
-# inflation rates 2010-2021
-rates <- data.frame(year = c(2010:2021),
-                    infl_rate = c(ref_cpi/218.1, 
-                                  ref_cpi/224.9, 
-                                  ref_cpi/229.6, 
-                                  ref_cpi/233.0, 
-                                  ref_cpi/236.7, 
-                                  ref_cpi/237.0, 
-                                  ref_cpi/240.0, 
-                                  ref_cpi/245.1, 
-                                  ref_cpi/251.1, 
-                                  ref_cpi/255.7, 
-                                  ref_cpi/258.8, 
-                                  ref_cpi/271.0))
-```
-
-```{r}
 # Convert
 fuel_cost_adj_ais <- fuel_cost %>% 
   left_join(rates, by = "year") %>% 
@@ -523,4 +515,56 @@ fuel_costs_filtered_vms <- fuel_cost_adj_vms %>%
 write_csv(fuel_costs_filtered_ais, file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_vessel_year_2021usd.csv"))
 
 write_csv(fuel_costs_filtered_vms, file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_vessel_year_2021usd.csv"))
+```
+
+# Summarize Fuel Costs
+
+```{r}
+# Load files
+fuel_costs_filtered_ais <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_vessel_year_2021usd.csv"))
+
+fuel_costs_filtered_vms <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_vessel_year_2021usd.csv"))
+
+# Vessel length from the characteristics 
+vessel_characteristics_ais <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "ais_complete_vessel_characteristics_by_year.csv")) %>% 
+  dplyr::select(ssvid, year, flag, length_m, crew_size, company)
+
+vessel_characteristics_vms <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_complete_vessel_characteristics_by_year.csv")) %>% 
+  dplyr::select(shipname_n, year, flag, length_m, crew_size, company)
+
+# Add characteristics
+ais_fuel_costs <- fuel_costs_filtered_ais %>% 
+  left_join(vessel_characteristics_ais, by = c("ssvid", "year"))
+
+vms_fuel_costs <- fuel_costs_filtered_vms %>%
+  left_join(vessel_characteristics_vms, by = c("shipname_n", "year"))
+
+# Join
+all_fuel_costs <- ais_fuel_costs %>%
+  bind_rows(vms_fuel_costs)
+```
+
+```{r}
+# Labor costs by year 
+all_fuel_costs %>% 
+  group_by(year) %>% 
+  summarise(fuel_cost_low_mil_usd = sum(total_fuel_cost_low)/10^6,
+            fuel_cost_high_mil_usd = sum(total_fuel_cost_high)/10^6) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Labor costs by company and year
+all_fuel_costs %>% 
+  group_by(company, year) %>% 
+  summarise(fuel_cost_low_mil_usd = sum(total_fuel_cost_low)/10^6,
+            fuel_cost_high_mil_usd = sum(total_fuel_cost_high)/10^6) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Avg annual labor by company
+all_fuel_costs %>% 
+  dplyr::filter(year == 2017) %>%
+  group_by(company) %>% 
+  summarise(n_years = n_distinct(year),
+            fuel_cost_low_mil_usd = (sum(total_fuel_cost_low)/10^6)/n_years,
+            fuel_cost_high_mil_usd = (sum(total_fuel_cost_high)/10^6)/n_years) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
 ```

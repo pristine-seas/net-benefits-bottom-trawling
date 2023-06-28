@@ -19,18 +19,8 @@ ref_cpi <- 271.0
 
 # inflation rates 2010-2021
 rates <- data.frame(year = c(2010:2021),
-                    infl_rate = c(ref_cpi/218.1, 
-                                  ref_cpi/224.9, 
-                                  ref_cpi/229.6, 
-                                  ref_cpi/233.0, 
-                                  ref_cpi/236.7, 
-                                  ref_cpi/237.0, 
-                                  ref_cpi/240.0, 
-                                  ref_cpi/245.1, 
-                                  ref_cpi/251.1, 
-                                  ref_cpi/255.7, 
-                                  ref_cpi/258.8, 
-                                  ref_cpi/271.0))
+                    cpi = c(218.1, 224.9, 229.6, 233.0, 236.7, 237.0, 240.0, 245.1, 251.1, 255.7, 258.8, 271.0)) %>%
+  mutate(infl_rate = ref_cpi/cpi)
 
 # EU States: Austria, Belgium, Bulgaria, Croatia, Cyprus, Czech Republic, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden  
 eu_states_iso2 <- c("Austria" = "AU", "Belgium" = "BE", "Bulgaria" = "BG", "Croatia" = "HR", "Cyprus" = "CY", "Czech Republic" = "CZ", "Denmark" = "DK", "Estonia" = "EE", "Finland" = "FI", "France" = "FR", "Germany" = "DE", "Greece" = "EL", "Hungary" = "HU", "Ireland" = "IE", "Italy" = "IT", "Latvia" = "LV", "Lithuania" = "LT", "Luxembourg" = "LU", "Malta" = "MT", "Netherlands" = "NL", "Poland" = "PL", "Portugal" = "PT", "Romania" = "RO", "Slovakia" = "SK", "Slovenia" = "SI", "Spain" = "ES", "Sweden" = "SE")

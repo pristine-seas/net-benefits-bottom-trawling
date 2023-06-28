@@ -54,11 +54,8 @@ cost_summary_ais <- fuel_and_labor %>%
             total_labor_cost_millions = sum(total_labor_cost)/1000000,
             total_fuel_cost_millions_low = sum(total_fuel_cost_low)/1000000,
             total_fuel_cost_millions_high = sum(total_fuel_cost_high)/1000000) %>% 
-  dplyr::mutate(labor_low = mean_labor_cost_per_day,
-                labor_high = mean_labor_cost_per_day) %>% 
-  dplyr::mutate(total_fuel_and_labor_costs_low_bound = total_fuel_cost_millions_low + labor_low,
-                total_fuel_and_labor_costs_high_bound = total_fuel_cost_millions_high + labor_high) %>% 
-  dplyr::select(-labor_low, -labor_high)
+  dplyr::mutate(total_fuel_and_labor_costs_low_bound = total_fuel_cost_millions_low + total_labor_cost_millions,
+                total_fuel_and_labor_costs_high_bound = total_fuel_cost_millions_high + total_labor_cost_millions)
 
 kable(cost_summary_ais,
       col.names = c("Year", "Total Number of Vessels", "Active Days (thousands)", "Average Active Days per Vessel",
@@ -86,6 +83,7 @@ total_costs <- fuel_and_labor %>%
 ## Save Total Costs
 
 <!-- Based the above figures, the RF method of gapfilling seems to be more consistent across flags compared to the ranked method for determining fraction of total cost from fuel and labor. To keep things consistent, we'll use the RF gapfilled values of labor cost as well. The low fuel cost with gaps is the closest on average to the reported fuel costs so we'll use this estimate. We save the entire total costs data with all the various calculations but the analysis will use the values from the `total_cost_low_rf` column.   -->
+
 ```{r save-total-costs, message=F, warning=F}
 # # Organize the total costs data 
 # final_costs_vessel_year <- total_costs %>% 
@@ -99,6 +97,31 @@ total_costs <- fuel_and_labor %>%
 
 # Save the entire total costs data 
 write_csv(total_costs, file.path(gabon_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
+```
+
+```{r}
+# Labor costs by year 
+total_costs %>% 
+  group_by(year) %>% 
+  summarise(total_cost_low = sum(total_cost_low),
+            total_cost_high = sum(total_cost_high)) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Labor costs by company and year
+total_costs %>% 
+  group_by(company, year) %>% 
+  summarise(total_cost_low = sum(total_cost_low),
+            total_cost_high = sum(total_cost_high)) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+
+# Avg annual labor by company
+total_costs %>% 
+  dplyr::filter(year == 2017) %>%
+  group_by(company) %>% 
+  summarise(n_years = n_distinct(year),
+            total_cost_low = (sum(total_cost_low)/1e6)/n_years,
+            total_cost_high = (sum(total_cost_high)/1e6)/n_years) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
 ```
 
 <!-- # Apportion Total Costs  -->
