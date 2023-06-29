@@ -29,12 +29,11 @@ rerun_sql <- F
 Create a table of EEZ information for Gabon  
 
 ```{r query-geographic-boundaries}
-sql_eez_index <- "#StandardSQL
+sql_eez_index <- "CREATE OR REPLACE TABLE
+  trawling_economics_gabon.eez_indez AS
 
   # Select EEZ info for Gabon
-  # Joint areas are included if both countries are on the list
-  # Disputed areas are excluded 
-  
+
   SELECT 
     eez_id,
     reporting_name,
@@ -47,38 +46,16 @@ sql_eez_index <- "#StandardSQL
     territory1_iso3 IN ('GAB')
   AND eez_type != 'Disputed'
   ORDER BY territory1_iso3"
-```
 
-```{r}
-if(rerun_sql){
-  
-  # Table to save output
-  eez_index_table <- bq_table(project = bq_project,
-                              table = "eez_index",
-                              dataset = "trawling_economics_gabon")
-
-  # Create/delete table
-  if(bq_table_exists(eez_index_table)){
-    bq_table_delete(eez_index_table)
-  }else{
-    bq_table_create(eez_index_table)
-  }
-  
   # Run query
-  eez_index_table <- bq_project_query(bq_project, 
-                                      query = sql_eez_index,
-                                      destination_table = eez_index_table,
-                                      use_legacy_sql = FALSE,
-                                      allowLargeResults = TRUE) %>%
+  eez_index <- bq_project_query(bq_project, 
+                                query = sql_eez_index,
+                                use_legacy_sql = FALSE,
+                                allowLargeResults = TRUE) %>%
     bq_table_download()
   
   # Save locally too
-  write_rds(eez_index_table, file.path(gabon_project_dir, "data", "02-processed", "eez_index.Rds"))
-  
-}else{
-  
-  eez_index_table <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "eez_index.Rds"))
-
-}
+  write_rds(eez_index, file.path(gabon_project_dir, "data", "02-processed", "eez_index.Rds"))
 ```
+
 

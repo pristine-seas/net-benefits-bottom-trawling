@@ -318,6 +318,11 @@ write_csv(results_df,
 # Summarize results
 
 ```{r}
+results_df <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "emissions", "gabon_efflux_results.csv"))
+```
+
+
+```{r}
 # And now, summarize results
 #results_df <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "emissions", "gabon_efflux_results.csv"))
 results_co2_efflux <- results_df %>%
@@ -330,6 +335,7 @@ results_co2_efflux <- results_df %>%
          c_value_low = c_emissions*51,
          c_value_high = c_emissions*190)
 ```
+
 ## Maps
 
 ```{r}
@@ -375,6 +381,29 @@ sum_by_year
 ```
 
 ```{r}
+# Graph by flag and year
+emissions_plot_year <- ggplot(sum_by_year) + 
+  geom_point(aes(x=year, y=total_co2_emissions), color = 'red') + 
+  geom_line(aes(x=year, y=total_co2_emissions), color = 'red') + 
+  # geom_point(aes(x=year, y=total_c_value_high), color = 'purple') + 
+  # geom_line(aes(x=year, y=total_emissions_high, id=company), color = 'purple') + 
+  labs(x = "Year",
+       y = "CO2 Emissions (million tons)",
+       title = "Total CO2 emissions from sediment disturbance") + 
+  scale_x_continuous(expand = c(0.05,0.05),
+                     breaks = c(2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2020,2021)) + 
+  theme_bw()
+
+save_plots(emissions_plot_year,
+           file.path(gabon_project_dir, "figures", "data-prep", "emissions", "co2_efflux_by_year.png"),
+           width_in = 6,
+           height_in = 6.5)
+
+emissions_plot_year
+```
+
+
+```{r}
 # Calculate annual average cost and revenue
 avg_annual <- sum_by_year %>%
   summarize(avg_co2_emissions = sum(total_co2_emissions)/n_distinct(year)*1e6,
@@ -384,6 +413,41 @@ avg_annual <- sum_by_year %>%
 
 avg_annual
 ```
+# By company and year
+
+```{r}
+sum_by_company <- results_co2_efflux %>% 
+  group_by(company, year) %>% 
+   summarize(avg_co2_emissions = sum(total_co2_emissions)/n_distinct(year)*1e6,
+            avg_c_emissions = sum(total_c_emissions)/n_distinct(year)*1e6,
+            avg_c_value_low = sum(total_c_value_low)/n_distinct(year),
+            avg_c_value_high = sum(total_c_value_high)/n_distinct(year)) %>%
+  ungroup() %>%
+  complete(company, year)
+
+# Graph by flag and year
+emissions_plot_company <- ggplot(sum_by_company) + 
+  geom_point(aes(x=year, y=total_emissions_low), color = 'red') + 
+  geom_line(aes(x=year, y=total_emissions_low, id=company), color = 'red') + 
+  geom_point(aes(x=year, y=total_emissions_high), color = 'purple') + 
+  geom_line(aes(x=year, y=total_emissions_high, id=company), color = 'purple') + 
+  labs(x = "Year",
+       y = "CO2 Emissions (tons)",
+       title = "Total CO2 emissions from fuel by company",
+       subtitle = "Red-low estimate, purple-high estimate") + 
+  scale_x_continuous(expand = c(0.05,0.05),
+                     breaks = c(2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2020,2021)) + 
+  facet_wrap(~company, ncol =1) + 
+  theme_bw()
+
+save_plots(emissions_plot_company,
+           file.path(gabon_project_dir, "figures", "data-prep", "emissions", "co2_emissions_by_company_year.png"),
+           width_in = 6,
+           height_in = 6.5)
+
+emissions_plot_company
+```
+
 
 
 # ```{r}

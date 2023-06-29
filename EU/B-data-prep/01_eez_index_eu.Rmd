@@ -1,0 +1,62 @@
+---
+title: "EEZ Index"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE}
+# Script-specific packages
+
+# Source common R file
+source(here::here("common.R"))
+```
+
+# EEZ Index
+
+Create a table of EEZ information for all European states of interest. We're including all EU Member States (+ the Faroe Islands), as well as Norway (+ Svalbard and Jan Mayen), the UK (+ Jersey and Guernsey), and Iceland. 
+
+*Note (3/27/23) - Added Iceland and UK territories (Guernsey and Jersey)*
+*Note (6/29/23) - Decided not to include Albania, Georgia, Montenegro, Russia, Turkey, and Ukraine for now*
+
+```{r query-geographic-boundaries}
+iso3_codes <- paste0("'", paste0(c(eu_states_iso3, other_states_iso3, eu_territories_iso3), collapse = "','"), "'")
+
+sql_eez_index <- paste0("CREATE OR REPLACE TABLE
+  trawling_economics_europe.eez_index AS
+
+  # Select EEZ info for EU countries + Norway + UK + Iceland
+  # Joint areas are included if both countries are on the list
+  # Disputed areas are excluded 
+  
+  SELECT 
+    eez_id,
+    reporting_name,
+    territory1 AS territory,
+    territory1_iso3 AS iso3,
+    eez_type
+  FROM 
+    `world-fishing-827.gfw_research.eez_info`
+  WHERE 
+    territory1_iso3 IN (", iso3_codes, ")
+  AND eez_type != 'Disputed'
+  ORDER BY territory1_iso3")
+
+eez_index <- bq_project_query(bq_project, 
+                              query = sql_eez_index,
+                              use_legacy_sql = FALSE,
+                              allowLargeResults = TRUE) %>%
+    bq_table_download()
+
+write_rds(eez_index,
+        file.path(eu_project_dir, "data", "02-processed", "eez_index.Rds"))
+```
