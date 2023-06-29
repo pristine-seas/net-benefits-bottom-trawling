@@ -69,6 +69,8 @@ eu_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com
 
 emLab_data_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/data"
 
+emLab_projects_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/projects/current-projects"
+
 ### Analysis general settings --------------------------------------------------
 year_min <- 2016
 year_max <- 2021

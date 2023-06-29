@@ -57,6 +57,8 @@ catch_compare_national <- catch_clean_national %>%
 catch_compare <- catch_compare_sau %>%
   bind_rows(catch_compare_national) %>%
   dplyr::filter(year >= 2010 & year <= 2021)
+
+saveRDS(catch_compare, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "combined_catch_data.Rds"))
 ```
 
 ```{r}

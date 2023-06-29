@@ -1,0 +1,62 @@
+---
+title: 'Calculate food security value - Gabon'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+library(scales)
+
+# Load helper script
+source(here::here("common.R"))
+
+# Load combined catch data
+catch_combined <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "combined_catch_data.Rds")) %>%
+  clean_names() %>%
+  group_by(year) %>% 
+  summarize(total_catch_mt_low = sum(catch_mt[source == "DGPA"]),
+            total_catch_mt_high = sum(catch_mt[source == "SAU"]),
+            total_revenue_usd_low = sum(landed_value_us[source == "DGPA"]),
+            total_revenue_usd_high = sum(landed_value_us[source == "SAU"]))
+
+# Load effort data by company
+effort_by_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_fishing_effort_by_vessel_year.rds")) %>%
+  group_by(year, company) %>%
+  summarise(fishing_kwh = sum(fishing_kwh)) %>%
+  ungroup() %>%
+  group_by(year) %>%
+  mutate(total_fishing_kwh = sum(fishing_kwh)) %>%
+  ungroup() %>%
+  mutate(frac_fishing = fishing_kwh/total_fishing_kwh) %>%
+  complete(year, company) %>%
+  mutate_at(vars(contains("fishing")), ~ifelse(is.nan(.) | is.na(.), 0, .))
+```
+
+# Fraction of catch for domestic consumption
+
+```{r}
+frac_consumption <- data.frame(company = c("AMERGER GABON", "SIGAPECHE", "SOCIPEG"),
+                               frac_local = c(0.1, 0.9, 0.9))
+```
+
+# Allocate catches and estimate fraction remaining local
+
+```{r}
+catch_for_consumption <- effort_by_year %>%
+  left_join(catch_combined, by = "year") %>%
+  left_join(frac_consumption, by = "company") %>%
+  mutate(catch_mt_low = frac_fishing*total_catch_mt_low*frac_local,
+         catch_mt_high = frac_fishing*total_catch_mt_high*frac_local)
+```
+
