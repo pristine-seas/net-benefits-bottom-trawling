@@ -35,7 +35,8 @@ We first need to generate a table of AIS positions for all vessel-years where ve
 if(new_vessel_list){
 
 # Note - this query costs a few $ to run, and therefore should be done sparingly
-sql_ais_positions <- "#StandardSQL
+sql_ais_positions <- "CREATE OR REPLACE TABLE
+trawling_economics_gabon.gfw_ais_positions_2016_2021 AS
 
 WITH 
 
@@ -58,7 +59,7 @@ WITH
       seg_id
     FROM 
      `world-fishing-827.pipe_production_v20201001.research_segs`
-    WHERE  good_seg
+    WHERE good_seg
     AND positions > 10 
     AND NOT overlapping_and_short
   ), 
@@ -105,21 +106,9 @@ WITH
   
   SELECT * FROM ais_positions"
 
-# Output table
-position_table <- bq_table(project = bq_project,
-                           table = "gfw_ais_positions_2016_2021",
-                           dataset = "trawling_economics_gabon")
-
-# Run query and download results
-if(bq_table_exists(position_table)){
-  bq_table_delete(position_table)
-}else{
-  bq_table_create(position_table)
-}
-
+# Run query
 bq_project_query(bq_project, 
                  query = sql_ais_positions,
-                 destination_table = position_table,
                  use_legacy_sql = FALSE,
                  allowLargeResults = TRUE)
 }

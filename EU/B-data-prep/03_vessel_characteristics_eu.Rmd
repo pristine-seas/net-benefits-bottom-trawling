@@ -1,5 +1,5 @@
 ---
-title: "Vessel characteristics"
+title: "Vessel characteristics - European trawlers"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -15,7 +15,8 @@ editor_options:
 ---
 
 ```{r setup, include=FALSE, message=F, warning=F}
-# Packages
+# Script specific packages
+# For tidymodels
 library(tidymodels)
 library(tune)
 library(workflows)
@@ -36,18 +37,16 @@ Some of the vessel characteristics (engine, tonnage, length, flag) come from the
 
 ```{r initial-vessel-characteristics}
 # Get our vessels of interest
-vessels_of_interest <- readRDS(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_european_trawlers_2016_2021_filtered.rds"))
+vessel_years_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
   
 # Check if any characteristics are missing for length, flag, engine, or tonnage
-check_na <- vessels_of_interest %>% 
+check_na <- vessel_years_of_interest %>% 
   dplyr::filter(is.na(length_m) | is.na(engine_kw) | 
-                  is.na(flag) | is.na(tonnage_gt)) # 40 vessels - remove for now
+                  is.na(flag) | is.na(tonnage_gt)) # 40 vessel-years  - remove for now
 
 # Tidy list of vessel characteristics (will join back to years and avg depth at the end)
-initial_characteristics <- vessels_of_interest %>% 
-  dplyr::select(-year, -avg_fishing_depth_m) %>% 
-  distinct() %>%
-  dplyr::filter(!(ssvid %in% check_na$ssvid))
+initial_characteristics <- vessel_years_of_interest %>% 
+  anti_join(check_na %>% dplyr::select(ssvid, year), by = c("ssvid", "year"))
 ```
 
 # Add additional vessel characteristics 
@@ -73,7 +72,7 @@ WITH
    SELECT 
      DISTINCT ssvid
    FROM 
-     `emlab-gcp.trawling_economics_europe.vessel_list_ssvid_by_year`
+     `emlab-gcp.trawling_economics_europe.vessel_list_ssvids_by_year`
  ),
 
  #########################
@@ -97,6 +96,13 @@ WITH
  
  SELECT * FROM aux_engine_estimates"
 
+# Run queries & download results - 8,374 matching vessels
+vd_aux <- bq_project_query(bq_project,
+                           sql_aux) %>% 
+  bq_table_download(n_max = Inf)
+
+```
+```{r}
 # Query crew registry and neural net estimates 
 sql_crew <- "#StandardSQL
 
@@ -109,7 +115,7 @@ WITH
    SELECT 
      DISTINCT ssvid
    FROM 
-     `emlab-gcp.trawling_economics_europe.vessel_list_ssvid_by_year`
+     `emlab-gcp.trawling_economics_europe.vessel_list_ssvids_by_year`
  ),
 
  #########################
@@ -118,8 +124,11 @@ WITH
  crew_estimates AS (
    SELECT 
      ssvid,
-     reg_crew_size,
-     nn_crew_size
+     CASE
+     WHEN reg_crew_size IS NOT NULL
+     THEN reg_crew_size
+     ELSE nn_crew_size 
+     END AS crew_size
    FROM (
      SELECT
        DISTINCT *  
@@ -128,15 +137,15 @@ WITH
          identity.ssvid AS ssvid,
          feature.crew AS reg_crew_size
        FROM 
-         `world-fishing-827.vessel_database.all_vessels_v20230201`)
+         `world-fishing-827.vessel_database.all_vessels_v20230501`)
      JOIN vessels 
      USING (ssvid)) 
    LEFT JOIN (
     SELECT 
       ssvid,
-      best.best_crew_size AS nn_crew_size
+      crew_size AS nn_crew_size
     FROM 
-      `world-fishing-827.gfw_research.vi_ssvid_v20230201` 
+      `world-fishing-827.pipe_production_v20201001.vessel_characteristics_by_ssvid_20221201` 
    )
    USING (ssvid)   
  )
@@ -145,11 +154,9 @@ WITH
  
  SELECT DISTINCT * FROM crew_estimates"
 
-# Run queries & download results 
-vd_aux <- bq_project_query("emlab-gcp", sql_aux) %>% 
-  bq_table_download(n_max = Inf)
-
-vd_nn_crew <- bq_project_query("emlab-gcp", sql_crew) %>% 
+# Run queries & download results - 6,781  matching vessels
+vd_nn_crew <- bq_project_query(bq_project, 
+                               sql_crew) %>% 
   bq_table_download(n_max = Inf)
 ```
 ## Auxillary engine power
@@ -177,26 +184,27 @@ ggplot() +
 ggplot() + 
   geom_histogram(data = aux_vd, aes(x = engine_diff_med), bins = 20)
 
-# Extract the outliers with differences in mean or median > 100 kW - 35 vessels
+# Extract the outliers with differences in mean or median > 100 kW - 35 vessels. We'll look into th
 aux_large_diff <- aux_vd %>%
   dplyr::filter(abs(engine_diff_avg) > 100 | abs(engine_diff_med) > 100)
 ```
 
-A few vessels (35) have large differences between the listed aux engine power and the mean or median auxillary engine power (1000 kw is the largest difference). We're going to continue using the median for now, but we may want to look into these vessels in the future. 
+*Note (6/29/23) - A few vessels (35) have large differences between the listed aux engine power and the mean or median auxillary engine power (1000 kw is the largest difference). We're going to continue using the median for now, but we may want to look into these vessels in the future.*
 
 ### Gap fill missing values with RF
 
 ```{r}
 # Use the median for now 
 model_aux_data <- aux_vd %>% 
-  dplyr::select(ssvid, aux_engine_kw = aux_engine_kw_med) %>% 
-  left_join(initial_characteristics, by = "ssvid") %>% 
-  distinct() %>% 
+  dplyr::select(ssvid, aux_engine_kw = aux_engine_kw_med) %>% # Use median
+  distinct() %>%
+  right_join(initial_characteristics, by = "ssvid") %>% 
   dplyr::select(ssvid, length_m, tonnage_gt, engine_kw, aux_engine_kw) %>% 
-  dplyr::filter(!is.na(length_m) & !is.na(tonnage_gt) & !is.na(engine_kw) & !is.na(aux_engine_kw)) #1,436 unique vessels - only ~20% of all unique ssvids
+  distinct() %>%
+  dplyr::filter(!is.na(length_m) & !is.na(tonnage_gt) & !is.na(engine_kw) & !is.na(aux_engine_kw)) #1,400 unique vessels - only ~20% of all unique vessels we have
 ```
 
-We use a conditional inference random forest to gap fill missing auxillary engine power data. We randomly split the sample into training (70%, 1,005 vessels) and testing sets. Sala et al. (2018) used a similar methodology and trained the first random forest on vessel length, engine power, and gear type. Gear type was missing for some vessels so a second random forest used only vessel length and engine power. The model with gear type performed best, but since we are only including trawlers, we're just going to use vessel length and tonnage in our model. However, we'll run a second model with vessel length, tonnage, and engine power to check. We run both models with 500 trees, 10-fold cross validation resampling with 5 repeats, and using the RMSE to tune the `mtry` parameter and select the optimal model.   
+We use a conditional inference random forest to gap fill missing auxillary engine power data. We randomly split the sample into training (70%, 979 vessels) and testing (30%, 421 vessels) sets. Sala et al. (2018) used a similar methodology and trained the first random forest on vessel length, engine power, and gear type. Gear type was missing for some vessels so a second random forest used only vessel length and engine power. The model with gear type performed best, but since we are only including trawlers, we're just going to use vessel length and tonnage in our model. However, we'll run a second model with vessel length, tonnage, and engine power to check. We run both models with 500 trees, 10-fold cross validation resampling with 5 repeats, and using the RMSE to tune the `mtry` parameter and select the optimal model.   
 
 #### aux_engine_kw ~ length + tonnage 
 
@@ -239,7 +247,7 @@ aux_tune_results <- aux_workflow %>%
 
 # Inspect tuning results
 aux_tune_results %>% 
-  collect_metrics() #lowest mtry = 1; RMSE = 232.1676; std_err = 9.6
+  collect_metrics() #lowest mtry = 1; RMSE = 267.9; std_err = 11.6
 
 # Select the best model
 aux_best <- aux_tune_results %>% 
@@ -254,7 +262,7 @@ last_aux_fit <- aux_final_workflow %>%
   last_fit(aux_split)
 
 last_aux_fit %>% 
-  collect_metrics() # RMSE = 317, R2=0.667
+  collect_metrics() # RMSE = 237, R2=0.75
 
 # Extract predictions and graph them 
 compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>% 
@@ -269,7 +277,7 @@ compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>%
 
 # Save plot
 save_plots(plot_name = compare_known_vs_predicted_aux,
-           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_aux_engine_power_model_1.png"),
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "known_vs_pred_aux_engine_power_model_1.png"),
            width_in = 7.5,
            height_in = 4.5)
 
@@ -333,7 +341,7 @@ last_aux_fit_engine <- aux_final_workflow_engine %>%
   last_fit(aux_split)
 
 last_aux_fit_engine %>% 
-  collect_metrics() # RMSE=290.1, R2=0.72
+  collect_metrics() # RMSE=234, R2=0.76
 
 # Extract predictions and graph them 
 compare_known_vs_predicted_aux_2 <- collect_predictions(last_aux_fit_engine) %>% 
@@ -348,7 +356,7 @@ compare_known_vs_predicted_aux_2 <- collect_predictions(last_aux_fit_engine) %>%
 
 # Save plot
 save_plots(plot_name = compare_known_vs_predicted_aux_2,
-           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_aux_engine_power_model_2.png"),
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "known_vs_pred_aux_engine_power_model_2.png"),
            width_in = 7.5,
            height_in = 4.5)
 
@@ -357,12 +365,12 @@ compare_known_vs_predicted_aux_2
 
 ```{r}
 # Extract final model for predicting
-final_aux_model <- last_aux_fit_engine$.workflow[[1]]
+final_aux_model <- last_aux_fit_engine$.workflow[[1]] # Use second model
 
 # How important are the different predictors? 
 final_aux_model %>% 
   extract_fit_parsnip() %>% 
-  vip() # All pretty important, but engine power is most important, closely followed by tonnage 
+  vip() # All pretty important, but tonnage is most important, followed by engine power
 ```
 
 #### Predict new values 
@@ -383,20 +391,20 @@ aux_filled <- missing_aux_data %>%
 saveRDS(aux_filled, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "rf_aux_engine_predictions.rds"))
 ```
 
-The EEA technical report estimates that the 2010 average ratio of auxiliary engines to main engines is 0.39 for fishing vessels. A previous analysis looking at the Mediterranean Sea fleet in 2006 found the ratio to be 0.47 for fishing vessels. From the RF gap filled data, we find an average ratio of 0.26, which might be a little low.
+The EEA technical report estimates that the 2010 average ratio of auxiliary engines to main engines is 0.39 for fishing vessels. A previous analysis looking at the Mediterranean Sea fleet in 2006 found the ratio to be 0.47 for fishing vessels. From the RF gap filled data, we find an average ratio of 0.30. 
 
 ```{r check-aux-engine-estimates}
 # Add all aux data together with the initial conditions
 # Calculate engine power from EEA estimates to compare 
 compare_aux <- initial_characteristics %>% 
-  left_join(model_aux_data, by = c("ssvid", "tonnage_gt", "length_m", "engine_kw")) %>% 
+  left_join(model_aux_data %>% dplyr::select(ssvid, aux_engine_kw), by = c("ssvid")) %>% 
   dplyr::rename(known_aux_engine_kw = aux_engine_kw) %>% 
-  left_join(aux_filled, by = c("ssvid", "tonnage_gt", "gear_group", "length_m", "engine_kw", "flag")) %>% 
+  left_join(aux_filled %>% dplyr::select(ssvid, year, rf_aux_engine_kw) %>% distinct(), by = c("ssvid", "year")) %>% 
   dplyr::mutate(aux_engine_kw = ifelse(is.na(known_aux_engine_kw), rf_aux_engine_kw, known_aux_engine_kw),
                 aux_engine_eea = ifelse(is.na(known_aux_engine_kw), 0.39*engine_kw, known_aux_engine_kw))
 
 # Find the ratio of aux/main power 
-aux_ratio <- compare_aux %>% 
+compare_aux %>% 
   dplyr::mutate(aux_frac = aux_engine_kw / engine_kw,
                 aux_frac_eea = aux_engine_eea / engine_kw) %>% 
   summarize(mean(aux_frac), mean(aux_frac_eea))
@@ -413,7 +421,7 @@ engine_vs_aux_engine <- compare_aux %>%
 
 # Save plot
 save_plots(plot_name = engine_vs_aux_engine,
-           file_name = file.path(eu_project_dir, "figures", "diagnostics", "main_engine_power_vs_aux_engine_power.png"),
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "main_engine_power_vs_aux_engine_power.png"),
            width_in = 7.5,
            height_in = 4.5)
 
@@ -435,24 +443,25 @@ We first pulled results results straight from the vessel database to get estimat
 The 2018 high seas paper used the FFA registries to help to fill in some of this information, but I doubt that will be useful to us since our vessels are pretty much all EU vessels. Nearly all of the vessels have an inferred neural net crew size though, so we'll use that for now to fill in the 12 that are missing using a RF model. A few vessels had two crew size estimates and we took the average to get a single crew size estimate for each vessel.      
 
 ```{r vessel-database-crew}
-# Prep the model data - 6,860 vessels
+# Prep model data
 model_crew_data <- vd_nn_crew %>% 
-  mutate(crew_size = ifelse(!is.na(reg_crew_size), reg_crew_size, nn_crew_size)) %>%
-  dplyr::filter(!is.na(crew_size)) %>% 
-  group_by(ssvid) %>% 
-  summarize(crew_size = mean(crew_size)) %>% 
-  left_join(initial_characteristics, by = "ssvid") %>% 
-  distinct() %>% 
-  dplyr::mutate(flag = as.factor(flag)) %>% 
-  dplyr::select(ssvid, engine_kw, flag, gear_group, length_m, tonnage_gt, crew_size)
+  dplyr::filter(!is.na(crew_size)) %>%
+  group_by(ssvid) %>%
+  summarize(crew_size = mean(crew_size)) %>%
+  ungroup() %>%
+  right_join(initial_characteristics, by = "ssvid") %>% 
+  mutate(flag = as.factor(flag)) %>%
+  dplyr::select(ssvid, engine_kw, flag, gear_group, length_m, tonnage_gt, crew_size) %>%
+  distinct()
 
 # Check for missing data
 check_na_crew <- model_crew_data %>%
-  dplyr::filter(is.na(flag) | is.na(gear_group)) # 5 vessels - remove for now
+  dplyr::filter(is.na(flag) | is.na(gear_group)) # 0 vessels
 
 # Finalize model data - 6,855 vessels
 model_crew_data <- model_crew_data %>%
-  dplyr::filter(!(ssvid %in% check_na_crew$ssvid))
+  anti_join(check_na_crew %>% distinct(ssvid), by = c("ssvid")) %>%
+  dplyr::filter(!is.na(engine_kw) & !is.na(flag) & !is.na(gear_group) & !is.na(length_m) & !is.na(tonnage_gt) &!is.na(crew_size)) #3,615 vessels
 ```
 
 ### Gap fill missing data with RF
@@ -529,7 +538,7 @@ compare_known_vs_predicted_crew_model1 <- collect_predictions(last_crew_fit) %>%
 
 # Save plot
 save_plots(plot_name = compare_known_vs_predicted_crew_model1,
-           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_crew_model_1.png"),
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "known_vs_pred_crew_model_1.png"),
            width_in = 7.5,
            height_in = 4.5)
 
@@ -608,7 +617,7 @@ compare_known_vs_predicted_crew_model2 <- collect_predictions(last_crew_fit_flag
 
 # Save plot
 save_plots(plot_name = compare_known_vs_predicted_crew_model2,
-           file_name = file.path(eu_project_dir, "figures", "diagnostics", "known_vs_pred_crew_model_2.png"),
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "known_vs_pred_crew_model_2.png"),
            width_in = 7.5,
            height_in = 4.5)
 
@@ -647,8 +656,8 @@ Add predictions to the other vessel characteristics
 ```{r add-crew-estimates}
 # Add crew estimates to other characteristics 
 add_crew <- add_aux %>% 
-  left_join(model_crew_data, by = c("ssvid", "flag", "gear_group", "length_m", "tonnage_gt", "engine_kw")) %>% 
-  left_join(crew_filled, by = c("ssvid", "flag", "gear_group", "length_m", "tonnage_gt", "engine_kw")) %>% 
+  left_join(model_crew_data %>% dplyr::select(ssvid, crew_size), by = c("ssvid")) %>% 
+  left_join(crew_filled %>% distinct(ssvid, year, rf_crew_size), by = c("ssvid", "year")) %>% 
   dplyr::mutate(crew_size = ifelse(is.na(crew_size), rf_crew_size, crew_size)) %>% 
   dplyr::select(-rf_crew_size)
 ```
@@ -665,10 +674,10 @@ add_design_speed <- add_crew %>%
   dplyr::mutate(design_speed_knots = 10.4818 + 0.0012*engine_kw -3.84710*10^(-8)*engine_kw^2)
 
 # Check average
-check_avg_design_speed <- mean(add_design_speed$design_speed_knots) #11.04 knots
+check_avg_design_speed <- mean(add_design_speed$design_speed_knots) #11.334 knots
 ```
 
-The average design speed for the vessels of interest is 11.04 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems very reasonable.  
+The average design speed for the vessels of interest is 11.33 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems very reasonable.  
 
 ## Specific Fuel Consumption
 
@@ -706,13 +715,13 @@ add_net_width <- add_sfc %>%
                                        gear_group == 'OT' ~ 10.6608*engine_kw^(0.2921),
                                        gear_group == 'TD' ~ 0.3142*length_m^(1.2454)))
 
-# Check distribution of gear width - we seem to have a couple of outliers here. For instance our max is an estimated gear width of nearly 600. That's probably not right, so we're going to apply a filter on gear width where it must be less than 100.  
+# Check distribution of gear width - we seem to have a couple of outliers here. For instance our max is an estimated gear width of nearly 600. That's probably not right, so we're going to apply a filter on gear width where it must be less than 100  
 ggplot(add_net_width)+
   geom_density(aes(gear_width,  fill = gear_group)) 
 
 # Filter - brings down to 6,606 vessels
 add_net_width <- add_net_width %>%
-  dplyr::filter(gear_width <= 100)
+  mutate(gear_width = ifelse(gear_width >= 100, 100, gear_width))
 
 ggplot(add_net_width)+
   geom_density(aes(gear_width,  fill = gear_group)) 
@@ -738,26 +747,32 @@ This is the last of the vessel characteristics, save this file.
 ```{r save-characteristics-by-vessel}
 vessel_characteristics <- add_penetration_depth
 
-saveRDS(vessel_characteristics, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_characteristics_by_ssvid.rds"))
+saveRDS(vessel_characteristics, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
 ```
 
 ## Finalize vessel list with characteristics
 
+*Note (6/29/23) - need to revist this later since we did the above process by vessel-year already. It may be best to make some modifications to the initial query so we're pulling the best vessel characteristics across all years to begin with so we don't have vessels with different characteristics across years*
+
 To finalize vessel characteristics, we need to join our table of predicted and calculated vessel characteristics back to our vessel list so we have characteristics assigned for all vessel-years. Since we've done some filtering of vessel characteristics, our final vessel list will only include the vessels for which we were able to predict and calculate all characteristics of interest. 
 
 ```{r finalize-characteristics}
-# Join the characteristics to the vessel-years
-complete_vessel_characteristics <- vessels_of_interest %>% # 32,978 vessel years
-  inner_join(vessel_characteristics, by = c("ssvid", "gear_group", "flag", "length_m", "tonnage_gt", "engine_kw")) %>% 
-  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m, avg_fishing_depth_m)
+# # Join the characteristics to the vessel-years
+# complete_vessel_characteristics <- vessels_of_interest %>% # 32,978 vessel years
+#   inner_join(vessel_characteristics, by = c("ssvid", "gear_group", "flag", "length_m", "tonnage_gt", "engine_kw")) %>% 
+#   dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m, avg_fishing_depth_m)
 
+complete_vessel_characteristics <- vessel_characteristics %>%
+  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m, avg_fishing_depth_m)
 # We end up with a total of 31,839 vessel years
 
 # Save 
 write_csv(complete_vessel_characteristics, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_complete_vessel_characteristics_by_year.csv"))
 
 # Upload to BigQuery 
-bq_table(project = "emlab-gcp", dataset = "trawling_economics_europe", table = "complete_ais_vessel_characteristics_by_year") %>% 
+bq_table(project = bq_project, 
+         dataset = "trawling_economics_europe", 
+         table = "ais_complete_vessel_characteristics_by_year") %>% 
   bq_table_upload(fields = complete_vessel_characteristics, values = complete_vessel_characteristics,
                   write_disposition = 'WRITE_TRUNCATE')
 ```

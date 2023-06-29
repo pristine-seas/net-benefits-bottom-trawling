@@ -306,6 +306,8 @@ fuel_cost <- bq_project_query(bq_project,
   bq_table_download(n_max = Inf)
 ```
 
+Let's make sure we don't have any missing fuel costs and fill those in if needed.
+
 ```{r gf-fuel-costs, message=F, warning=F}
 # Find where estimates are missing
 fuel_cost_na_ais <- fuel_cost %>% 
@@ -476,6 +478,8 @@ fuel_cost_vms <- bq_project_query(bq_project,
   bq_table_download(n_max = Inf)
 ```
 
+Let's make sure we don't have any missing fuel costs and fill those in if needed.
+
 ```{r gf-fuel-costs, message=F, warning=F}
 # Find where estimates are missing
 fuel_cost_na_vms <- fuel_cost_vms %>% 
@@ -492,13 +496,15 @@ Bring all fuel costs for each vessel-year to 2021 USD. Inflation rates are based
 fuel_cost_adj_ais <- fuel_cost %>% 
   left_join(rates, by = "year") %>% 
   dplyr::mutate_at(vars(aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low, fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, 
-                        main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high), funs(. * infl_rate))
+                        main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high), 
+                   ~. * infl_rate)
 
 fuel_cost_adj_vms <- fuel_cost_vms %>% 
   mutate(year = as.numeric(year)) %>%
   left_join(rates, by = "year") %>% 
   dplyr::mutate_at(vars(aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low, fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, 
-                        main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high), funs(. * infl_rate))
+                        main_fuel_cost_high, total_fuel_cost_high, fuel_cost_per_day_high, avg_fuel_cost_per_hour_high), 
+                   ~. * infl_rate)
 
 # Remove missing values
 fuel_costs_filtered_ais <- fuel_cost_adj_ais %>% 

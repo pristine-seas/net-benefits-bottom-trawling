@@ -121,6 +121,12 @@ gabon_eez_sf <- eez_sf %>%
 
 gabon_eez_layer <- geom_sf(data = gabon_eez_sf, aes(group = mrgid), color = "black", fill = NA, size = 0.1)
 
+# Extract European EEZ boundaries of interest
+europe_eez_sf_moll <- eez_sf %>%
+  dplyr::filter(eez_ter1_iso3 %in% c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3))
+
+europe_eez_layer <- geom_sf(data = europe_eez_sf_moll, aes(group = mrgid), color = "black", fill = NA, size = 0.1)
+
 # Basic mapping theme
 theme_basic_map <- function(base_size = 12, base_family = "") {
   

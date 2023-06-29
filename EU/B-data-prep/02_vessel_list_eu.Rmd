@@ -22,7 +22,7 @@ library(ggridges)
 source(here::here("common.R"))
 
 # Reruen SQL
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Identify vessels of interest from AIS
@@ -32,7 +32,7 @@ For the EU, we don't have access to VMS data so we will rely entirely on AIS dat
 *Note (3/28/23) - Updated to reflect addition of Iceland and UK territories (Guernsey and Jersey) plus additional years*
 
 ```{r}
-if(reruen_sql){
+if(rerun_sql){
   
 sql_trawlers <- "CREATE OR REPLACE TABLE
 trawling_economics_europe.gfw_vessel_list_raw AS
@@ -351,7 +351,7 @@ trawlers_by_flag_tbl <- basic_table_html(trawlers_by_flag,
                                          fig_caption = "Number of European trawlers active in European waters by flag state from GFW (2016 - 2021)")
 
 save_table(trawlers_by_flag_tbl,
-           file.path(eu_project_dir, "figures", "01-exploratory", "vessel-characteristics", paste0("gfw_trawlers_by_flag_2016_2021.png")))
+           file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawlers_by_flag_2016_2021.png")))
 
 trawlers_by_flag_tbl
 ```
@@ -521,13 +521,13 @@ Find the difference in the proportion of vessel-years included if we use differe
 vessel_years_of_interest <- trawlers_adjusted %>% 
   dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_kw, avg_fishing_depth_m = avg_fishing_depth)
 
+# Save
+write_rds(vessel_years_of_interest, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
+
 # Just by ssvid and year for BigQuery 
 bq_vessel_years <- vessel_years_of_interest %>% 
   dplyr::select(ssvid, year) %>% 
   arrange(ssvid, year)
-
-# SAve
-write_rds(bq_vessel_years, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
 
 # And upload to BigQuery 
 bq_table(project = "emlab-gcp", 
@@ -537,6 +537,7 @@ bq_table(project = "emlab-gcp",
                   values = bq_vessel_years,
                   write_disposition = 'WRITE_TRUNCATE')
 ```
+
 ```{r}
 # # I don't think we can get unique vessel characteristics across all years here because they seem to switch. So we're going to have to work with vessel years from now on. 
 # vessel_list_final <- vessel_years_of_interest %>%
