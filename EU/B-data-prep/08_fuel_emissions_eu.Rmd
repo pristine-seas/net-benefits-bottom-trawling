@@ -1,0 +1,126 @@
+---
+title: 'Calculate fuel emissions - Europe'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+
+# Load helper script
+source(here::here("common.R"))
+
+# Total Costs 
+total_costs <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
+```
+
+# Calculate CO2 Emissions
+
+Calculate carbon emissions from fuel consumption per vessel-year. CO2 emissions are calculated for all 4 estimates of fuel consumption (low, low with gaps, high, and high with gaps). Emissions are calculated as $F_c~*~EF$, where $F_c$ is the total fuel consumption (in tons) and $EF$ is the emissions factor. The emissions factor used is 3.17 tons of CO2 per ton of fuel consumed ( [Corbett et al. 2009](https://www.sciencedirect.com/science/article/pii/S1361920909001072), [Greer et al. 2019](https://www.sciencedirect.com/science/article/pii/S0308597X1730893X#bib13)).
+
+```{r calc-emissions, message=F, warning=F}
+# Emissions factor
+ef <- 3.17
+
+# Calculate emissions
+emissions <- total_costs %>% 
+  dplyr::mutate(emissions_low = total_fuel_consumption_low/10 * ef,
+                emissions_high = total_fuel_consumption_high/10 * ef)
+```
+
+# Value Emissions
+
+In order to put a cost on the magnitude of CO2 emitted, we need to do two steps:
+1. Convert tons of CO2 to tons of carbon, since that's what we're valuing;
+2. Apply the social cost of carbon
+
+```{r}
+emissions_valued <- emissions %>%
+  mutate(c_emissions_low = emissions_low*(1/3.67),
+         c_emissions_high = emissions_high*(1/3.67),
+         c_value_low = c_emissions_low*51,
+         c_value_high = c_emissions_high*190)
+```
+
+```{r}
+# Save emissions
+write_csv(emissions, file.path(eu_project_dir, "data", "02-processed", "emissions", "vessel_year_fuel_emissions.csv"))
+```
+
+# Summarize Emissions
+
+Summary of emissions by year and emissions by flag.
+
+```{r}
+emissions_valued %>% 
+  group_by(year) %>% 
+  summarize(total_emissions_low = sum(emissions_low),
+            total_emissions_high = sum(emissions_high),
+            total_c_low = sum(c_emissions_low),
+            total_c_high = sum(c_emissions_high),
+            total_c_value_low = sum(c_value_low),
+            total_c_value_high = sum(c_value_high)) %>%
+  mutate_at(vars(contains("total")), ~ ./1e6) 
+```
+
+
+<!-- ```{r} -->
+<!-- # Calculate annual average cost and revenue -->
+<!-- avg_annual <- sum_by_year %>% -->
+<!--   summarize(avg_emissions_low = sum(total_emissions_low)/n_distinct(year)*1e6, -->
+<!--             avg_emissions_high = sum(total_emissions_high)/n_distinct(year)*1e6, -->
+<!--             avg_c_low = sum(total_c_low)/n_distinct(year)*1e6, -->
+<!--             avg_c_high = sum(total_c_high)/n_distinct(year)*1e6, -->
+<!--             avg_c_value_low = sum(total_c_value_low)/n_distinct(year), -->
+<!--             avg_c_value_high = sum(total_c_value_high)/n_distinct(year)) %>% -->
+<!--   mutate(company = "All") -->
+
+<!-- avg_annual -->
+<!-- ``` -->
+
+
+```{r emissions-summary, message=F, warning=F}
+sum_by_flag <- emissions_valued %>% 
+  group_by(flag, year) %>% 
+  summarize(total_emissions_low = sum(emissions_low),
+            total_emissions_high = sum(emissions_high),
+            total_c_low = sum(c_emissions_low),
+            total_c_high = sum(c_emissions_high),
+            total_c_value_low = sum(c_value_low),
+            total_c_value_high = sum(c_value_high)) %>%
+  ungroup() %>%
+  complete(flag, year) %>%
+  mutate_at(vars(contains("total")), ~ ./1e6) 
+
+# Graph by flag and year
+emissions_plot_flag <- ggplot(sum_by_flag) + 
+  geom_point(aes(x=year, y=total_emissions_low), color = 'red') + 
+  geom_line(aes(x=year, y=total_emissions_low, id=flag), color = 'red') + 
+  geom_point(aes(x=year, y=total_emissions_high), color = 'purple') + 
+  geom_line(aes(x=year, y=total_emissions_high, id=flag), color = 'purple') + 
+  labs(x = "Year",
+       y = "CO2 Emissions (million mt)",
+       title = "Total CO2 emissions from fuel by flag state",
+       subtitle = "Red-low estimate, purple-high estimate") + 
+  scale_x_continuous(expand = c(0.05,0.05),
+                     breaks = c(2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2020,2021)) + 
+  facet_wrap(~flag) + 
+  theme_bw()
+
+save_plots(emissions_plot_flag,
+           file.path(eu_project_dir, "figures", "data-prep", "emissions", "co2_emissions_by_flag_year.png"),
+           width_in = 12,
+           height_in = 9)
+
+emissions_plot_flag
+```
