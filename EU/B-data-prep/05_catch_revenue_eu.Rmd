@@ -292,6 +292,21 @@ save_plots(rev_2021_graph,
 rev_2021_graph
 ```
 
+# Summary tables
+
+```{r}
+catch_europe %>% 
+  group_by(year) %>%
+  summarise(trawl_catch = sum(trawl_catch, na.rm = T)/1e6,
+            industrial_catch = sum(industrial_catch, na.rm = T)/1e6,
+            total_subs_trawl = sum(total_subs_trawl, na.rm = T)/1e6,
+            bad_subs_trawl = sum(bad_subs_trawl, na.rm = T)/1e6,
+            revenue_trawl = sum(trawl_LV, na.rm = T)/1e6) %>%
+  mutate(trawl_frac = trawl_catch/industrial_catch) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+```
+
+
 <!-- # Compare Revenues -->
 
 <!-- Compare the SAU revenue by flag and year to the total revenue from the EU Annual Economic Report and the Profitability of Norweigan Fishing Fleets Report.     -->

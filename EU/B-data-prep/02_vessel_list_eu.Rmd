@@ -162,10 +162,12 @@ write_rds(trawlers, file.path(eu_project_dir, "data", "02-processed", "vessel-ch
 
 Let's start by identifying all trawlers flagged to our European states of interest (EU Member States + Iceland + Norway + UK + their European territories) from 2016-2021. This query returns an initial list of 62,540 vessel-years.    
 
+*Note (6/30/23) - The number of vessel-years seem to have been duplicated for many vessels (almost exactly double). Check on this and fix.*
+
 # Refine gear types 
 
 *Note (3/28/23) - Updated using different vessel_database table*
-*Note (6/29/23) - Need to revist this later on to make sure we have the most up-to date gear type classifications*
+*Note (6/29/23) - Need to revisit this later on to make sure we have the most up-to date gear type classifications*
 
 The next step is to filter out mid-water trawlers by looking at characteristics of the vessels that have been matched to official registries from which we get more specificity about gear types. 
 

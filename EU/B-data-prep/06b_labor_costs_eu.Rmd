@@ -213,22 +213,6 @@ nor_labor_cost_usd <- nor_labor_cost_usd %>%
   bind_rows(nor_labor_add)
 ```
 
-# Clean Raw Data
-
-```{r}
-# Labor costs for Gabon
-gabon_labor_costs <- data.frame(year = 2010:2021,
-                                labor_cost_per_day = 9.67)
-
-# Since we only have the one time point which was in 2017 (the median), let's convert those dollars to their annual equivalents. 
-gabon_labor_costs <- gabon_labor_costs %>%
-  left_join(rates, by = "year") %>%
-  mutate(labor_cost_per_day = labor_cost_per_day*(1/infl_rate)) %>%
-  dplyr::select(-infl_rate, -cpi)
-
-# Alternatively, we could use the average income/consumption per day (2017) from Our World in Data is $12.34
-```
-
 # Estimate vessel-level labor costs
 
 ```{r}
@@ -273,7 +257,7 @@ vessel_years <- vessel_year_costs %>%
 # Cap total days at 365
 vessel_year_labor_costs <- vessel_years %>% 
   left_join(eu_labor_cost_usd %>% 
-            select(-number_of_vessels)) %>% 
+            dplyr::select(-number_of_vessels)) %>% 
   left_join(nor_labor_cost_usd, by = c("flag", "year")) %>% 
   dplyr::mutate(total_days = days) %>% 
   # Adjust so total days isn't > 365
@@ -445,7 +429,6 @@ write_rds(labor_ranked, file.path(eu_project_dir, "data", "02-processed", "costs
 
 # Finalize labor costs
 
-
 ```{r}
 # Add labor costs per day - already all in 2018 USD
 # Cap total days at 365
@@ -470,7 +453,6 @@ write_csv(vessel_year_labor_costs_out, file.path(eu_project_dir, "data", "02-pro
 ```{r}
 all_labor_costs <- vessel_year_labor_costs_out
 ```
-
 
 # Summarize labor costs
 
@@ -505,6 +487,24 @@ vessel_year_labor_costs_out %>%
             fte_jobs = sum(fte_positions)/n_years) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
+
+```{r}
+# Summarize by type and flag
+crew_size_distribution <- vessel_year_labor_costs_out %>%
+  dplyr::filter(crew_size < 75) %>%
+  ggplot()+
+  geom_density_ridges(aes(x = crew_size, y = fct_rev(flag), group = flag), alpha = 0.7, fill = "midnightblue")+
+  theme_basic_html()
+
+# Save
+save_plots(crew_size_distribution,
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "crew_size_distribution.png"),
+           width_in = 8,
+           height_in = 6)
+
+crew_size_distribution
+```
+
 
 <!-- ```{r} -->
 <!-- labor_cost_per_day_ranked_boxplot <- compare_gf %>%  -->
