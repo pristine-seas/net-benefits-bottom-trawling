@@ -62,9 +62,8 @@ vessels_by_year <- fish_vessels_by_year %>%
   mutate(total = sum(n, na.rm = T)) %>%
   spread(type, n) %>%
   relocate(total, .after = shrimp)
-  #dplyr::filter(year >= 2016)
 
-# Make PNG table
+# Make PNG table - all years
 vessels_by_year_table <- basic_table_html(input_data = vessels_by_year,
                                           column_names = c(
                                             "Year",
@@ -81,34 +80,71 @@ vessels_by_year_table
 ```
 
 ```{r}
-# Total vessel years in VMS data
-vms_vessel_years <- sum(vessels_by_year$total, na.rm = T)
+# Make PNG table - 2016 to 2021 only
+vessels_by_year_table_subset <- basic_table_html(input_data = vessels_by_year %>% dplyr::filter(year >= 2016 & year <= 2021),
+                                          column_names = c(
+                                            "Year",
+                                            "Finfish",
+                                            "Shrimp",
+                                            "Total"
+                                          ),
+                                          fig_caption = "Trawlers in Gabonese VMS data")
 
+save_table(table_name = vessels_by_year_table_subset,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vms_vessels_by_year_table_2016_2021.png"))
+
+vessels_by_year_table_subset
+```
+
+Next, let's identify vessel-years. First let's get all vessel-years in the VMS data. 
+
+```{r}
 # Unique vessels in VMS data between 2016-2019
 vms_unique_vessels <- vms_fish %>%
   bind_rows(vms_shrimp) %>%
   mutate(year = year(datetime)) %>%
-  #dplyr::filter(year >= 2016) %>%
   distinct(shipname)
 
 # Unique vessel-years in data
 vms_vessel_years_full <- vms_fish %>%
   bind_rows(vms_shrimp) %>%
   mutate(year = year(datetime)) %>%
-  #dplyr::filter(year >= 2016) %>%
   distinct(shipname, year) %>%
   mutate(shipname_n = map_chr(shipname, normalize_shipname)) %>% # normalize vessel names
   relocate(shipname_n, .after = shipname)
 
 write_rds(vms_vessel_years_full, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_names_by_year.rds"))
+
+# Total vessel years - all years
+nrow(vms_vessel_years_full)
+
+# Distinct vessels - all years
+length(unique(vms_vessel_years_full$shipname_n))
 ```
+
+Then for the purposes of reporting, let's get only those that pertain to our years of interest. I don't think our list of unique vessels will change if we exclude the earlier years (2010-2015), but let's double check. Confirmed - we have the same subset of vessels active between 2016 and 2021. 
+
+```{r}
+# Get vessel years of interest (2016 - 2021)
+vms_vessel_years_of_interest <- vms_vessel_years_full %>%
+  dplyr::filter(year >= 2016 & year <= 2021)
+
+write_rds(vms_vessel_years_of_interest, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_names_by_year_2016_2021.rds"))
+
+# Total vessel years - 2016 to 2021 only
+nrow(vms_vessel_years_of_interest)
+
+# And distinct vessels - 2016 to 2021 only
+length(unique(vms_vessel_years_of_interest$shipname_n))
+```
+
+Now let's extract the initial characteristics of the vessels we have from the VMS data. 
 
 ```{r vms-vessels}
 # Now get full list of vessels from the vms data
 fish_vessels <- vms_fish %>%
   mutate(year = year(datetime)) %>%
   distinct(year, shipname) %>%
-  #dplyr::filter(year >= 2016) %>%
   group_by(shipname) %>%
   summarize(n_years_data = n_distinct(year),
             year_start = min(year, na.rm = T),
@@ -118,7 +154,6 @@ fish_vessels <- vms_fish %>%
 shrimp_vessels <- vms_shrimp %>%
   mutate(year = year(datetime)) %>%
   distinct(year, shipname) %>%
-  #dplyr::filter(year >= 2016) %>%
   group_by(shipname) %>%
   summarize(n_years_data = n_distinct(year),
             year_start = min(year, na.rm = T),
@@ -221,7 +256,7 @@ vessel_list_initial <- vessel_list_initial %>%
 And finally, since most of the trawlers fishing in Gabon's EEZ are paired vessels (similar, if not the same, gross tonnage and power), we can make some reasonable assumptions as to the dimensions of the vessel if that information is known for its twin or similarly aged vessels from the same company.
 
 ```{r}
-# Define vessel groupings
+# Define similar vessel groupings
 s1 <- c("AMERGER2", "AMERGER7") # AMERGER GABON vessels
 s2 <- c("GUOJI808", "GUOJI809") # older SIGAPECHE vessels
 s4 <- c("LECONI", "LECONI3", "LECONI5") # SOCIPEG vessels
@@ -232,10 +267,12 @@ vessel_list_raw <- vessel_list_initial %>%
                           shipname_n %in% s4 ~ "Gabon",
                           T ~ flag),
          length_m = case_when(shipname_n %in% s1 ~ 22,
+                              shipname_n == "VALERIE" ~ 22, # Note that we've made this assumption - no length for Valerie
                               shipname_n %in% s2 ~ 31.05,
                               shipname_n %in% s4 ~ 38.56,
                               T ~ length_m),
          width_m = case_when(shipname_n %in% s1 ~ 6,
+                             shipname_n == "VALERIE" ~ 6,  # Note that we've made this assumption - no length for Valerie
                              shipname_n %in% s2 ~ 6.3,
                              shipname_n %in% s4 ~ 7.6,
                              T ~ width_m),
@@ -250,7 +287,7 @@ vessel_list_raw <- vessel_list_initial %>%
                               shipname_n %in% s2 ~ 220,
                               shipname_n %in% s4 ~ 441, # This value was listed as "414" in the 2014 report for LECONI3 and LECONI5, but I think this was a mistake because all of the sister vessels had this listed as "441" in the 2016 registry. Let's err on the side of assuming these vessels have more powerful engines. 
                               T ~ power_hp),
-         notes = case_when(shipname_n %in% c(s1,s2,s4) & is.na(notes) ~ "Some characteristics inferred from similar vessels",
+         notes = case_when(shipname_n %in% c(s1,s2,s4,"VALERIE") & is.na(notes) ~ "Some characteristics inferred from similar vessels",
                            shipname_n %in% c(s1,s2,s4) & !is.na(notes) ~ paste0(notes, "Some characteristics inferred from similar vessels"),
                            T ~ notes)) %>%
   mutate(imo = as.character(imo),
@@ -267,91 +304,19 @@ write_rds(vessel_list_raw, file.path(gabon_project_dir, "data", "02-processed", 
 write_csv(vessel_list_raw, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_2010_2021.csv"))
 ```
 
-Before we move to GFW, let's see which vessels we're missing important characteristics (mostly length and engine power) from. Looks like we have 1 vessel missing length (VALERIE), and 8 vessels missing engine power (GUOJI838, GUOJI839, GUOJI866, GUOJI867, LIANPENGYU819, LIANPENGYU820, LIANPENGYU827, LIANPENGYU828). The good thing about the latter 8 vessels is that those are our newest vessels which do have AIS. So we'll be likely be able to get estimates from those from GFW. We might have to make an educated guess about the length and width fo the VALERIE. 
+Before we move to GFW, let's see which vessels we're missing important characteristics (mostly length and engine power) from. Looks like we have 8 vessels missing engine power (GUOJI838, GUOJI839, GUOJI866, GUOJI867, LIANPENGYU819, LIANPENGYU820, LIANPENGYU827, LIANPENGYU828). The good thing about the latter 8 vessels is that those are our newest vessels which do have AIS. So we'll be likely be able to get estimates from those from GFW. 
 
 ```{r}
 vessels_with_missing_characteristics_final <- vessel_list_raw %>%
   dplyr::filter(is.na(flag) | is.na(length_m) | is.na(power_hp))
 ```
 
-## Summarize 
-
-```{r}
-# Summarize by type and flag
-vessel_summary_type_flag <- vessel_list_raw %>%
-  group_by(type, company) %>%
-  summarize(n = n_distinct(shipname_n))
-
-# Make PNG table
-vessel_list_initial_table <- basic_table_html(input_data = vessel_summary_type_flag,
-                                          column_names = c(
-                                            "Target",
-                                            "Company",
-                                            "Trawlers (n)"
-                                          ),
-                                          fig_caption = "")
-
-save_table(table_name = vessel_list_initial_table,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vessel_list_summary_table.png"))
-
-vessel_list_initial_table
-```
-
-```{r}
-# Summarize by type and flag
-vessel_list_length_distribution <- vessel_list_raw %>%
-  mutate(length_m = as.numeric(length_m)) %>%
-  ggplot()+
-  geom_density_ridges(aes(x = length_m, y = company, group = company, fill = type), alpha = 0.7)+
-  theme_basic_html()
-
-# Save
-save_plots(vessel_list_length_distribution,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vms_vessel_list_length_distribution.png"),
-           width_in = 5,
-           height_in = 4)
-
-vessel_list_length_distribution
-```
-
-```{r}
-# Summarize by type and flag
-vessel_list_gt_distribution <- vessel_list_raw %>%
-  ggplot()+
-  geom_density_ridges(aes(x = gross_tonnage, y = company, group = company, fill = type), alpha = 0.7)+
-  theme_basic_html()
-
-# Save
-save_plots(vessel_list_gt_distribution,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-list", "vms_vessel_list_tonnage_distribution.png"),
-           width_in = 5,
-           height_in = 4)
-
-vessel_list_gt_distribution
-```
-
-```{r}
-# Summarize by type and flag
-vessel_list_power_distribution <- vessel_list_raw %>%
-  ggplot()+
-  geom_density_ridges(aes(x = power_hp, y = company, group = company, fill = type), alpha = 0.7)+
-  theme_basic_html()
-
-# Save
-save_plots(vessel_list_power_distribution,
-           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-list", "vms_vessel_list_power_distribution.png"),
-           width_in = 5,
-           height_in = 4)
-
-vessel_list_power_distribution
-```
-
 # Identify Vessels of Interest from GFW
 
-Let's look for all trawlers active in Gabon's EEZ between 2013-2021. This query returns an initial list of 100 vessel years between 2013 and 2021. *Note: This includes all trawlers that were recorded in Gabon's EEZ at any time, not only those that were fishing.* 49 different trawlers are included in this dataset.      
+Let's look for all trawlers active in Gabon's EEZ between 2013-2021.     
 
 ```{r}
-if(rerun_gfw){
+if(rerun_sql){
 sql_trawlers <- "CREATE OR REPLACE TABLE
 trawling_economics_gabon.gfw_gabon_vessel_list_raw AS
 
@@ -470,11 +435,16 @@ trawlers <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel
 }
 ```
 
+This query returns an initial list of 100 vessel years between 2013 and 2021. *Note: This includes all trawlers that were recorded in Gabon's EEZ at any time, not only those that were fishing.* 49 different trawlers are included in this dataset.  
+
 ```{r}
 # Get all vessel years
 trawler_vessel_years_all <- trawlers %>%
   dplyr::select(ssvid, year) %>%
   distinct()
+
+# All vessel years - 100
+nrow(trawler_vessel_years_all)
 
 # Check unique MMSI
 unique_mmsi_all <- trawlers %>% 
@@ -484,6 +454,9 @@ unique_mmsi_all <- trawlers %>%
   summarize(first_year = min(year),
             last_year = max(year)) %>%
   ungroup()
+
+# Unique vessels - 49
+nrow(unique_mmsi_all)
 
 # Count MMSI by flag and year
 trawlers_by_flag_all <- trawlers %>% 
@@ -524,7 +497,7 @@ gfw_vessels_all_table
 Let's now figure out how much time each vessel spent fishing in Gabon's EEZ to exclude vessels that weren't actually fishing. 
 
 ```{r download-eez-index, eval=F}
-if(rerun_gfw){
+if(rerun_sql){
 eez_index <- bq_table_download("world-fishing-827.gfw_research.eez_info",
                                max_results = Inf)
 }else{
@@ -554,6 +527,9 @@ trawler_vessel_years_fishing <- trawlers_gabon %>%
   dplyr::select(ssvid, year) %>%
   distinct()
 
+# Total vessel years for fishing - 56
+nrow(trawler_vessel_years_fishing)
+
 # Check unique MMSI
 unique_mmsi_fishing <- trawlers_gabon %>% 
   dplyr::select(ssvid, shipname, flag, year) %>% 
@@ -562,6 +538,9 @@ unique_mmsi_fishing <- trawlers_gabon %>%
   summarize(first_year = min(year),
             last_year = max(year)) %>%
   ungroup()
+
+# Total vessels fishing - 24
+nrow(unique_mmsi_fishing)
 
 # Count MMSI by flag
 trawlers_by_flag_fishing <- unique_mmsi_fishing %>% 
@@ -573,8 +552,6 @@ vessels_of_interest_gfw <- trawlers_gabon
 ```
 
 Since the GFW data is not the basis of our vessel list for this analysis, we're going skip applying any additional sort of additional inclusion rule - We're going to try to match as many of the GFW vessels back to our vessel list as possible regardless of how much they fished in Gabon's EEZ (as long as they DID fish there and weren't just transiting). 
-
-*Note (6/28/23) - It's worth going back and looking into the trawlers with fishing hours in Gabon's EEZ that aren't on our vessel list. There are quite a few from Spain, and a few Chinese flagged ones that we don't have*
 
 # Finalize Vessel List 
 
@@ -595,14 +572,18 @@ gfw_to_match <- vessels_of_interest_gfw %>%
 # We can match 8 vessels based on mmsi and flag (and 4 of those match on name as well, the other 4 are missing shipname in GFW)
 gfw_match_mmsi <- vessel_list_raw %>%
   inner_join(gfw_to_match %>% dplyr::select(-shipname, -flag, -imo, -callsign), by = c("mmsi" = "ssvid")) 
+```
 
+Let's get the vessel-years for our matching vessels. 
+
+```{r}
 # Just by ssvid and year for BigQuery 
 bq_vessel_years <- vessels_of_interest_gfw %>%
   dplyr::filter(ssvid %in% gfw_match_mmsi$mmsi) %>%
   dplyr::select(ssvid, year) %>% 
   arrange(ssvid, year)
 
-# SAve
+# Save
 write_rds(bq_vessel_years, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
 
 # And upload to BigQuery 
@@ -612,7 +593,29 @@ bq_table(project = "emlab-gcp",
   bq_table_upload(fields = bq_vessel_years, 
                   values = bq_vessel_years,
                   write_disposition = 'WRITE_TRUNCATE')
+
+# And make PNG table for matched vessels only by year
+vessels_by_year_gfw <- bq_vessel_years %>%
+  group_by(year) %>%
+  summarize(total = n_distinct(ssvid))
+
+vessels_by_year_table_gfw <- basic_table_html(input_data = vessels_by_year_gfw,
+                                          column_names = c(
+                                            "Year",
+                                            "Total"
+                                          ),
+                                          fig_caption = "Licensed trawlers in AIS data")
+
+save_table(table_name = vessels_by_year_table_gfw,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "gfw_vessels_by_year_table.png"))
+
+vessels_by_year_table_gfw
 ```
+
+
+We do have 16 vessels we aren't able to match. Let's save these too just in case we want to go back and look at these more closely. 
+
+*Note (6/28/23) - It might be worth going back and looking into the trawlers with fishing hours in Gabon's EEZ that aren't on our vessel list. There are quite a few from Spain, and a few Chinese flagged ones that we don't have*
 
 ```{r}
 # Let's also save the list of vessels that we don't have matches for in case we want to look at these more later
@@ -623,7 +626,7 @@ gfw_no_match <- gfw_to_match %>%
 write_rds(gfw_no_match, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessels_not_included.rds"))
 ```
 
-And finally let's add these new characteristics back to our vessel list and save. 
+And finally let's add the characteristics for matched vessels back to our vessel list and save. 
 
 ```{r}
 # And final joining and rearranging
@@ -640,7 +643,7 @@ vessel_list_final <- vessel_list_raw %>%
   mutate(ais = ifelse(!is.na(ais), ais, F)) %>%
   rename(tonnage_gt = gross_tonnage)
 
-# Save this list to the int data folder 
+# Save this list to the project data folder 
 write_rds(vessel_list_final, 
           file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds"))
 
@@ -651,4 +654,103 @@ bq_table(project = "emlab-gcp",
   bq_table_upload(fields = vessel_list_final,
                   values = vessel_list_final,
                   write_disposition = 'WRITE_TRUNCATE')
+```
+# Summarize 
+
+Let's create some summary statistics of our initial characteristics. First, number of vessels by company. 
+
+```{r}
+# Summarize by type and company
+vessel_summary_type_company <- vessel_list_final %>%
+  group_by(type, company) %>%
+  summarize(n = n_distinct(shipname_n))
+
+# Make PNG table
+vessels_by_company_table <- basic_table_html(input_data = vessel_summary_type_company,
+                                          column_names = c(
+                                            "Target",
+                                            "Company",
+                                            "Trawlers (#)"
+                                          ),
+                                          fig_caption = "")
+
+save_table(table_name = vessels_by_company_table,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vessel_list_company_table.png"))
+
+vessels_by_company_table
+```
+
+Now let's get some summary statistics for length. 
+
+```{r}
+# Summarize by type and company
+vessel_list_length_distribution <- vessel_list_final %>%
+  mutate(length_m = as.numeric(length_m)) %>%
+  ggplot()+
+  geom_density_ridges(aes(x = length_m, y = company, group = company, fill = type), alpha = 0.7)+
+  theme_basic_html()+
+  labs(x = "Length (m)", y = "Company", fill = "Target")
+
+# Save
+save_plots(vessel_list_length_distribution,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vessel_list_length_distribution.png"),
+           width_in = 7.5,
+           height_in = 4)
+
+vessel_list_length_distribution
+```
+```{r}
+# Total min/max length (22/45 meters)
+min(as.numeric(vessel_list_final$length_m))
+max(as.numeric(vessel_list_final$length_m))
+```
+
+Next, tonnage. 
+
+```{r}
+# Summarize by type and company
+vessel_list_gt_distribution <- vessel_list_final %>%
+  ggplot()+
+  geom_density_ridges(aes(x = tonnage_gt, y = company, group = company, fill = type), alpha = 0.7)+
+  theme_basic_html()+
+  labs(x = "Gross tonnage (mt)", y = "Company", fill = "Target")
+
+# Save
+save_plots(vessel_list_gt_distribution,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vessel_list_tonnage_distribution.png"),
+           width_in = 7.5,
+           height_in = 4)
+
+vessel_list_gt_distribution
+```
+
+```{r}
+# Total min/max gross tonnage (127/773 mt)
+min(as.numeric(vessel_list_final$tonnage_gt))
+max(as.numeric(vessel_list_final$tonnage_gt))
+```
+
+And finally, main engine power. 
+
+```{r}
+# Summarize by type and company
+vessel_list_power_distribution <- vessel_list_final %>%
+  ggplot()+
+  geom_density_ridges(aes(x = engine_power_kw, y = company, group = company, fill = type), alpha = 0.7)+
+  theme_basic_html()+
+  labs(x = "Main engine power (kW)", y = "Company", fill = "Target")
+  
+# Save
+save_plots(vessel_list_power_distribution,
+           file_name = file.path(gabon_project_dir, "figures", "data-prep", "vessel-characteristics", "vessel_list_power_distribution.png"),
+           width_in = 7.5,
+           height_in = 4)
+
+vessel_list_power_distribution
+```
+
+```{r}
+# Total min/max engine power (164/1176 kW)
+min(as.numeric(vessel_list_final$engine_power_kw))
+max(as.numeric(vessel_list_final$engine_power_kw))
 ```
