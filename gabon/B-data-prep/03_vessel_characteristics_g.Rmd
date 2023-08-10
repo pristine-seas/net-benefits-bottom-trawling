@@ -39,22 +39,18 @@ vessels_ais <- vessels_of_interest %>%
   dplyr::filter(ais)
 ```
 
-# Initial characteristics - vessel registry / GFW
+# Initial characteristics - Vessel registry / GFW
 
 Some of the vessel characteristics (engine, tonnage, length, flag) come from our the Gabonese vessel registry, the statistical report, and the `vi_ssvid_byyear_v` table from GFW and were downloaded for each vessel as part of the creation of our vessel list. Let's start by pulling those key characteristics (length, engine power, tonnage, and flag state) and make sure we're not missing any. 
-
-*Note (6/25/23) - We're only missing a key characteristic (length) for one vessel - the Valerie, a shrimp trawler owned by AMERGER GABON. Since all of AMERGER GABON's other trawlers are 22 m in length, let's assume this vessel is the same for now and we can revisit this assumption later if better information becomes available.*
 
 ```{r initial-vessel-characteristics}
 # Check if any main characteristics are missing (length, flag, engine, or tonnage)
 check_na <- vessels_of_interest %>% 
   dplyr::filter(is.na(length_m) | is.na(engine_power_kw) | 
-                  is.na(flag) | is.na(tonnage_gt)) # 1 missing
+                  is.na(flag) | is.na(tonnage_gt)) # 0 missing
 
 # Tidy list of vessel characteristics (will join back to years and avg depth at the end)
 initial_characteristics <- vessels_of_interest %>% 
-  mutate(length_m = case_when(!is.na(length_m) ~ length_m,
-                              shipname_n == "VALERIE" ~ 22)) %>%
   dplyr::select(ssvid = mmsi, shipname_n, company, flag, type, length_m, engine_kw = engine_power_kw, tonnage_gt) %>% 
   distinct()
 ```

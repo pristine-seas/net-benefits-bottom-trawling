@@ -53,23 +53,6 @@ year_combined <- vessel_year_tc %>%
 #               dplyr::select(-subsidies), by = c("flag", "year"))
 ```
 
-<!-- ```{r} -->
-<!-- company_year_combined <- vessel_year_tc %>% -->
-<!--   group_by(year, company) %>% -->
-<!--   summarize(days = sum(days, na.rm = T), -->
-<!--             total_fuel_cost_low = sum(total_fuel_cost_low), -->
-<!--             total_fuel_cost_high = sum(total_fuel_cost_high), -->
-<!--             total_labor_cost = sum(total_labor_cost)) %>% -->
-<!--   mutate(total_cost_low = (total_fuel_cost_low + total_labor_cost)/0.6, -->
-<!--          total_cost_high = (total_fuel_cost_high + total_labor_cost)/0.4) %>% -->
-<!--   left_join(year_rev, by = "year") -->
-
-<!-- # Add subsidies -->
-<!-- # year_w_subsidies <- year_combined %>%  -->
-<!-- #   left_join(flag_year_sub %>%  -->
-<!-- #               dplyr::select(-subsidies), by = c("flag", "year")) -->
-<!-- ``` -->
-
 # Profits
 
 Two different calculations of profits are done: 
@@ -91,15 +74,6 @@ $P^*_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y}$
 
 where $S_{f,y}$ represents subsidies for fishing flag $f$ in year $y$.
 
-
-<!-- **Subsidies and Carbon Costs**  -->
-
-<!-- Profits including both subsidies and carbon costs $P^{**}_{f,y}$ are calculated by flag-year using:  -->
-
-<!-- $P^{**}_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y} - CC_{f,y}$  -->
-
-<!-- where $CC_{f,y}$ denotes the carbon emissions cost from fuel emissions and disturbed sediment by fishing flag $f$ in year $y$.   -->
-
 ## Simple Profits
 
 ```{r simple-profits}
@@ -111,19 +85,14 @@ profits_year <- year_combined %>%
                  contains("revenue"),
                  contains("profit")), ~ ./1e6) 
 
+# Save
+write_csv(profits_year, file.path(gabon_project_dir, "data", "02-processed", "profits", "vessel_year_profits.csv"))
+```
+
+```{r}
 # Calculate annual average cost and revenue
 avg_annual <- profits_year %>%
-  summarize(avg_fuel_cost_low = sum(total_fuel_cost_low)/n_distinct(year),
-            avg_fuel_cost_high = sum(total_fuel_cost_high)/n_distinct(year),
-            avg_labor_cost = sum(total_labor_cost)/n_distinct(year),
-            avg_cost_low = sum(total_cost_low)/n_distinct(year),
-            avg_cost_high = sum(total_cost_high)/n_distinct(year),
-            avg_catch_low = sum(catch_mt_low)/n_distinct(year),
-            avg_catch_high = sum(catch_mt_high)/n_distinct(year),
-            avg_revenue_low = sum(revenue_usd_low)/n_distinct(year),
-            avg_revenue_high = sum(revenue_usd_high)/n_distinct(year),
-            avg_profit_low = sum(profit_low)/n(),
-            avg_profit_high = sum(profit_high)/n()) %>%
+  summarize_at(vars(2:13), mean) %>%
   mutate(company = "All")
 
 avg_annual
@@ -149,37 +118,3 @@ save_plots(profit_year_graph,
 
 profit_year_graph
 ```
-
-
-```{r}
-# profits_table <- kable(profits_year %>%,
-#       col.names = c("Flag", "Year", "Total Costs", "Revenue", "Simple Profits"),
-#       caption = "Flag-year profit estimates with three different profit calculations 1) simple profits using just total cost and revenue; 2) profits including subsidies; and 3) profits including subsidies and carbon costs. All costs are in millions of 2018 US dollars.",
-#       format = 'html') %>% 
-#   row_spec(0, bold = T) %>% 
-#   kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
-#                                 full_width = F) %>% 
-#   kable_classic_2() 
-# 
-# profits_table
-```
-
-```{r profit-graph}
-# profit_graph_no_norway <- profits %>% 
-#   filter(flag != 'NOR') %>% 
-#   mutate(graph_fill = ifelse(profit_simp_mil < 0, 'negative', 'positive')) %>% 
-#   ggplot() + 
-#   geom_col(aes(x=flag, y=profit_simp_mil, fill = graph_fill)) + 
-#   scale_fill_manual(values = c('red', 'midnightblue')) + 
-#   scale_x_discrete(guide = guide_axis(angle = 90)) + 
-#   labs(x = 'Fishing Flag',
-#        y = 'Profits (million USD)',
-#        title = "Simple Profit Calculation (Revenue - Cost)") + 
-#   facet_wrap(~year) + 
-#   theme_basic_html() + 
-#   theme(legend.position = 'none')
-# 
-# profit_graph_no_norway
-```
-
-

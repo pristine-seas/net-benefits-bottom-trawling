@@ -11,6 +11,7 @@ library(rnaturalearth)
 library(rnaturalearthdata)
 library(kableExtra)
 library(lubridate)
+library(cowplot)
 
 ### Misc. ----------------------------------------------------------------------
 

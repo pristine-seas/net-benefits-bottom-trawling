@@ -255,6 +255,8 @@ vessel_list_initial <- vessel_list_initial %>%
 
 And finally, since most of the trawlers fishing in Gabon's EEZ are paired vessels (similar, if not the same, gross tonnage and power), we can make some reasonable assumptions as to the dimensions of the vessel if that information is known for its twin or similarly aged vessels from the same company.
 
+*Note (6/25/23) - In the end, we're only missing a key characteristic (length/width) for one vessel - the Valerie, a shrimp trawler owned by AMERGER GABON. Since all of AMERGER GABON's other trawlers are 22 m in length, let's assume this vessel is the same for now and we can revisit this assumption later if better information becomes available.*
+
 ```{r}
 # Define similar vessel groupings
 s1 <- c("AMERGER2", "AMERGER7") # AMERGER GABON vessels

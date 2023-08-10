@@ -72,7 +72,7 @@ catch_for_consumption %>%
 ```
 
 ```{r}
-# Avg annual labor by company
+# Annual catch volumes for consumption summary table. 
 catch_for_consumption %>% 
   dplyr::filter(year == 2017) %>%
   group_by(company) %>% 
@@ -126,39 +126,19 @@ Since we know our catch is a mix of catfish-like species, with some crustaceans 
 We can also estimate the price of a gram of protein from a readily avaiable food source in the country. Let's use chicken - 1lb of chicken filets costs an average of 2,630.84 CFA or $4.37. Chicken breast has 31 g of protein per 100 g or 0.31 g/g. 1 lb is equal to 453.6 grams, so our cost per gram of protein for chicken is equal to \$4.37/453.6. 
 
 ```{r}
+# Calculate protein value
 protein_value <- catch_for_consumption %>%
   mutate(value_low = catch_mt_low_eat*(0.205*1e6)*((4.37/453.6)),
          value_high = catch_mt_high_eat*(0.205*1e6)*((4.37/453.6)))
+
+# Save
+write_csv(protein_value, file.path(gabon_project_dir, "data", "02-processed", "protein", "vessel_year_protein_value.csv"))
 ```
 
 ```{r}
+# Summary table of annual average value per year
 protein_value %>% 
   summarise(value_low = sum(value_low, na.rm = T)/n_distinct(year),
             value_high = sum(value_high, na.rm = T)/n_distinct(year)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
-
-
-# ```{r}
-# # Plot
-# consumption_bar_plot <- catch_for_consumption %>%
-#   ggplot()+
-#   geom_errorbar(aes(x = year, ymin = low, ymax = high, color = type), width = 0.2) +
-#   geom_bar(stat = "identity", position = "stack")+
-#   scale_y_continuous(labels = comma)+
-#   scale_alpha_manual(values = c(0.6,1))+
-#   #scale_fill_manual(values = c("#0cca98", "#046582"))+
-#   facet_wrap(~company)+
-#   labs(x = "Year", y = "Catch (mt)")+
-#   # guides(fill = guide_legend(title = "", reverse = F),
-#   #        alpha = "none")+
-#   theme_basic_html()
-# 
-# save_plots(catch_compare_bar_plot, 
-#            file.path(gabon_project_dir, "figures", "data-prep", "catch-revenue", "catch_SAU_DGPA_comparison_bar.png"),
-#            width_in = 7.5,
-#            height_in = 6)
-# 
-# catch_compare_bar_plot
-# ```
-
