@@ -164,4 +164,3 @@ catches_by_vessel_year <- effort_by_vessel_year %>%
 
 saveRDS(catches_by_vessel_year, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "catch_revenue_by_vessel_year.rds"))
 ```
-

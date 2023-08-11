@@ -22,7 +22,11 @@ library(scales)
 source(here::here("common.R"))
 
 # Load combined catch data
-profits <- read_csv(file.path)
-protein <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "protein", "vessel_year_protein_value.csv"))
+catches_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "catch_revenue_by_vessel_year.rds"))
+#costs_vessel_year <- read_rds(file.path(gabon_project_dir, "data",)
+#profits <- read_csv(file.path)
+
+
+protein_vessel_year <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "protein", "protein_value_by_vessel_year.csv"))
 ```
 

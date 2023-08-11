@@ -21,53 +21,40 @@ library(scales)
 # Load helper script
 source(here::here("common.R"))
 
-# Load combined catch data
-catch_combined <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "combined_catch_data.Rds")) %>%
-  clean_names() %>%
-  group_by(year) %>% 
-  summarize(total_catch_mt_low = sum(catch_mt[source == "DGPA"]),
-            total_catch_mt_high = sum(catch_mt[source == "SAU"]),
-            total_revenue_usd_low = sum(landed_value_us[source == "DGPA"]),
-            total_revenue_usd_high = sum(landed_value_us[source == "SAU"]))
-
-# Load effort data by company
-effort_by_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_fishing_effort_by_vessel_year.rds")) %>%
-  group_by(year, company) %>%
-  summarise(fishing_kwh = sum(fishing_kwh)) %>%
-  ungroup() %>%
-  group_by(year) %>%
-  mutate(total_fishing_kwh = sum(fishing_kwh)) %>%
-  ungroup() %>%
-  mutate(frac_fishing = fishing_kwh/total_fishing_kwh) %>%
-  complete(year, company) %>%
-  mutate_at(vars(contains("fishing")), ~ifelse(is.nan(.) | is.na(.), 0, .))
+# Load catch/revenue data by vessel year
+catches_by_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "catch_revenue_by_vessel_year.rds"))
 ```
 
-# Fraction of catch for domestic consumption
+# Fraction of Catch for Domestic Consumption
+
+**To-Do (6/27/23) - Look for better information on this.**
+*Note (8/10/23) - Still haven't found anything better.*
 
 ```{r}
 frac_consumption <- data.frame(company = c("AMERGER GABON", "SIGAPECHE", "SOCIPEG"),
                                frac_local = c(0.1, 0.9, 0.9))
 ```
 
-# Allocate catches and estimate fraction remaining local
+# Allocate Portion of Catches Remaining in Country
+
+In the case of Gabon, we're going to assume that all of the catches remaining locally are being sold for human consumption since there's not really any industry that would use them for other purposes. 
 
 ```{r}
-catch_for_consumption <- effort_by_year %>%
-  left_join(catch_combined, by = "year") %>%
+catch_for_consumption <- catches_by_vessel_year %>%
   left_join(frac_consumption, by = "company") %>%
-  mutate(catch_mt_low_all = frac_fishing*total_catch_mt_low,
-         catch_mt_high_all = frac_fishing*total_catch_mt_high,
-         catch_mt_low_eat = catch_mt_low_all*frac_local,
-         catch_mt_high_eat = catch_mt_high_all*frac_local) %>%
-  dplyr::select(year, company, catch_mt_low_all, catch_mt_high_all, catch_mt_low_eat, catch_mt_high_eat)
-  # spread(level, catch)
+  mutate(catch_mt_low_eat = catch_mt_low*frac_local,
+         catch_mt_high_eat = catch_mt_high*frac_local)
 ```
+
+## Summarize
+
+These are tables where we extracted values for presentations showing the magnitude of catches going towards human consumption each year. 
 
 ```{r}
 catch_for_consumption %>% 
-  summarise(catch_mt_low_eat = sum(catch_mt_low_eat, na.rm = T)/n_distinct(year),
-            catch_mt_high_eat = sum(catch_mt_high_eat, na.rm = T)/n_distinct(year)) %>%
+  group_by(year) %>%
+  summarise(catch_mt_low_eat = sum(catch_mt_low_eat, na.rm = T),
+            catch_mt_high_eat = sum(catch_mt_high_eat, na.rm = T)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
 
@@ -113,7 +100,7 @@ catch_for_consumption %>%
  consumption_bar_plot
 ```
 
-# Apply protein content and value
+# Estimate Protein Content and Value
 
 We don't have Gabon-specific data on the average protein content of the fish being landed there. This is also difficult to estimate reliably because we don't have catches to the species level. So let's apply an average for now. 
 
@@ -129,16 +116,20 @@ We can also estimate the price of a gram of protein from a readily avaiable food
 # Calculate protein value
 protein_value <- catch_for_consumption %>%
   mutate(value_low = catch_mt_low_eat*(0.205*1e6)*((4.37/453.6)),
-         value_high = catch_mt_high_eat*(0.205*1e6)*((4.37/453.6)))
+         value_high = catch_mt_high_eat*(0.205*1e6)*((4.37/453.6))) %>%
+  dplyr::select(year, shipname_n, company, type, catch_mt_low_eat, catch_mt_high_eat, value_low, value_high)
 
 # Save
-write_csv(protein_value, file.path(gabon_project_dir, "data", "02-processed", "protein", "vessel_year_protein_value.csv"))
+write_csv(protein_value, file.path(gabon_project_dir, "data", "02-processed", "protein", "protein_value_by_vessel_year.csv"))
 ```
 
+## Summarize 
+
 ```{r}
-# Summary table of annual average value per year
+# Summary table of values per year
 protein_value %>% 
-  summarise(value_low = sum(value_low, na.rm = T)/n_distinct(year),
-            value_high = sum(value_high, na.rm = T)/n_distinct(year)) %>%
+  group_by(year) %>%
+  summarise(value_low = sum(value_low, na.rm = T),
+            value_high = sum(value_high, na.rm = T)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
