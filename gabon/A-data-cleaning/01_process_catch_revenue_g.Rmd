@@ -214,7 +214,7 @@ save_plots(catch_sau_species_group_plot,
 catch_sau_species_group_plot
 ```
 
-```{r plot-combo-timeseries, message=FALSE, warning=FALSE}
+```{r, eval=remake_plots}
 catch_sau_combo_plot <- plot_grid(catch_sau_reporting_status_plot +
                                     guides(alpha = guide_legend(title = "", ncol = 1, reverse = F)),
                                   catch_sau_species_group_plot + 
@@ -298,7 +298,7 @@ write_csv(discards, file.path(gabon_project_dir, "data", "02-processed", "catch-
 
 Let's start by trying to get annual catch totals for the entire coastal industrial (trawl) fleet. Then we'll see if we can get any more detailed than that (e.g., totals by target species or company). 
 
-**To-Do (August 10, 2023) - Revisit this if time allows to see if we can get the portion reported by Amergabon (shrimp sector) vs. the other companies - This might get complicated working back in time because there were other companies involved in the fishery that no longer exist**
+**To-Do (August 10, 2023) - Revisit this if time allows to see if we can get the portion reported by AMERGABON (shrimp sector) vs. the other companies - This might get complicated working back in time because there were other companies involved in the fishery that no longer exist. This might not be possible without better data.**
 
 ```{r}
 # First let's get the entries for the whole coastal industrial fishery - this should include shrimp and fish catches
@@ -474,7 +474,7 @@ save_plots(catch_national_reporting_status_plot,
 catch_national_reporting_status_plot
 ```
 
-```{r}
+```{r, eval=remake_plots}
 # Plot total landings by species group (2007-2020)
 catch_national_species_group_plot <- catch_clean_national %>%
   group_by(species_group, year) %>%
@@ -502,7 +502,7 @@ save_plots(catch_national_species_group_plot,
 
 catch_national_species_group_plot
 ```
-```{r plot-combo-timeseries, message=FALSE, warning=FALSE}
+```{r, eval=remake_plots}
 catch_national_combo_plot <- plot_grid(catch_national_reporting_status_plot,
                                   catch_national_species_group_plot, 
                                   ncol = 2,
@@ -525,8 +525,8 @@ Let's also create the file with total catches by year and species group that we 
 catch_compare_national <- catch_clean_national %>%
   group_by(year, reporting_status, source, species_group) %>% 
   summarize(catch_mt = sum(catch, na.rm = T),
-            landed_value_usd_low = sum(landed_value_high, na.rm = T),
-            landed_value_usd_high = sum(landed_value_low, na.rm = T)) %>% 
+            landed_value_usd_low = sum(landed_value_low, na.rm = T),
+            landed_value_usd_high = sum(landed_value_high, na.rm = T)) %>% 
   ungroup()
 ```
 
@@ -560,6 +560,8 @@ write_csv(catch_out_national, file.path(gabon_project_dir, "data", "02-processed
 catch_compare <- catch_out_sau %>%
   bind_rows(catch_out_national) %>%
   dplyr::filter(year >= 2010 & year <= 2021) 
+
+saveRDS(catch_compare, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "combined_catches_for_model.Rds"))
 ```
 
 ```{r}
@@ -569,13 +571,11 @@ catch_compare_out <- catch_compare %>%
   summarize_if(is.numeric, sum) %>%
   mutate(species_group = "total") %>%
   bind_rows(catch_compare)
-
-saveRDS(catch_compare, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "combined_catches_for_model.Rds"))
 ```
 
-## Plot
+### Plots
 
-```{r}
+```{r, eval=remake_plots}
 # plot
 catch_compare_plot <- catch_compare_out %>%
   ggplot()+
@@ -596,7 +596,7 @@ save_plots(catch_compare_plot,
 catch_compare_plot
 ```
 
-```{r}
+```{r, eval=remake_plots}
 landed_value_compare_plot <- catch_compare_out %>%
   ggplot()+
   geom_linerange(aes(x = year, ymin = landed_value_usd_low, ymax = landed_value_usd_high, color = source), size = 2.2, alpha = 0.6)+

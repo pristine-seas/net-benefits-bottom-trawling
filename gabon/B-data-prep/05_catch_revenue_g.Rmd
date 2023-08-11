@@ -26,65 +26,58 @@ library(scales)
 source(here::here("common.R"))
 
 # Load catch data
-catch_clean <- readRDS(file.path)
+catch_clean <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "combined_catches_for_model.Rds"))
 ```
 
-# Revenue aggregation
+# Aggregate Catches and Revenues 
 
-For Gabon, let's calculate revenue at both the year and the species group-year level (crustaceans vs. finfish + other) using our two data sources. For now we will allocate catches and revenue across all vessels based on effort, but we could also consider trying to do this by company from the official data.
+For Gabon, let's calculate total catches and revenue at both the year and the species group-year level (crustaceans vs. finfish + other) using our two data sources. For now we will allocate catches and revenue proportionally across all vessels based on effort, but we could also consider trying to do this by company from the official data if we get better data later on.
 
-*Note (6/27/23) - See if we can parse apart company-specific catches.*
-*Note (6/27/23) - See if we can get SAU data for 2021.*
-
-## Year
+**To-Do (6/27/23) - See if we can get SAU data for 2020/2021.**
+*Note (8/10/23) - Still not available.*
+ 
+## By Year
 
 ```{r}
 # Summarize by year
-revenue_year <- catch_compare %>%
-  clean_names() %>%
-  group_by(year) %>% 
-  summarize(catch_mt_low = sum(catch_mt[source == "DGPA"]),
-            catch_mt_high = sum(catch_mt[source == "SAU"]),
-            revenue_usd_low = sum(landed_value_us[source == "DGPA"]),
-            revenue_usd_high = sum(landed_value_us[source == "SAU"]))
-
-# Let's add placeholder data for 2021 for now - NOTE: need to update later on. 
-revenue_add <- revenue_year %>%
-  dplyr::filter(year == 2020) %>%
-  mutate(year = 2021)
+revenue_year <- catch_clean %>%
+  group_by(year, source) %>% 
+  summarize_if(is.numeric, sum) %>%
+  ungroup() %>%
+  group_by(year) %>%
+  summarize(catch_mt_low = min(catch_mt_low),
+            catch_mt_high = max(catch_mt_high),
+            revenue_usd_low = min(landed_value_usd_low),
+            revenue_usd_high = max(landed_value_usd_high))
 
 # Join back
 revenue_year_out <- revenue_year %>%
-  bind_rows(revenue_add) %>%
-  mutate(catch_mt_high = ifelse(catch_mt_high == 0, catch_mt_low, catch_mt_high),
-         revenue_usd_high = ifelse(revenue_usd_high == 0, revenue_usd_low, revenue_usd_high))
+  dplyr::filter(year == 2020) %>%
+  mutate(year = 2021) %>%
+  bind_rows(revenue_year) %>%
+  arrange(year)
 ```
 
-## Year-species group
+## By Year and Species Group
 
 ```{r}
 # Summarize by year
-revenue_year_species <- catch_compare %>%
-  clean_names() %>%
-  group_by(year, species_group) %>% 
-  summarize(catch_mt_low = sum(catch_mt[source == "DGPA"]),
-            catch_mt_high = sum(catch_mt[source == "SAU"]),
-            revenue_usd_low = sum(landed_value_us[source == "DGPA"]),
-            revenue_usd_high = sum(landed_value_us[source == "SAU"]))
+revenue_year_species <- catch_clean %>%
+  group_by(year, species_group) %>%
+  summarize(catch_mt_low = min(catch_mt_low),
+            catch_mt_high = max(catch_mt_high),
+            revenue_usd_low = min(landed_value_usd_low),
+            revenue_usd_high = max(landed_value_usd_high))
 
-# Let's add placeholder data for 2021 for now - NOTE: need to update later on. 
-revenue_species_add <- revenue_year_species %>%
-  dplyr::filter(year == 2020) %>%
-  mutate(year = 2021)
-
-# Join back
+# Let's add placeholder data for 2021 for now
 revenue_year_species_out <- revenue_year_species %>%
-  bind_rows(revenue_species_add) %>%
-  mutate(catch_mt_high = ifelse(catch_mt_high == 0, catch_mt_low, catch_mt_high),
-         revenue_usd_high = ifelse(revenue_usd_high == 0, revenue_usd_low, revenue_usd_high))
+  dplyr::filter(year == 2020) %>%
+  mutate(year = 2021) %>%
+  bind_rows(revenue_year_species) %>%
+  arrange(year)
 ```
 
-# Convert Revenue to 2021 USD
+# Convert Revenues to 2021 USD
 
 Bring all revenue for each year to 2021 USD. Inflation rates are based on the CPI using the formula $CPI_{2021}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://www.bls.gov/cpi/data.htm). 
 
@@ -147,5 +140,28 @@ save_plots(rev_year_species_graph,
            height_in = 3.5)
 
 rev_year_species_graph
+```
+# Estimate Vessel Catches and Revenues
+
+```{r}
+# Load effort data by vessel-year
+effort_by_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_fishing_effort_by_vessel_year.rds"))
+
+# Get prop of total effort each year by each vessel
+catches_by_vessel_year <- effort_by_vessel_year %>%
+  group_by(year) %>%
+  mutate(tot_fishing_kwh = sum(fishing_kwh)) %>%
+  ungroup() %>%
+  mutate(frac_fishing_kwh = fishing_kwh/tot_fishing_kwh) %>%
+  dplyr::select(year, shipname_n, company, type, frac_fishing_kwh) %>%
+  mutate_at(vars(contains("fishing")), ~ifelse(is.nan(.) | is.na(.), 0, .)) %>%
+  left_join(revenue_year_2021_usd, by = "year") %>%
+  mutate(catch_mt_low = catch_mt_low*frac_fishing_kwh,
+         catch_mt_high = catch_mt_high*frac_fishing_kwh,
+         revenue_usd_low = revenue_usd_low*frac_fishing_kwh,
+         revenue_usd_high = revenue_usd_high*frac_fishing_kwh) %>%
+  dplyr::select(-cpi)
+
+saveRDS(catches_by_vessel_year, file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "catch_revenue_by_vessel_year.rds"))
 ```
 
