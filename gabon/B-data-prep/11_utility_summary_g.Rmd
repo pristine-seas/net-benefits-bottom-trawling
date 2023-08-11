@@ -26,7 +26,25 @@ catches_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-process
 #costs_vessel_year <- read_rds(file.path(gabon_project_dir, "data",)
 #profits <- read_csv(file.path)
 
-
 protein_vessel_year <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "protein", "protein_value_by_vessel_year.csv"))
+```
+
+# Summarize by Fleet 
+
+We're going to use fishing company as the fleet we want to summarize by here. 
+
+## Protein
+
+```{r}
+protein_fleet <- protein_vessel_year %>%
+  group_by(year, company) %>%
+  summarize(protein_low = sum(value_low, na.rm = T),
+            protein_high = sum(value_high, na.rm = T))
+```
+
+```{r}
+protein_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  mutate_if(is.numeric, function(x) round(x/1e6, 2))
 ```
 
