@@ -33,7 +33,7 @@ We actually know which trawlers were licensed to fish in Gabon's EEZ in 2021 and
 
 ## VMS Data
 
-```{r load-vms}
+```{r}
 # Load processed VMS data
 vms_fish <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vms-effort-2010-2019", "VMS_effort_t1.csv")) %>%
   rename(shipname = navire)
@@ -96,7 +96,7 @@ save_table(table_name = vessels_by_year_table_subset,
 vessels_by_year_table_subset
 ```
 
-Next, let's identify vessel-years. First let's get all vessel-years in the VMS data. 
+Next, let's extract distinct vessel-years in the VMS data. We have 203 vessel-years between 2010 and 2019 from 27 distinct vessels. 
 
 ```{r}
 # Unique vessels in VMS data between 2016-2019
@@ -113,7 +113,7 @@ vms_vessel_years_full <- vms_fish %>%
   mutate(shipname_n = map_chr(shipname, normalize_shipname)) %>% # normalize vessel names
   relocate(shipname_n, .after = shipname)
 
-write_rds(vms_vessel_years_full, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_names_by_year.rds"))
+write_rds(vms_vessel_years_full, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_names_by_year_2010_2019.rds"))
 
 # Total vessel years - all years
 nrow(vms_vessel_years_full)
@@ -122,14 +122,16 @@ nrow(vms_vessel_years_full)
 length(unique(vms_vessel_years_full$shipname_n))
 ```
 
-Then for the purposes of reporting, let's get only those that pertain to our years of interest. I don't think our list of unique vessels will change if we exclude the earlier years (2010-2015), but let's double check. Confirmed - we have the same subset of vessels active between 2016 and 2021. 
+Then for the purposes of reporting, let's extract only those vessel-years that pertain to our years of interest. This results in 85 vessel-years between 2010 and 2019. 
+
+I don't think our list of vessels to be included in the analysis will change if we exclude the earlier vessel-years (2010-2015), but let's double check. Confirmed, we still have 27 vessels. 
 
 ```{r}
 # Get vessel years of interest (2016 - 2021)
 vms_vessel_years_of_interest <- vms_vessel_years_full %>%
   dplyr::filter(year >= 2016 & year <= 2021)
 
-write_rds(vms_vessel_years_of_interest, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_names_by_year_2016_2021.rds"))
+write_rds(vms_vessel_years_of_interest, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_list_names_by_year_2016_2019.rds"))
 
 # Total vessel years - 2016 to 2021 only
 nrow(vms_vessel_years_of_interest)
@@ -167,7 +169,7 @@ vessels_vms <- fish_vessels %>%
   relocate(shipname_n, .after = shipname) %>%
   mutate(vms = T)
 
-write_csv(vessels_vms, file = file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessels_raw.csv"))
+write_csv(vessels_vms, file = file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_characteristics_raw.csv"))
 ```
 
 ## Fishing Vessel Registry (2021) and National Vessel Regisistry (2016)
@@ -229,7 +231,7 @@ write_rds(vessels_not_on_list, file.path(gabon_project_dir, "data", "02-processe
 Now let's try to fill in those missing characteristics. 
 
 ```{r}
-# Get vessels with missing characteristics from the initial vessel list
+# Get vessels with missing characteristics from the initial vessel list - 17
 vessels_with_missing_characteristics <- vessel_list_initial %>%
   dplyr::filter(is.na(flag) | is.na(gross_tonnage) | is.na(power_hp))
 
@@ -309,6 +311,7 @@ write_csv(vessel_list_raw, file.path(gabon_project_dir, "data", "02-processed", 
 Before we move to GFW, let's see which vessels we're missing important characteristics (mostly length and engine power) from. Looks like we have 8 vessels missing engine power (GUOJI838, GUOJI839, GUOJI866, GUOJI867, LIANPENGYU819, LIANPENGYU820, LIANPENGYU827, LIANPENGYU828). The good thing about the latter 8 vessels is that those are our newest vessels which do have AIS. So we'll be likely be able to get estimates from those from GFW. 
 
 ```{r}
+# 8 vessels with missing info
 vessels_with_missing_characteristics_final <- vessel_list_raw %>%
   dplyr::filter(is.na(flag) | is.na(length_m) | is.na(power_hp))
 ```
@@ -617,7 +620,7 @@ vessels_by_year_table_gfw
 
 We do have 16 vessels we aren't able to match. Let's save these too just in case we want to go back and look at these more closely. 
 
-*Note (6/28/23) - It might be worth going back and looking into the trawlers with fishing hours in Gabon's EEZ that aren't on our vessel list. There are quite a few from Spain, and a few Chinese flagged ones that we don't have*
+**To Do (8/17/23) - Look into trawlers with fishing hours in Gabon's EEZ that aren't on our vessel list. There are quite a few from Spain, and a few Chinese flagged ones that we don't have**
 
 ```{r}
 # Let's also save the list of vessels that we don't have matches for in case we want to look at these more later
@@ -643,7 +646,8 @@ vessel_list_final <- vessel_list_raw %>%
   relocate(c(ais, ais_n_years_active, ais_year_start, ais_year_end), .before = ais_class) %>%
   dplyr::select(-length_m_gfw, -tonnage_gt) %>%
   mutate(ais = ifelse(!is.na(ais), ais, F)) %>%
-  rename(tonnage_gt = gross_tonnage)
+  rename(tonnage_gt = gross_tonnage) %>%
+  rownames_to_column(var = "vessel_id")
 
 # Save this list to the project data folder 
 write_rds(vessel_list_final, 
@@ -657,6 +661,7 @@ bq_table(project = "emlab-gcp",
                   values = vessel_list_final,
                   write_disposition = 'WRITE_TRUNCATE')
 ```
+
 # Summarize 
 
 Let's create some summary statistics of our initial characteristics. First, number of vessels by company. 
