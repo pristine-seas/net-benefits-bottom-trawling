@@ -20,38 +20,49 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
-# Vessel list
-vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_list_2016_2021.rds"))
-
 # vessel-year total costs
-vessel_year_tc <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
+costs_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "costs", "all_total_costs_by_vessel_year_2021usd.rds"))
 
 # year revenue 
-year_rev <- read_csv(file.path(gabon_project_dir,"data", "02-processed", "catch-revenue", "revenue_by_year_2021usd.csv"))
+revs_vessel_year <- read_rds(file.path(gabon_project_dir,"data", "02-processed", "catch-revenue", "all_catch_by_vessel_year_2021usd.rds"))
 
 # # Flag-year subsidies
-# flag_year_sub <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "subsidies", "flag_year_subsidies_2018usd.csv"))
+# subs_year <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "subsidies", "flag_year_subsidies_2018usd.csv"))
 ```
 
-# Combine data (year)
+# Combine data (by vessel-year)
 
 ```{r}
-# Combine data by year
-year_combined <- vessel_year_tc %>%
-  group_by(year) %>%
-  summarize(days = sum(days, na.rm = T),
-            total_fuel_cost_low = sum(total_fuel_cost_low),
-            total_fuel_cost_high = sum(total_fuel_cost_high),
-            total_labor_cost = sum(total_labor_cost)) %>%
-  mutate(total_cost_low = (total_fuel_cost_low + total_labor_cost)/0.4,
-         total_cost_high = (total_fuel_cost_high + total_labor_cost)/0.4) %>%
-  left_join(year_rev, by = "year")
+
+# Combine data by vessel_year
+vessel_year_combined <- revs_vessel_year %>%
+  left_join(costs_vessel_year %>% dplyr::select(vessel_id, year, fuel_cost_usd_low = total_fuel_cost_low, fuel_cost_usd_high = total_fuel_cost_high, labor_cost_usd = total_labor_cost, total_cost_usd_low = total_cost_low, total_cost_usd_high = total_cost_high), by = c("vessel_id", "year"))
 
 # Add subsidies
 # year_w_subsidies <- year_combined %>% 
 #   left_join(flag_year_sub %>% 
 #               dplyr::select(-subsidies), by = c("flag", "year"))
 ```
+
+<!-- # Combine data (by year) -->
+
+<!-- ```{r} -->
+<!-- # Combine data by year -->
+<!-- vessel_year_combined <- revs_vessel_year %>% -->
+<!--   group_by(year) %>% -->
+<!--   summarize(days = sum(days, na.rm = T), -->
+<!--             total_fuel_cost_low = sum(total_fuel_cost_low), -->
+<!--             total_fuel_cost_high = sum(total_fuel_cost_high), -->
+<!--             total_labor_cost = sum(total_labor_cost)) %>% -->
+<!--   mutate(total_cost_low = (total_fuel_cost_low + total_labor_cost)/0.4, -->
+<!--          total_cost_high = (total_fuel_cost_high + total_labor_cost)/0.4) %>% -->
+<!--   left_join(year_rev, by = "year") -->
+
+<!-- # Add subsidies -->
+<!-- # year_w_subsidies <- year_combined %>%  -->
+<!-- #   left_join(flag_year_sub %>%  -->
+<!-- #               dplyr::select(-subsidies), by = c("flag", "year")) -->
+<!-- ``` -->
 
 # Profits
 
@@ -74,37 +85,39 @@ $P^*_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y}$
 
 where $S_{f,y}$ represents subsidies for fishing flag $f$ in year $y$.
 
-## Simple Profits
+## Simple profits
 
 ```{r simple-profits}
 # Calculate profits
-profits_year <- year_combined %>% 
-  mutate(profit_high = revenue_usd_high - total_cost_low,
-         profit_low = revenue_usd_low - total_cost_high) %>%
-  mutate_at(vars(contains("total"),
-                 contains("revenue"),
-                 contains("profit")), ~ ./1e6) 
+profits_vessel_year <- vessel_year_combined %>% 
+  mutate(profit_usd_high = revenue_usd_high - total_cost_usd_low,
+         profit_usd_low = revenue_usd_low - total_cost_usd_high) %>%
+  mutate_at(vars(contains("cost"),
+                 contains("profit")), ~ ifelse(is.na(.), 0, .)) 
 
 # Save
-write_csv(profits_year, file.path(gabon_project_dir, "data", "02-processed", "profits", "vessel_year_profits.csv"))
+write_rds(profits_vessel_year, file.path(gabon_project_dir, "data", "02-processed", "profits", "all_profits_by_vessel_year_2021usd.rds"))
 ```
 
 ```{r}
 # Calculate annual average cost and revenue
-avg_annual <- profits_year %>%
-  summarize_at(vars(2:13), mean) %>%
+annual <- profits_vessel_year %>%
+  group_by(year) %>%
+  summarize_at(vars(contains("revenue"),
+                    contains("cost"),
+                    contains("profit")), sum) %>%
   mutate(company = "All")
-
-avg_annual
 ```
 
 ```{r}
 # Make plot of revenue by year
-profit_year_graph <- profits_year %>% 
+profit_year_graph <- annual %>% 
   ggplot() + 
-  geom_errorbar(aes(x = year, ymin = profit_low, ymax = profit_high), width = 0.2, color = "midnightblue") +
-  geom_hline(yintercept = avg_annual$avg_profit_low, lty = "dashed")+
-  annotate("text", x = 2020.75, y = avg_annual$avg_profit_low*1.4, label = paste0("$", round(avg_annual$avg_profit_low, 1), " million"))+
+  geom_errorbar(aes(x = year, ymin = profit_usd_low/1e6, ymax = profit_usd_high/1e6), width = 0.2, color = "midnightblue") +
+  geom_hline(yintercept = mean(annual$profit_usd_low)/1e6, lty = "dashed")+
+  geom_hline(yintercept = mean(annual$profit_usd_high)/1e6, lty = "dashed")+
+  annotate("text", x = 2020.25, y = (mean(annual$profit_usd_low)/1e6)+2, label = paste0("$", round(mean(annual$profit_usd_low)/1e6, 1), " million"))+
+  annotate("text", x = 2020.25, y = (mean(annual$profit_usd_high)/1e6)+2, label = paste0("$", round(mean(annual$profit_usd_high)/1e6, 1), " million"))+
   labs(x = 'Year',
        y = 'Profits (million USD)',
        title = "Annual Fisheries Profits") + 

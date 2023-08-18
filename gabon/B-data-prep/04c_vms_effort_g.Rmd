@@ -20,12 +20,14 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
+# Should we rerun the sql portions of this analysis? 
 rerun_sql <- T
 ```
 
 # Get VMS positions
 
 *Note (6/26/23) - We need to revisit the decisions about how we are estimating fishing positions from the VMS data. This appears to have been done already by the previous contact who shared the VMS data, but I'm not entirely sure what he did. We determined positions associated with fishing by matching his dataset back to the raw VMS data by timestamp, but I don't know if this is the best approach.*
+**To-Do (8/17/23) - Recalculate effort using both approaches and compare. Also figure out why the 2018 data is missing**
 
 Generate a table of VMS positions for all vessel-years where vessels are moving and the position has a fishing score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. 
 
@@ -44,7 +46,8 @@ Jean A. Mensa estimated fishing activity for the Gabonese fleet using the follow
 
 The issue with this method is that it's very difficult to match back to the raw data, which we need in order to calculate fuel costs and CO2 emissions. Therefore, we'll also utilize the approach of Casale et al. (2017) and estimate fishing behavor based on speed. They used the following rationale: Each 2-hourly position was assigned to one of two behaviors according to vessel speed [fishing (0 < speed < 5 knots) and steaming (speed >= 5 knots)]
 
-```{r sql-ais-positions, eval=F}
+```{r}
+if(rerun_sql){
 sql_vms_positions <- "CREATE OR REPLACE TABLE 
 trawling_economics_gabon.vms_positions_2010_2019 AS
 
@@ -108,13 +111,15 @@ WITH
 # Run query 
 bq_project_query(bq_project, 
                  query = sql_vms_positions)
+}
 ```
 
 # Binned effort
 
 Let's also create a binned version that includes vessel characteristics which we can use for maps and summaries.
 
-```{r sql-binned-effort, eval=F}
+```{r}
+if(rerun_sql){
 sql_effort <- "CREATE OR REPLACE TABLE 
 trawling_economics_gabon.vms_binned_effort_by_shipname AS
 
@@ -125,6 +130,7 @@ WITH
   
   vessels AS (
     SELECT 
+      vessel_id,
       shipname_n,
       CAST(year as string) as year,
       company,
@@ -139,6 +145,7 @@ WITH
 
   calc_fishing_hours AS (
     SELECT 
+      vessel_id,
       shipname_n,
       year,
       speed as speed_knots,
@@ -173,6 +180,7 @@ WITH
 
   fishing_hours_binned AS (
     SELECT 
+      vessel_id,
       shipname_n,
       year,
       lat_bin,
@@ -187,7 +195,7 @@ WITH
       ROUND(SUM(fishing_hours_2*speed_knots), 2) AS distance_fishing_nm_2
     FROM 
       calc_fishing_hours
-    GROUP BY 1,2,3,4,5,6,7
+    GROUP BY 1,2,3,4,5,6,7,8
   ),
 
   #########################
@@ -195,6 +203,7 @@ WITH
   
   effort_binned AS (
     SELECT 
+      vessel_id,
       shipname_n,
       company,
       year,
@@ -218,14 +227,13 @@ WITH
 
 bq_project_query(bq_project,
                  sql_effort) 
-
+}
 ```
-
 # Calculate days at sea and fishing days 
 
-*Note (6/26/23) - We're not explicitely restricting this calculation to points within Gabon's EEZ, but I think our VMS data should all fall within that area. Note to verify this later.*
+We need to calculate days spent at sea and fishing days for a couple of our model components. Fishing days is calculated as the number of days where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.  
 
-We need to calculate days spent at sea and fishing days for a couple of our model components. Fishing days is calculated as the number of days where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.       
+We're not explicitly restricting this calculation to points within Gabon's EEZ, but I think our VMS data should all fall within that area so this shouldn't be a problem for this portion of the analysis. 
 
 
 ```{r}
@@ -258,6 +266,7 @@ WITH
   
   vessels AS (
     SELECT 
+      vessel_id,
       shipname_n,
       year,
       company,
@@ -289,6 +298,7 @@ WITH
   
   fishing_hours_by_day AS (
     SELECT 
+      vessel_id,
       shipname_n,
       company,
       flag,
@@ -299,6 +309,7 @@ WITH
       ROUND(SUM(fishing_hours_2), 2) AS fishing_hours_2
     FROM (
       SELECT 
+        vessel_id,
         shipname_n,
         company,
         flag,
@@ -325,7 +336,7 @@ WITH
         vessels
       USING(shipname_n, year)
      )
-    GROUP BY 1,2,3,4,5
+    GROUP BY 1,2,3,4,5,6
   ),
   
   #########################
@@ -333,6 +344,7 @@ WITH
   
   fishing_days_by_vessel AS (
     SELECT 
+      vessel_id,
       shipname_n,
       company,
       flag,
@@ -345,6 +357,7 @@ WITH
       SUM(fishing_hours_2) AS total_fishing_hours_2
     FROM (
       SELECT
+        vessel_id,
         shipname_n,
         company,
         flag,
@@ -368,7 +381,7 @@ WITH
       FROM
         fishing_hours_by_day
     )
-    GROUP BY 1,2,3,4
+    GROUP BY 1,2,3,4,5
   )
   
   #########################
@@ -384,7 +397,8 @@ total_effort <- bq_project_query(bq_project,
                  sql_fishing_days) %>%
   bq_table_download(n_max = Inf) %>%
   mutate_at(c("total_fishing_kwh", "total_distance_fished_nm", "total_swept_area_m2",
-              "total_fishing_kwh_2", "total_distance_fished_nm_2", "total_swept_area_m2_2"), function(x) ifelse(is.na(x), 0, x))
+              "total_fishing_kwh_2", "total_distance_fished_nm_2", "total_swept_area_m2_2"), function(x) ifelse(is.na(x), 0, x)) %>%
+  arrange(vessel_id, year)
 
 # Save
 write_rds(total_effort, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds"))
@@ -401,6 +415,7 @@ total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "v
 ## Effort maps by year
 
 ```{r}
+if(rerun_sql){
 sql_binned_effort <- "
 SELECT
   company,
@@ -421,6 +436,7 @@ GROUP BY
 company_effort_binned <- bq_project_query(bq_project,
                                           sql_binned_effort) %>%
   bq_table_download(n_max = Inf)
+}
 ```
 
 ```{r}

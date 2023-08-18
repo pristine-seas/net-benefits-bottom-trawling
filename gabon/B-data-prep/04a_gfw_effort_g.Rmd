@@ -23,6 +23,9 @@ source(here::here("common.R"))
 
 # Did our vessel list change and we need to requery postions? 
 new_vessel_list <- F
+
+# Do you want to rerun the sql portions
+rerun_sql <- F
 ```
 
 # Get AIS positions
@@ -32,7 +35,7 @@ We first need to generate a table of AIS positions for all vessel-years where ve
 *Note - This query costs $5 or more to run, and therefore should be done sparingly*
 
 ```{r}
-if(new_vessel_list){
+if(new_vessel_list & rerun_sql){
 
 # Note - this query costs a few $ to run, and therefore should be done sparingly
 sql_ais_positions <- "CREATE OR REPLACE TABLE
@@ -113,12 +116,13 @@ bq_project_query(bq_project,
                  allowLargeResults = TRUE)
 }
 ```
+
 # Binned effort
 
 Let's also create a binned version that includes vessel characteristics which we can use for maps and summaries.
 
 ```{r}
-if(new_vessel_list){
+if(new_vessel_list & rerun_sql){
 
 sql_effort <- "CREATE OR REPLACE TABLE
 trawling_economics_gabon.gfw_binned_effort_by_ssvid AS
@@ -229,7 +233,7 @@ bq_project_query(bq_project,
 This may not be as important for this analysis, but let's figure out the fraction of total fishing hours and fishing effort within Gabon's EEZ versus other areas for each vessel-year in case we need to use this to apportion costs or anything. 
 
 ```{r}
-if(new_vessel_list){
+if(rerun_sql){
   
 sql_effort_eezs <- "CREATE OR REPLACE TABLE 
 trawling_economics_gabon.gfw_eez_effort_ssvid_by_year AS
@@ -344,7 +348,7 @@ This calculation is only done for fishing activity within Gabon's EEZ.
 
 
 ```{r}
-if(new_vessel_list){
+if(rerun_sql){
 
 sql_fishing_days <- "CREATE OR REPLACE TABLE 
 trawling_economics_gabon.gfw_total_effort_ssvid_by_year AS

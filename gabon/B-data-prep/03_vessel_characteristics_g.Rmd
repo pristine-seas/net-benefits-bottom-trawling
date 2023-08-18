@@ -32,7 +32,7 @@ library(vip)
 source(here::here("common.R"))
 
 # Load full vessel list
-vessels_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds"))
+vessels_of_interest <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_characteristics_prelim.rds"))
 
 # Extract vessels for which we have AIS
 vessels_ais <- vessels_of_interest %>%
@@ -893,8 +893,8 @@ This is the last of the vessel characteristics, save this file.
 characteristics_by_ssvid <- add_penetration_depth
 
 # Save
-saveRDS(characteristics_by_ssvid, 
-        file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_characteristics_by_ssvid.rds"))
+saveRDS(characteristics_by_ssvid,
+        file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_characteristics_complete.rds"))
 
 # # Or load saved list
 # characteristics_by_ssvid <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds"))
@@ -914,7 +914,7 @@ vms_complete_vessel_characteristics <- vms_vessels_by_year %>%
   dplyr::select(vessel_id, ssvid, year, shipname, shipname_n, company, flag, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m)
 
 # Save
-write_csv(vms_complete_vessel_characteristics, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_complete_vessel_characteristics_by_year.csv"))
+write_csv(vms_complete_vessel_characteristics, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_vessel_characteristics_by_year_complete.csv"))
 
 # Upload to Bigquery
 bq_table(project = bq_project, 
@@ -935,7 +935,7 @@ ais_complete_vessel_characteristics <- gfw_vessels_by_year %>%
   dplyr::select(vessel_id, ssvid, year, shipname_n, company, flag, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width, p_depth_m)
 
 # Save
-write_csv(ais_complete_vessel_characteristics, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "ais_complete_vessel_characteristics_by_year.csv"))
+write_csv(ais_complete_vessel_characteristics, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "ais_vessel_characteristics_by_year_complete.csv"))
 
 # Upload to Bigquery
 bq_table(project = bq_project, 

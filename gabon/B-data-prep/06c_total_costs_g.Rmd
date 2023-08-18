@@ -22,28 +22,14 @@ editor_options:
 source(here::here("common.R"))
 
 # Read in fuel costs and labor costs 
-fuel_cost_ais  <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_vessel_year_2021usd.csv"))
-labor_cost_ais <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_labor_costs_2021usd.csv"))
-
-fuel_cost_vms  <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_vessel_year_2021usd.csv"))
-labor_cost_vms <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_labor_costs_2021usd.csv"))
+fuel_and_labor_cost <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "costs", "all_fuel_and_labor_costs_by_vessel_year_2021usd.rds"))
 ```
 
-# Combine Fuel and Labor Costs
+# Combine and summarize by year
 
 ```{r combine-fuel-labor-costs, message=F, warning=F}
-# Combine fuel and labor costs
-fuel_and_labor_ais <- fuel_cost_ais %>% 
-  left_join(labor_cost_ais)
-
-fuel_and_labor_vms <- fuel_cost_vms %>% 
-  left_join(labor_cost_vms)
-
-fuel_and_labor <- fuel_and_labor_ais %>%
-  bind_rows(fuel_and_labor_vms)
-
 # Summarize 
-cost_summary_ais <- fuel_and_labor %>% 
+cost_summary <- fuel_and_labor_cost %>% 
   group_by(year) %>% 
   summarize(vessels = n(),
             thousand_active_days = sum(days)/1000,
@@ -57,7 +43,7 @@ cost_summary_ais <- fuel_and_labor %>%
   dplyr::mutate(total_fuel_and_labor_costs_low_bound = total_fuel_cost_millions_low + total_labor_cost_millions,
                 total_fuel_and_labor_costs_high_bound = total_fuel_cost_millions_high + total_labor_cost_millions)
 
-kable(cost_summary_ais,
+kable(cost_summary,
       col.names = c("Year", "Total Number of Vessels", "Active Days (thousands)", "Average Active Days per Vessel",
                     "Average Labor Cost per Day", "Average Fuel Cost per Day (low)", 
                     "Average Fuel Cost per Day (high)", "Total Labor Cost (millions USD)",
@@ -70,34 +56,23 @@ kable(cost_summary_ais,
   kable_classic_2() 
 ```
 
-# Calculate Total Costs
+# Calculate total costs
+
+**To-Do (8/17/23) - Get information on fraction of total costs from fuel and labor**
 
 ```{r calc-total-costs, message=F, warning=F}
-total_costs <- fuel_and_labor %>%
+total_costs <- fuel_and_labor_cost %>%
   mutate(fraction_total_cost = 0.5) %>%
   dplyr::mutate(total_cost_low = (total_fuel_cost_low + total_labor_cost) / fraction_total_cost,
-                total_cost_high = (total_fuel_cost_high + total_labor_cost) / fraction_total_cost) %>%
-  relocate("shipname_n", .after = "ssvid")
+                total_cost_high = (total_fuel_cost_high + total_labor_cost) / fraction_total_cost)
 ```
 
-## Save Total Costs
-
-<!-- Based the above figures, the RF method of gapfilling seems to be more consistent across flags compared to the ranked method for determining fraction of total cost from fuel and labor. To keep things consistent, we'll use the RF gapfilled values of labor cost as well. The low fuel cost with gaps is the closest on average to the reported fuel costs so we'll use this estimate. We save the entire total costs data with all the various calculations but the analysis will use the values from the `total_cost_low_rf` column.   -->
-
-```{r save-total-costs, message=F, warning=F}
-# # Organize the total costs data 
-# final_costs_vessel_year <- total_costs %>% 
-#   dplyr::select(ssvid, year, flag, length_class, gear_group, days, gap_days, aux_fuel_consumption, main_fuel_consumption_low, total_fuel_consumption_low,
-#                 total_fuel_consumption_with_gaps_low, avg_fuel_consumption_per_hour_low, main_fuel_consumption_high, total_fuel_consumption_high,
-#                 total_fuel_consumption_with_gaps_high, avg_fuel_consumption_per_hour_high, aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low,
-#                 fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, total_fuel_cost_with_gaps_low,  main_fuel_cost_high, total_fuel_cost_high,
-#                 fuel_cost_per_day_high, avg_fuel_cost_per_hour_high, total_fuel_cost_with_gaps_high, gapfilled_labor_cost, total_labor_cost_rf, 
-#                 labor_cost_per_day_rf, gapfilled_frac_tc, fraction_total_cost_rf, total_cost_low, total_cost_low_gaps, total_cost_high, total_cost_high_gaps)
-
-
+```{r}
 # Save the entire total costs data 
-write_csv(total_costs, file.path(gabon_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
+write_rds(total_costs, file.path(gabon_project_dir, "data", "02-processed", "costs", "all_total_costs_by_vessel_year_2021usd.rds"))
 ```
+
+# Summarize
 
 ```{r}
 # Labor costs by year 
@@ -106,21 +81,24 @@ total_costs %>%
   summarise(total_cost_low = sum(total_cost_low),
             total_cost_high = sum(total_cost_high)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
+```
 
+```{r}
 # Labor costs by company and year
 total_costs %>% 
   group_by(company, year) %>% 
   summarise(total_cost_low = sum(total_cost_low),
             total_cost_high = sum(total_cost_high)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
+```
 
+```{r}
 # Avg annual labor by company
 total_costs %>% 
   dplyr::filter(year == 2017) %>%
   group_by(company) %>% 
-  summarise(n_years = n_distinct(year),
-            total_cost_low = (sum(total_cost_low)/1e6)/n_years,
-            total_cost_high = (sum(total_cost_high)/1e6)/n_years) %>%
+  summarise(total_cost_low = (sum(total_cost_low)/1e6),
+            total_cost_high = (sum(total_cost_high)/1e6)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
 

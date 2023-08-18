@@ -30,6 +30,9 @@ fuel_juan <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "fuel-price
 fuel_wb <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "fuel-price", "world_bank_diesel_prices.csv")) %>%
   clean_names() %>%
   dplyr::select(-contains("indicator"))
+
+# Rerun sql?
+rerun_sql <- F
 ```
 
 # Wrangle world bank price data
@@ -109,7 +112,7 @@ price_plot
 
 While the MGO prices are higher than MDO, given that most vessels either use MGO or MDO (and we don't know exactly what the vessels in Gabon use. We'll continue the analysis for now using the MGO prices. 
 
-*Note (6/26/23) - Need more information on fuel type used in Gabon and potentially better data that goes through 2021.*
+**To-Do (6/26/23) - Need more information on fuel type used in Gabon and potentially better data that goes through 2021.**
 
 ```{r save-mgo-data, message=F, warning=F}
 # Save average MGO price per year 2016-2019
@@ -150,7 +153,10 @@ We'll go ahead and calculate fuel costs for all years which we have data.
 
 ## AIS data
 
+*Note (8/17/23) - Does this calculation need to be restricted to activity within Gabon's EEZ? Or are we messing things up by doing that differently before..?*
+
 ```{r}
+if(rerun_sql){
 sql_fuel_cost <- "#StandardSQL
 
 WITH 
@@ -203,6 +209,7 @@ WITH
       IF(nnet_score = 1 AND fishing_hours > 0, .5, .3) AS aux_load_factor
     FROM (
       SELECT
+        vessel_id,
         ssvid,
         EXTRACT(date FROM timestamp) AS date,
         year,
@@ -235,6 +242,7 @@ WITH
   # Estimate fuel consumption and cost by vessel-year from all AIS positions
   fuel_cost AS (
     SELECT
+      vessel_id,
       ssvid,
       year,
     #  gap_hours,
@@ -265,6 +273,7 @@ WITH
     #  SUM(main_fuel_cost_high + aux_fuel_cost) + (gap_hours*(SUM(main_fuel_cost_high + aux_fuel_cost)/SUM(hours))) AS total_fuel_cost_with_gaps_high
     FROM (
       SELECT
+        vessel_id,
         ssvid,
         date,
         year,
@@ -292,7 +301,8 @@ WITH
       #  USING(ssvid, year)
       )
     )
-    GROUP BY 
+    GROUP BY
+      vessel_id,
       ssvid,
       year
   )
@@ -304,15 +314,22 @@ WITH
 fuel_cost <- bq_project_query(bq_project, 
                               sql_fuel_cost) %>% 
   bq_table_download(n_max = Inf)
+
+write_rds(fuel_cost, file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_by_vessel_year.rds"))
+
+}else{
+  
+  fuel_cost <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_by_vessel_year.rds"))
+
+}
 ```
 
 Let's make sure we don't have any missing fuel costs and fill those in if needed.
 
-```{r gf-fuel-costs, message=F, warning=F}
-# Find where estimates are missing
+```{r}
+# Find where estimates are missing - #0 vessel years with NA costs
 fuel_cost_na_ais <- fuel_cost %>% 
   dplyr::filter(is.na(total_fuel_cost_low) & is.na(total_fuel_cost_high)) 
-#0 vessel years with NA costs
 ```
 
 ## VMS data
@@ -321,7 +338,8 @@ Now we repeat the process for our VMS data.
 
 *Note (6/26/23) - Look into implied speed from GFW and how this differs from speed. We might need to add this to the VMS data, and it may also solve some of our issues with the speed field. For now, just setting equal to speed.*
 
-```{r sql-fuel-cost, eval=F}
+```{r}
+if(rerun_sql){
 sql_fuel_cost_vms <- "#StandardSQL
 
 WITH 
@@ -375,6 +393,7 @@ WITH
       IF(fishing_hours > 0, .5, .3) AS aux_load_factor
     FROM (
       SELECT
+        vessel_id,
         shipname_n,
         EXTRACT(date FROM datetime) AS date,
         cast(year as string) as year,
@@ -407,6 +426,7 @@ WITH
   # Estimate fuel consumption and cost by vessel-year from all AIS positions
   fuel_cost AS (
     SELECT
+      vessel_id,
       shipname_n,
       year,
     #  gap_hours,
@@ -437,6 +457,7 @@ WITH
     #  SUM(main_fuel_cost_high + aux_fuel_cost) + (gap_hours*(SUM(main_fuel_cost_high + aux_fuel_cost)/SUM(hours))) AS total_fuel_cost_with_gaps_high
     FROM (
       SELECT
+        vessel_id,
         shipname_n,
         date,
         year,
@@ -465,6 +486,7 @@ WITH
       )
     )
     GROUP BY 
+      vessel_id,
       shipname_n,
       year
   )
@@ -476,15 +498,20 @@ WITH
 fuel_cost_vms <- bq_project_query(bq_project, 
                               sql_fuel_cost_vms) %>% 
   bq_table_download(n_max = Inf)
+
+write_rds(fuel_cost_vms, file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_by_vessel_year.rds"))
+
+}else{
+  fuel_cost_vms <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_by_vessel_year.rds"))
+}
 ```
 
 Let's make sure we don't have any missing fuel costs and fill those in if needed.
 
-```{r gf-fuel-costs, message=F, warning=F}
-# Find where estimates are missing
+```{r}
+# Find where estimates are missing - 0 vessel years with NA costs
 fuel_cost_na_vms <- fuel_cost_vms %>% 
   dplyr::filter(is.na(total_fuel_cost_low) & is.na(total_fuel_cost_high)) 
-#0 vessel years with NA costs
 ```
 
 ## Convert costs to 2021 USD 
@@ -518,59 +545,65 @@ fuel_costs_filtered_vms <- fuel_cost_adj_vms %>%
 
 ```{r save-to-csv, message=F, warning=F}
 # Save to project drive
-write_csv(fuel_costs_filtered_ais, file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_vessel_year_2021usd.csv"))
+write_csv(fuel_costs_filtered_ais, file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_by_vessel_year_2021usd.csv"))
 
-write_csv(fuel_costs_filtered_vms, file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_vessel_year_2021usd.csv"))
+write_csv(fuel_costs_filtered_vms, file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_by_vessel_year_2021usd.csv"))
 ```
 
-# Summarize Fuel Costs
+Finally, let's aggregate and add vessel characteristics back in... 
+
+**To-Do (8/17/23) - Need to figure out why we have a different number of vessel-days here as compared to where we calculated fishing effort**
 
 ```{r}
-# Load files
-fuel_costs_filtered_ais <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "ais_fuel_costs_vessel_year_2021usd.csv"))
-
-fuel_costs_filtered_vms <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vms_fuel_costs_vessel_year_2021usd.csv"))
-
 # Vessel length from the characteristics 
-vessel_characteristics_ais <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "ais_complete_vessel_characteristics_by_year.csv")) %>% 
-  dplyr::select(ssvid, year, flag, length_m, crew_size, company)
+vessel_characteristics <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_characteristics_complete.rds"))
 
-vessel_characteristics_vms <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_complete_vessel_characteristics_by_year.csv")) %>% 
-  dplyr::select(shipname_n, year, flag, length_m, crew_size, company)
+# Join together
+fuel_costs_filtered_all <- fuel_costs_filtered_ais %>%
+  dplyr::select(-ssvid) %>%
+  bind_rows(fuel_costs_filtered_vms %>% dplyr::select(-shipname_n)) %>%
+  dplyr::select(-cpi)
 
-# Add characteristics
-ais_fuel_costs <- fuel_costs_filtered_ais %>% 
-  left_join(vessel_characteristics_ais, by = c("ssvid", "year"))
+# Add characteristics 
+fuel_costs_out <- vessel_characteristics %>%
+  inner_join(fuel_costs_filtered_all, by = "vessel_id")
 
-vms_fuel_costs <- fuel_costs_filtered_vms %>%
-  left_join(vessel_characteristics_vms, by = c("shipname_n", "year"))
+# Save
+write_rds(fuel_costs_out, file.path(gabon_project_dir, "data", "02-processed", "costs", "all_fuel_costs_by_vessel_year_2021usd.csv"))
+```
 
-# Join
-all_fuel_costs <- ais_fuel_costs %>%
-  bind_rows(vms_fuel_costs)
+
+# Summarize 
+
+```{r}
+# Load fuel cost files
+#fuel_costs_out <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "costs", "all_fuel_costs_by_vessel_year_2021usd.csv"))
 ```
 
 ```{r}
-# Labor costs by year 
-all_fuel_costs %>% 
+# Fuel costs by year 
+fuel_costs_out %>% 
   group_by(year) %>% 
   summarise(fuel_cost_low_mil_usd = sum(total_fuel_cost_low)/10^6,
             fuel_cost_high_mil_usd = sum(total_fuel_cost_high)/10^6) %>%
   dplyr::mutate_if(is.numeric, round, 2)
+```
 
-# Labor costs by company and year
-all_fuel_costs %>% 
+```{r}
+# Fuel costs by company and year
+fuel_costs_out %>% 
   group_by(company, year) %>% 
   summarise(fuel_cost_low_mil_usd = sum(total_fuel_cost_low)/10^6,
             fuel_cost_high_mil_usd = sum(total_fuel_cost_high)/10^6) %>%
   dplyr::mutate_if(is.numeric, round, 2)
+```
 
-# Avg annual labor by company
-all_fuel_costs %>% 
+```{r}
+# 2017 fuel costs by company
+fuel_costs_out %>% 
   dplyr::filter(year == 2017) %>%
   group_by(company) %>% 
-  summarise(n_years = n_distinct(year),
-            fuel_cost_low_mil_usd = (sum(total_fuel_cost_low)/10^6)/n_years,
-            fuel_cost_high_mil_usd = (sum(total_fuel_cost_high)/10^6)/n_years) %>%
+  summarise(fuel_cost_low_mil_usd = (sum(total_fuel_cost_low)/10^6),
+            fuel_cost_high_mil_usd = (sum(total_fuel_cost_high)/10^6)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```

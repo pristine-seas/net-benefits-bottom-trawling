@@ -20,15 +20,8 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
-# # Vessel list
-# vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds")) %>%
-#   dplyr::select(ssvid, shipname_n, company, flag)
-
 # Total Costs 
-total_costs <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
-  # mutate(ssvid = case_when(shipname_n == "RENOVATION2" ~ "211347002",
-  #                          T ~ as.character(ssvid))) %>%
-  # left_join(vessel_list %>% rename(ssvid = mmsi), by = c("ssvid", "shipname_n", "company", "flag"))
+fuel_costs <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "costs", "all_fuel_and_labor_costs_by_vessel_year_2021usd.rds"))
 ```
 
 
@@ -41,9 +34,9 @@ Calculate carbon emissions from fuel consumption per vessel-year. CO2 emissions 
 ef <- 3.17
 
 # Calculate emissions
-emissions <- total_costs %>% 
-  dplyr::mutate(emissions_low = total_fuel_consumption_low * ef,
-                emissions_high = total_fuel_consumption_high * ef)
+emissions <- fuel_costs %>% 
+  dplyr::mutate(emissions_mt_low = total_fuel_consumption_low * ef,
+                emissions_mt_high = total_fuel_consumption_high * ef)
 ```
 
 # Value Emissions
@@ -54,72 +47,74 @@ In order to put a cost on the magnitude of CO2 emitted, we need to do two steps:
 
 ```{r}
 emissions_valued <- emissions %>%
-  mutate(c_emissions_low = emissions_low*(1/3.67),
-         c_emissions_high = emissions_high*(1/3.67),
-         c_value_low = c_emissions_low*51,
-         c_value_high = c_emissions_high*190)
+  mutate(c_emissions_mt_low = emissions_mt_low*(1/3.67),
+         c_emissions_mt_high = emissions_mt_high*(1/3.67),
+         c_value_usd_low = c_emissions_mt_low*51,
+         c_value_usd_high = c_emissions_mt_high*190)
+
+# Only keep the pieces pertaining to emissions
+emissions_out <- emissions_valued %>%
+  dplyr::select(vessel_id, ssvid, shipname_n, company, flag, type, length_m, engine_kw, tonnage_gt, aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_group, gear_width, p_depth_m, year, days, fishing_days, total_fuel_consumption_low, total_fuel_consumption_high, emissions_mt_low, emissions_mt_high, c_emissions_mt_low, c_emissions_mt_high, c_value_usd_low, c_value_usd_high)
 ```
 
 ```{r}
 # Save emissions
-write_csv(emissions, file.path(gabon_project_dir, "data", "02-processed", "emissions", "vessel_year_fuel_emissions.csv"))
+write_rds(emissions_out, file.path(gabon_project_dir, "data", "02-processed", "emissions", "all_fuel_emissions_by_vessel_year.rds"))
 ```
 
-# Summarize Emissions
+# Summarize
 
 Summary of emissions by year and emissions by flag.
 
 ```{r}
-sum_by_year <- emissions_valued %>% 
+emissions_out %>% 
   group_by(year) %>% 
-  summarize(total_emissions_low = sum(emissions_low),
-            total_emissions_high = sum(emissions_high),
-            total_c_low = sum(c_emissions_low),
-            total_c_high = sum(c_emissions_high),
-            total_c_value_low = sum(c_value_low),
-            total_c_value_high = sum(c_value_high)) %>%
-  mutate_at(vars(contains("total")), ~ ./1e6) 
-
-sum_by_year
+  summarize(co2_emissions_mt_low = sum(emissions_mt_low),
+            co2_emissions_mt_high = sum(emissions_mt_high),
+            c_emissions_mt_low = sum(c_emissions_mt_low),
+            c_emissions_mt_high = sum(c_emissions_mt_high),
+            c_value_mill_usd_low = sum(c_value_usd_low),
+            c_value_mill_usd_high = sum(c_value_usd_high)) %>%
+  mutate_at(vars(contains("value")), ~ ./1e6) 
 ```
 ```{r}
 # Calculate annual average cost and revenue
-avg_annual <- sum_by_year %>%
-  summarize(avg_emissions_low = sum(total_emissions_low)/n_distinct(year)*1e6,
-            avg_emissions_high = sum(total_emissions_high)/n_distinct(year)*1e6,
-            avg_c_low = sum(total_c_low)/n_distinct(year)*1e6,
-            avg_c_high = sum(total_c_high)/n_distinct(year)*1e6,
-            avg_c_value_low = sum(total_c_value_low)/n_distinct(year),
-            avg_c_value_high = sum(total_c_value_high)/n_distinct(year)) %>%
-  mutate(company = "All")
-
-avg_annual
+emissions_out %>%
+  dplyr::filter(year == 2017) %>%
+  group_by(year) %>% 
+  summarize(co2_emissions_mt_low = sum(emissions_mt_low),
+            co2_emissions_mt_high = sum(emissions_mt_high),
+            c_emissions_mt_low = sum(c_emissions_mt_low),
+            c_emissions_mt_high = sum(c_emissions_mt_high),
+            c_value_mill_usd_low = sum(c_value_usd_low),
+            c_value_mill_usd_high = sum(c_value_usd_high)) %>%
+  mutate_at(vars(contains("value")), ~ ./1e6) 
 ```
 
 ```{r emissions-summary, message=F, warning=F}
-sum_by_company <- emissions_valued %>% 
+sum_by_company <- emissions_out %>% 
   group_by(company, year) %>% 
-  summarize(total_emissions_low = sum(emissions_low),
-            total_emissions_high = sum(emissions_high),
-            total_c_low = sum(c_emissions_low),
-            total_c_high = sum(c_emissions_high),
-            total_c_value_low = sum(c_value_low),
-            total_c_value_high = sum(c_value_high)) %>%
+  summarize(co2_emissions_mt_low = sum(emissions_mt_low),
+            co2_emissions_mt_high = sum(emissions_mt_high),
+            c_emissions_mt_low = sum(c_emissions_mt_low),
+            c_emissions_mt_high = sum(c_emissions_mt_high),
+            c_value_usd_low = sum(c_value_usd_low),
+            c_value_usd_high = sum(c_value_usd_high)) %>%
   ungroup() %>%
   complete(company, year)
 
 # Graph by flag and year
 emissions_plot_company <- ggplot(sum_by_company) + 
-  geom_point(aes(x=year, y=total_emissions_low), color = 'red') + 
-  geom_line(aes(x=year, y=total_emissions_low, id=company), color = 'red') + 
-  geom_point(aes(x=year, y=total_emissions_high), color = 'purple') + 
-  geom_line(aes(x=year, y=total_emissions_high, id=company), color = 'purple') + 
+  geom_point(aes(x=year, y=co2_emissions_mt_low), color = 'red') + 
+  geom_line(aes(x=year, y=co2_emissions_mt_low, id=company), color = 'red') + 
+  geom_point(aes(x=year, y=co2_emissions_mt_high), color = 'purple') + 
+  geom_line(aes(x=year, y=co2_emissions_mt_high, id=company), color = 'purple') + 
   labs(x = "Year",
-       y = "CO2 Emissions (tons)",
-       title = "Total CO2 emissions from fuel by company",
+       y = "CO2 Emissions (mt)",
+       title = "Total CO2 emissions from burning fuel by company",
        subtitle = "Red-low estimate, purple-high estimate") + 
   scale_x_continuous(expand = c(0.05,0.05),
-                     breaks = c(2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2020,2021)) + 
+                     breaks = c(2016,2017,2018,2019,2020,2021)) + 
   facet_wrap(~company, ncol =1) + 
   theme_bw()
 
@@ -130,3 +125,28 @@ save_plots(emissions_plot_company,
 
 emissions_plot_company
 ```
+
+```{r}
+# Graph by flag and year
+c_value_plot_company <- ggplot(sum_by_company) + 
+  geom_point(aes(x=year, y=c_value_usd_low/1e6), color = 'red') + 
+  geom_line(aes(x=year, y=c_value_usd_low/1e6, id=company), color = 'red') + 
+  geom_point(aes(x=year, y=c_value_usd_high/1e6), color = 'purple') + 
+  geom_line(aes(x=year, y=c_value_usd_high/1e6, id=company), color = 'purple') + 
+  labs(x = "Year",
+       y = "Value of emitted carbon (million US$)",
+       title = "Total value of carbon emitted from burning fuel by company",
+       subtitle = "Red-low estimate, purple-high estimate") + 
+  scale_x_continuous(expand = c(0.05,0.05),
+                     breaks = c(2016,2017,2018,2019,2020,2021)) + 
+  facet_wrap(~company, ncol =1) + 
+  theme_bw()
+
+save_plots(c_value_plot_company,
+           file.path(gabon_project_dir, "figures", "data-prep", "emissions", "carbon_emissions_value_by_company_year.png"),
+           width_in = 6,
+           height_in = 6.5)
+
+c_value_plot_company
+```
+

@@ -651,7 +651,7 @@ vessel_list_final <- vessel_list_raw %>%
 
 # Save this list to the project data folder 
 write_rds(vessel_list_final, 
-          file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds"))
+          file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_characteristics_prelim.rds"))
 
 # And also upload to Bigquery
 bq_table(project = "emlab-gcp",

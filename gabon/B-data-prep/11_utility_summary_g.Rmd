@@ -21,11 +21,15 @@ library(scales)
 # Load helper script
 source(here::here("common.R"))
 
-# Load combined catch data
-catches_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "catch_revenue_by_vessel_year.rds"))
-#costs_vessel_year <- read_rds(file.path(gabon_project_dir, "data",)
-#profits <- read_csv(file.path)
+# Load combined revenue/cost/profit data
+profits_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "profits", "all_profits_by_vessel_year_2021usd.rds"))
 
+# Load fuel emission data
+fuel_emissions_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "emissions", "all_fuel_emissions_by_vessel_year.rds"))
+
+# Load CO2 efflux data
+
+# Load protein value data
 protein_vessel_year <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "protein", "protein_value_by_vessel_year.csv"))
 ```
 

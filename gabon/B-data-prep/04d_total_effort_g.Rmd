@@ -14,7 +14,7 @@ editor_options:
   chunk_output_type: inline
 ---
 
-*Note (6/26/23) - Need to finish this script to include summary plots.*
+**To-Do (6/26/23) - Need to finish this script to include summary plots.**
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific packages
@@ -28,15 +28,17 @@ ais_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed"
 vms_total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "vms_total_effort_shipname_by_year.rds")) %>%
   mutate(year = as.numeric(year)) %>%
   dplyr::select(-c(total_fishing_days, total_fishing_hours, total_fishing_kwh, total_distance_fished_nm, total_swept_area_m2)) %>%
-  rename_at(vars(contains("_2")), ~str_replace(., "_2", ""))
+  rename_at(vars(contains("_2")), ~str_replace(., "_2", "")) # For now, keep the simple one based on speed. 
 
 # Vessel list
-vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gabon_vessel_list_final.rds"))
+vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_characteristics_complete.rds"))
 ```
 
 # Vessel-year totals
 
-First let's summarize by vessel-years...
+First let's summarize by vessel-years... 
+
+*Note (8/17/23) - We only have data for 66 vessel years, which isn't as many as we should have. This is likely due to missing 2018 and 2019 VMS data.*
 
 ```{r}
 # Get totals by vessel-year
@@ -44,14 +46,14 @@ vessel_year_totals <- ais_total_effort %>%
   bind_rows(vms_total_effort) %>%
   mutate(ssvid = case_when(shipname_n == "RENOVATION2" ~ "211347002",
                            T ~ ssvid)) %>%
-  left_join(vessel_list %>% rename(ssvid = mmsi), by = c("ssvid", "shipname_n", "company", "flag")) %>%
-  dplyr::select(ssvid, shipname_n, year, company, type, flag, length_m, width_m, tonnage_gt, engine_power_kw, total_active_days, total_active_hours, total_fishing_days, total_fishing_hours, total_fishing_kwh, total_distance_fished_nm, total_swept_area_m2) %>%
+  left_join(vessel_list, by = c("vessel_id", "ssvid", "shipname_n", "company", "flag")) %>%
+  dplyr::select(vessel_id, ssvid, shipname_n, year, company, type, flag, length_m, engine_kw, tonnage_gt, aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_group, gear_width, p_depth_m, total_active_days, total_active_hours, total_fishing_days, total_fishing_hours, total_fishing_kwh, total_distance_fished_nm, total_swept_area_m2) %>%
   rename_at(vars(contains("total")), ~ str_replace(., "total_", "")) %>%
-  arrange(shipname_n, year)
+  arrange(as.numeric(vessel_id), year)
 
 # Save
 saveRDS(vessel_year_totals, 
-        file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_fishing_effort_by_vessel_year.rds"))
+        file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "all_vessel_years_with_effort.rds"))
 ```
 
 ## Summarize
