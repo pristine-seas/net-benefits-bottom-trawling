@@ -22,7 +22,7 @@ library(scales)
 source(here::here("common.R"))
 
 # Load catch/revenue data by vessel year
-catches_by_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "catch_revenue_by_vessel_year.rds"))
+catches_by_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "all_catch_by_vessel_year_2021usd.rds"))
 ```
 
 # Fraction of Catch for Domestic Consumption
@@ -63,11 +63,10 @@ catch_for_consumption %>%
 catch_for_consumption %>% 
   dplyr::filter(year == 2017) %>%
   group_by(company) %>% 
-  summarise(n_years = n_distinct(year),
-            catch_mt_low_all = (sum(catch_mt_low_all)/1)/n_years,
-            catch_mt_high_all = (sum(catch_mt_high_all)/1)/n_years,
-            catch_mt_low_eat = (sum(catch_mt_low_eat)/1)/n_years,
-            catch_mt_high_eat = (sum(catch_mt_high_eat)/1)/n_years) %>%
+  summarise(catch_mt_low_all = sum(catch_mt_low),
+            catch_mt_high_all = sum(catch_mt_high),
+            catch_mt_low_eat = sum(catch_mt_low_eat),
+            catch_mt_high_eat = sum(catch_mt_high_eat)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
 
@@ -77,11 +76,13 @@ catch_for_consumption %>%
   gather("group", "catch", contains("catch")) %>%
   mutate(level = case_when(grepl("low", group) ~ "low",
                           T ~ "high"),
-         type = case_when(grepl("all", group) ~ "total",
+         catch_type = case_when(group %in% c("catch_mt_low", "catch_mt_high") ~ "total",
                           T ~ "domestic consumption")) %>%
    dplyr::select(-group) %>%
+   group_by(year, company, level, catch_type) %>%
+   summarize(catch = sum(catch)) %>%
    ggplot()+
-   aes(x = year, y = catch, alpha = (type), fill = level, group = level) +
+   aes(x = year, y = catch, alpha = (catch_type), fill = level, group = level) +
    geom_bar(stat = "identity", position = "dodge")+
    scale_y_continuous(labels = comma)+
    scale_alpha_manual(values = c(1,0.6))+
@@ -115,12 +116,12 @@ We can also estimate the price of a gram of protein from a readily avaiable food
 ```{r}
 # Calculate protein value
 protein_value <- catch_for_consumption %>%
-  mutate(value_low = catch_mt_low_eat*(0.205*1e6)*((4.37/453.6)),
-         value_high = catch_mt_high_eat*(0.205*1e6)*((4.37/453.6))) %>%
-  dplyr::select(year, shipname_n, company, type, catch_mt_low_eat, catch_mt_high_eat, value_low, value_high)
+  mutate(protein_value_usd_low = catch_mt_low_eat*(0.205*1e6)*((4.37/453.6)),
+         protein_value_usd_value_high = catch_mt_high_eat*(0.205*1e6)*((4.37/453.6))) %>%
+  dplyr::select(1:19, catch_mt_low_eat, catch_mt_high_eat, protein_value_usd_low, protein_value_usd_value_high)
 
 # Save
-write_csv(protein_value, file.path(gabon_project_dir, "data", "02-processed", "protein", "protein_value_by_vessel_year.csv"))
+write_rds(protein_value, file.path(gabon_project_dir, "data", "02-processed", "protein", "all_protein_value_by_vessel_year.rds"))
 ```
 
 ## Summarize 
@@ -129,7 +130,15 @@ write_csv(protein_value, file.path(gabon_project_dir, "data", "02-processed", "p
 # Summary table of values per year
 protein_value %>% 
   group_by(year) %>%
-  summarise(value_low = sum(value_low, na.rm = T),
-            value_high = sum(value_high, na.rm = T)) %>%
+  summarise(protein_value_usd_low = sum(protein_value_usd_low, na.rm = T),
+            protein_value_usd_value_high = sum(protein_value_usd_value_high, na.rm = T)) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+```
+```{r}
+# Summary table of values per year
+protein_value %>% 
+  group_by(company, year) %>%
+  summarise(protein_value_usd_low = sum(protein_value_usd_low, na.rm = T),
+            protein_value_usd_value_high = sum(protein_value_usd_value_high, na.rm = T)) %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
