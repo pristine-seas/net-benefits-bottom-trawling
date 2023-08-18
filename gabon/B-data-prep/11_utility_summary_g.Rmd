@@ -179,6 +179,9 @@ fleet_out <- characteristics_fleet %>%
          society_utility_high = (employment_usd + protein_value_usd_high) - (c_value_usd_low + sed_c_value_usd_low)) %>%
   mutate(net_utility_low = industry_utility_low + society_utility_low,
          net_utility_high = industry_utility_high + society_utility_high)
+
+# And save for input into the projection model
+write_rds(fleet_out, file.path(gabon_project_dir, "data", "02-processed", "utility", "all_utility_by_fleet_year.rds"))
 ```
 
 ```{r}
