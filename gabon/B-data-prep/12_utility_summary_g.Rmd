@@ -35,6 +35,9 @@ fuel_emissions_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-
 
 # Load CO2 efflux data
 sediment_emissions_fleet_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "emissions", "all_sediment_emissions_by_fleet_year.rds"))
+
+# Discards
+discards_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "catch-revenue", "all_discards_by_vessel_year_2021usd.rds"))
 ```
 
 # Summarize by fleet and year
@@ -194,6 +197,34 @@ sediment_emissions_value_fleet %>%
   summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1))
 ```
 
+## Discards
+
+```{r}
+discards_value_fleet_raw <- discards_vessel_year %>%
+  group_by(year, company) %>%
+  summarize_at(vars(contains("discard")), ~ sum(., na.rm = T)) %>%
+  dplyr::filter(year != 2021)
+
+# Fix 2021 
+discards_value_fleet <- discards_value_fleet_raw %>%
+  dplyr::filter(year == 2020) %>%
+  mutate(year = 2021) %>%
+  bind_rows(discards_value_fleet_raw)
+```
+
+```{r}
+discards_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 2))
+```
+
+```{r}
+discards_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  group_by(year) %>%
+  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 2))
+```
+
 ## Totals
 
 ```{r}
@@ -203,10 +234,11 @@ fleet_out <- characteristics_fleet %>%
   left_join(protein_fleet, by = c("year", "company")) %>%
   left_join(emissions_value_fleet, by = c("year", "company")) %>%
   left_join(sediment_emissions_value_fleet, by = c("year", "company")) %>%
+  left_join(discards_value_fleet, by = c("year", "company")) %>%
   mutate(industry_utility_low = revenue_usd_low - total_cost_usd_high,
          industry_utility_high = revenue_usd_high - total_cost_usd_low,
-         society_utility_low = (employment_usd + protein_value_usd_low) - (c_value_usd_high + sed_c_value_usd_high),
-         society_utility_high = (employment_usd + protein_value_usd_high) - (c_value_usd_low + sed_c_value_usd_low)) %>%
+         society_utility_low = (employment_usd + protein_value_usd_low) - (c_value_usd_high + sed_c_value_usd_high + discard_value_usd),
+         society_utility_high = (employment_usd + protein_value_usd_high) - (c_value_usd_low + sed_c_value_usd_low + discard_value_usd)) %>%
   mutate(net_utility_low = industry_utility_low + society_utility_low,
          net_utility_high = industry_utility_high + society_utility_high)
 
