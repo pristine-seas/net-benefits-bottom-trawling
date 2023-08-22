@@ -119,19 +119,19 @@ getFleetEffort <- function(fleet_name,
   if(type == "ais"){
   # Get all vessel-years for that fleet
   fleet <- df %>%
-    {if (fleet_name!="ALL") filter(., company == fleet_name ) else .} %>%
+    {if (fleet_name!="ALL") dplyr::filter(., company == fleet_name ) else .} %>%
     dplyr::select(vessel_id, ssvid, year, p_depth_m)
 
   # Get all effort by year for that fleet
   effort <- connection %>%
     tbl(bq_table) %>%
     inner_join(fleet) %>%
-    filter(fishing_hours > 0) %>%
+    dplyr::filter(fishing_hours > 0) %>%
     group_by(year, lon_bin, lat_bin) %>%
     summarise(area_km2 = sum(swept_area_m2, na.rm = T)/10^6,
               vol_km3 = sum(p_depth_m*swept_area_m2, na.rm = T)/10^9) %>%
     ungroup() %>%
-    select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
+    dplyr::select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
     collect() %>%
     mutate(company = fleet_name)
   
@@ -139,19 +139,19 @@ getFleetEffort <- function(fleet_name,
     
   # Get all vessel-years for that fleet
   fleet <- df %>%
-    {if (fleet_name!="ALL") filter(., company == fleet_name ) else .} %>%
+    {if (fleet_name!="ALL") dplyr::filter(., company == fleet_name ) else .} %>%
     mutate(year = as.character(year)) %>%
     dplyr::select(vessel_id, year, p_depth_m)
 
     effort <- connection %>%
       tbl(bq_table) %>%
       inner_join(fleet) %>%
-      filter(fishing_hours_2 > 0) %>%
+      dplyr::filter(fishing_hours_2 > 0) %>%
       group_by(year, lon_bin, lat_bin) %>%
       summarise(area_km2 = sum(swept_area_m2_2, na.rm = T)/10^6,
                 vol_km3 = sum(p_depth_m*swept_area_m2_2, na.rm = T)/10^9) %>%
       ungroup() %>%
-      select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
+      dplyr::select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
       collect() %>%
       mutate(company = fleet_name)
     
@@ -281,17 +281,16 @@ runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table
   fleet_summary_df <- fleet_results_df_out %>%
     group_by(year, fleet) %>%
     summarize(n_cells = n(),
-           area_km2 = sum(cell_km2, na.rm = T),
-           avg_depth = mean(depth, na.rm = T),
-           mmol_co2 = sum(mmol_co2, na.rm = T),
-           avg_svr = mean(svr, na.rm = T))
+              carbon = sum(carbon, na.rm = T),
+              avg_depletion_factor = mean(depletion_factor, na.rm = T),
+              avg_p_labile = mean(p_labile, na.rm = T),
+              avg_k_decay = mean(k_decay, na.rm = T),
+              area_km2 = sum(cell_km2, na.rm = T),
+              avg_depth = mean(depth, na.rm = T),
+              mmol_co2 = sum(mmol_co2, na.rm = T),
+              avg_svr = mean(svr, na.rm = T))
   
   return(fleet_summary_df)
-    
-  # # Get 
-  # cntry_results_df %>%
-  #   select(lon, lat, contains("co2"), ocean_depth_m = depth, area_km2 = cell_km2) %>%
-  #   write_csv(file.path(emLab_project_dir, "data", "03_output", "co2_efflux", paste0(iso_code, "_inputs_for_coupled_model.csv")))
 }
 ```
 
@@ -386,6 +385,7 @@ write_rds(results_out, file.path(gabon_project_dir, "data", "02-processed", "emi
 Let's first compare our two methods to see how similar (or not) the total estimates of CO2 emissions and value are. 
 
 ```{r}
+#results_fleet_out <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "emissions", "all_sediment_emissions_by_fleet_year.rds"))
 #results_df <- read_csv(file.path(gabon_project_dir, "data", "02-processed", "emissions", "gabon_efflux_results.csv"))
 ```
 
@@ -409,7 +409,7 @@ results_out %>%
   mutate_at(vars(contains("total")), ~ ./1e6) 
 ```
 
-Hmmm... They are a bit different, but there's not a clear pattern of one always being higher or lower... 
+Now they're identical. So we're good there. 
 
 ```{r}
 results_fleet_out %>% 
@@ -495,15 +495,19 @@ To map CO2 efflux by fleet, we need to load in the full data which we automatica
 
 ```{r}
 # Load data by fleet 
-results_fleet_ais_complete <- map_df(fleets, function(x) read_csv(file = file.path(gabon_project_dir, "data", "02-processed", "emissions", "sediment-efflux", paste0("ais_", x,"_results.csv"))))
+files <- list.files(path = file.path(gabon_project_dir, "data", "02-processed", "emissions", "sediment-efflux"), pattern = "*.csv")
+files_keep <- files[!grepl("ALL", files)]
 
-results_fleet_vms_complete <- map_df(fleets_vms, function(x) read_csv(file = file.path(gabon_project_dir, "data", "02-processed", "emissions", "sediment-efflux", paste0("vms_", x,"_results.csv"))))
+results_fleet_complete <- map_df(files_keep, function(x) read_csv(file = file.path(gabon_project_dir, "data", "02-processed", "emissions", "sediment-efflux", paste0(x))))
 
 # combine
-results_fleet_year_spatial <- results_fleet_ais_complete %>%
-  bind_rows(results_fleet_vms_complete) %>%
+results_fleet_year_spatial <- results_fleet_complete %>%
   group_by(year, fleet, lat, lon) %>%
-  summarize(mmol_co2 = sum(mmol_co2, na.rm = T)) %>%
+  summarize(carbon = sum(carbon, na.rm = T),
+            depletion_factor = mean(depletion_factor),
+            p_labile = mean(p_labile, na.rm = T),
+            k_decay = mean(k_decay, na.rm = T),
+            mmol_co2 = sum(mmol_co2, na.rm = T)) %>%
   mutate(co2_emissions_mt = round(mmol_co2/(22722*1000)/0.277, 3),
          c_emissions_mt = co2_emissions_mt*(1/3.67),
          c_value_usd_low = c_emissions_mt*51,

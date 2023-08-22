@@ -109,9 +109,9 @@ The average protein content of a few select species is as follows:
 - Shrimp: 22g protein/100g or 0.22 g protein/g fish
 - Catfish: 19g protein/100g 0.19 g protein/g fish
 
-Since we know our catch is a mix of catfish-like species, with some crustaceans in there, let's go ahead and use an average of 0.205 g/g. 
+Since we know our catch is a mix of catfish-like species, with some crustaceans in there, let's go ahead and use an average of 0.205 g/g or 205,000 g protein/mt of catch. 
 
-We can also estimate the price of a gram of protein from a readily avaiable food source in the country. Let's use chicken - 1lb of chicken filets costs an average of 2,630.84 CFA or $4.37. Chicken breast has 31 g of protein per 100 g or 0.31 g/g. 1 lb is equal to 453.6 grams, so our cost per gram of protein for chicken is equal to \$4.37/453.6. 
+We can also estimate the price of a gram of protein from a readily available food source in the country. Let's use chicken - 1lb of chicken filets costs an average of 2,630.84 CFA or $4.37. Chicken breast has 31 g of protein per 100 g or 0.31 g/g. 1 lb is equal to 453.6 grams, so our cost per gram of protein for chicken is equal to \$4.37/453.6. 
 
 ```{r}
 # Calculate protein value

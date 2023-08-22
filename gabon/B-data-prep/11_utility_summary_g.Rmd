@@ -24,6 +24,9 @@ source(here::here("common.R"))
 # Load combined revenue/cost/profit data
 profits_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "profits", "all_profits_by_vessel_year_2021usd.rds"))
 
+# Load more detailed cost data to get SFC/LFs 
+costs_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "costs", "all_total_costs_by_vessel_year_2021usd.rds"))
+
 # Load protein value data
 protein_vessel_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "protein", "all_protein_value_by_vessel_year.rds"))
 
@@ -62,9 +65,11 @@ characteristics_fleet <- profits_vessel_year %>%
             avg_p_depth_m = mean(p_depth_m),
             tot_active_days = sum(active_days),
             tot_active_hours = sum(active_hours),
+            tot_active_kwh = tot_active_hours*tot_engine_kw,
             tot_fishing_days = sum(fishing_days),
             tot_fishing_hours = sum(fishing_hours),
             tot_fishing_kwh = sum(fishing_kwh),
+            fishing_frac_of_active_kwh = tot_fishing_kwh/tot_active_kwh,
             tot_distance_fished_nm = sum(distance_fished_nm),
             tot_swept_area_m2 = sum(swept_area_m2))
 ```
@@ -74,22 +79,29 @@ characteristics_fleet <- profits_vessel_year %>%
 ```{r}
 profits_fleet <- profits_vessel_year %>%
   group_by(year, company) %>%
-  summarize_at(vars(contains("revenue"),
+  summarize_at(vars(contains("catch"),
+                    contains("revenue"),
                     contains("cost"),
-                    contains("profit")), ~ sum(., na.rm = T))
+                    contains("profit")), ~ sum(., na.rm = T)) %>%
+  mutate(fuel_labor_frac_of_costs = ifelse(total_cost_usd_low > 0, (fuel_cost_usd_low + labor_cost_usd)/total_cost_usd_low, 0))
 ```
 
 ```{r}
 profits_fleet %>%
   dplyr::filter(year == 2017) %>%
-  mutate_if(is.numeric, function(x) round(x/1e6, 1))
+  mutate_at(vars(contains("revenue"),
+                 contains("cost"),
+                 contains("profit")), function(x) round(x/1e6, 1))
 ```
 
 ```{r}
 profits_fleet %>%
   dplyr::filter(year == 2017) %>%
   group_by(year) %>%
-  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1))
+  summarize_if(is.numeric, sum) %>%
+  mutate_at(vars(contains("revenue"),
+                 contains("cost"),
+                 contains("profit")), function(x) round(x/1e6, 1))
 ```
 ## Direct employment
 
@@ -103,21 +115,24 @@ employment_fleet <- profits_fleet %>%
 ```{r}
 protein_fleet <- protein_vessel_year %>%
   group_by(year, company) %>%
-  summarize_at(vars(contains("protein")), ~ sum(., na.rm = T)) %>%
+  summarize_at(vars(contains("protein"),
+                    contains("catch")), ~ sum(., na.rm = T)) %>%
   rename(protein_value_usd_high = protein_value_usd_value_high)
 ```
 
 ```{r}
 protein_fleet %>%
   dplyr::filter(year == 2017) %>%
-  mutate_if(is.numeric, function(x) round(x/1e6, 1))
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
 ```
 
 ```{r}
 protein_fleet %>%
   dplyr::filter(year == 2017) %>%
   group_by(year) %>%
-  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1))
+  summarize_at(vars(contains("protein"),
+                    contains("catch")), ~ sum(., na.rm = T)) %>%
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
 ```
 
 ## Carbon Emissions (fuel)
@@ -147,14 +162,29 @@ emissions_value_fleet %>%
 sediment_emissions_value_fleet <- sediment_emissions_fleet_year %>%
   rename(company = fleet) %>%
   group_by(year, company) %>%
-  summarize_at(vars(contains("value")), ~ sum(., na.rm = T)) %>%
+  summarize_at(vars(contains("value"),
+                    "carbon",
+                    contains("area")), ~ sum(., na.rm = T)) %>%
   rename(sed_c_value_usd_low = c_value_usd_low) %>%
   rename(sed_c_value_usd_high = c_value_usd_high)
+
+# We also need to add a couple of averages in here that we want exported to the model
+sediment_avgs <- sediment_emissions_fleet_year %>%
+  rename(company = fleet) %>%
+  group_by(year, company) %>%
+  summarize_at(vars("avg_depletion_factor", 
+                    "avg_p_labile",
+                    "avg_k_decay"), ~ mean(., na.rm = T))
+
+# Rejoin
+sediment_emissions_value_fleet <- sediment_emissions_value_fleet %>%
+  left_join(sediment_avgs, by = c("year", "company"))
 ```
+
 ```{r}
 sediment_emissions_value_fleet %>%
   dplyr::filter(year == 2017) %>%
-  mutate_if(is.numeric, function(x) round(x/1e6, 1))
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
 ```
 
 ```{r}

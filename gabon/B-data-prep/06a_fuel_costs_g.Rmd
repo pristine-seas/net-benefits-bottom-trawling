@@ -245,14 +245,11 @@ WITH
       vessel_id,
       ssvid,
       year,
-    #  gap_hours,
-    #  gap_days,
       COUNT(DISTINCT date) AS days,
       COUNT(DISTINCT IF(fishing_hours > 0, date, NULL)) AS fishing_days,
       SUM(aux_fuel_consumption) AS aux_fuel_consumption,
       SUM(main_fuel_consumption_low) AS main_fuel_consumption_low,
       SUM(main_fuel_consumption_low + aux_fuel_consumption) AS total_fuel_consumption_low,
-      #SUM(main_fuel_consumption_low + aux_fuel_consumption) + (gap_hours*(SUM(main_fuel_consumption_low + aux_fuel_consumption)/SUM(hours))) AS total_fuel_consumption_with_gaps_low,
       SUM(main_fuel_consumption_low + aux_fuel_consumption)/SUM(hours) AS avg_fuel_consumption_per_hour_low,
       
       SUM(main_fuel_consumption_high) AS main_fuel_consumption_high,
@@ -264,14 +261,10 @@ WITH
       SUM(main_fuel_cost_low + aux_fuel_cost) AS total_fuel_cost_low,
       SUM(main_fuel_cost_low + aux_fuel_cost)/COUNT(DISTINCT date) AS fuel_cost_per_day_low,
       SUM(main_fuel_cost_low + aux_fuel_cost)/SUM(hours) AS avg_fuel_cost_per_hour_low,
-    #  SUM(main_fuel_cost_low + aux_fuel_cost) + (gap_hours*(SUM(main_fuel_cost_low + aux_fuel_cost)/SUM(hours))) AS total_fuel_cost_with_gaps_low,
-      
       SUM(main_fuel_cost_high) AS main_fuel_cost_high,
       SUM(main_fuel_cost_high + aux_fuel_cost) AS total_fuel_cost_high,
       SUM(main_fuel_cost_high + aux_fuel_cost)/COUNT(DISTINCT date) AS fuel_cost_per_day_high,
       SUM(main_fuel_cost_high + aux_fuel_cost)/SUM(hours) AS avg_fuel_cost_per_hour_high
-    #  SUM(main_fuel_cost_high + aux_fuel_cost) + (gap_hours*(SUM(main_fuel_cost_high + aux_fuel_cost)/SUM(hours))) AS total_fuel_cost_with_gaps_high
-    FROM (
       SELECT
         vessel_id,
         ssvid,
@@ -282,8 +275,6 @@ WITH
         nnet_score,
         fishing_hours,
         hours,
-      #  IF(gap_hours IS NULL, 0, gap_hours) AS gap_hours,
-      #  IF(gap_days IS NULL, 0, gap_days) AS gap_days,
         hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_consumption_low,
         price_usd_mt * hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_cost_low,
         hours * main_load_factor * main_sfc * engine_power_kw / 1000000 AS main_fuel_consumption_high,
