@@ -35,7 +35,8 @@ other_states_iso2 <- c("Iceland" = "IS", "Norway" = "NO", "United Kingdom" = "UK
 other_states_iso3 <- c("Iceland" = "ISL", "Norway" = "NOR", "United Kingdom" = "GBR")
 
 # EU Territories (for Marine Regions + SAU): Faroe Islands (Denmark), Greenland (Denmark)
-eu_territories_iso3 <- c("Faroe Islands" = "FRO", "Greenland" = "GRL")
+eu_territories_iso3 <- c("Faroe Islands" = "FRO")
+                         #"Greenland" = "GRL")
 
 # Other Territories (for Marine Regions + SAU): Guernsey (UK), Jersey (UK), Svalbard and Jan Mayen (Norway)
 other_territories_iso3 <- c("Guernsey" = "GGY", "Jersey" = "JEY", "Svalbard and Jan Mayen" = "SJM")
@@ -55,14 +56,6 @@ bq_project <-  "emlab-gcp"
 options(scipen = 20)
 
 ### Set data directories -------------------------------------------------------
-# emLab_project_dir <- ifelse(Sys.info()["sysname"]=="Windows",
-#                             "G:/Shared\ drives/emLab/Projects/current-projects/bycatch-risk/data",
-#                             "/Volumes/GoogleDrive/Shared\ drives/emLab/Projects/current-projects/trawling-economics")
-# 
-# emLab_shrd_data_dir <- ifelse(Sys.info()["sysname"]=="Windows",
-#                               "G:/Shared\ drives/emLab/data",
-#                               "/Volumes/GoogleDrive/Shared\ drives/emLab/data")
-
 # Temp project directories until I fix the GD path issue on my computer - Kat
 gabon_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-gabon-trawl"
 
@@ -96,7 +89,7 @@ prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
 world_moll <- world %>%
   sf::st_transform(crs = st_crs(prj_moll))
 
-map_layer_moll <- geom_sf(data = world_moll, aes(group = admin), color = NA, fill = "grey60", size = 0.1)
+map_layer_moll <- geom_sf(data = world_moll, aes(group = admin), color = "black", fill = "grey60", size = 0.1)
 
 # Get EEZ data (Marine Regions v11)
 eez_sf <- st_read(file.path(emLab_data_dir, "marine-regions-eez-v11", "World_EEZ_v11_20191118_gpkg", "eez_v11.gpkg")) %>%
@@ -114,7 +107,9 @@ eez_sf <- st_read(file.path(emLab_data_dir, "marine-regions-eez-v11", "World_EEZ
                 eez_ter3_iso3 = iso_ter3,
                 eez_sov3_name = sovereign3,
                 eez_area_km = area_km2)
-  #sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
+
+eez_sf_moll <- eez_sf %>%
+  sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
 
 # Extract Gabon's EEZ boundaries
 gabon_eez_sf <- eez_sf %>%
@@ -126,7 +121,7 @@ gabon_eez_layer <- geom_sf(data = gabon_eez_sf, aes(group = mrgid), color = "bla
 europe_eez_sf_moll <- eez_sf %>%
   dplyr::filter(eez_ter1_iso3 %in% c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3))
 
-europe_eez_layer <- geom_sf(data = europe_eez_sf_moll, aes(group = mrgid), color = "black", fill = NA, size = 0.1)
+europe_eez_layer_moll <- geom_sf(data = europe_eez_sf_moll, aes(group = mrgid), color = "black", fill = "cornflowerblue", size = 0.1)
 
 # Basic mapping theme
 theme_basic_map <- function(base_size = 12, base_family = "") {
