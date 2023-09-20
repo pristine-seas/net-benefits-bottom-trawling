@@ -16,13 +16,12 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Load script specific packages
-library(ggridges)
 
 # Source helper script
 source(here::here("common.R"))
 
 # Reruen SQL
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Identify vessels of interest from AIS
@@ -183,13 +182,15 @@ trawler_vessel_years <- bq_project_query(bq_project,
 # Save to project folder
 write_rds(trawler_vessel_years, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2016_2021.rds"))
 
-length(unique(trawler_vessel_years$ssvid))
-
 }else{
   
 trawler_vessel_years <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2016_2021.rds"))
   
 }
+```
+
+```{r}
+length(unique(trawler_vessel_years$ssvid))
 ```
 
 This query returns a list of 35,356 distinct vessel-years from 7,381 unique vessels. 
@@ -252,15 +253,15 @@ matched_trawlers <- bq_project_query(bq_project,
 # Save
 write_rds(matched_trawlers, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_trawlers_matched_to_registries.rds"))
 
-length(unique(matched_trawlers$ssvid))
-
 }else{
   
 matched_trawlers <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_trawlers_matched_to_registries.rds"))
 
-length(unique(matched_trawlers$ssvid))
-  
 }
+```
+
+```{r}
+length(unique(matched_trawlers$ssvid))
 ```
 
 We are able to find 16,376 matching registry entries for 5,655 of our trawlers. 
@@ -297,6 +298,12 @@ best_gear_group_by_ssvid <- matched_trawlers %>%
   ungroup() %>%
   distinct(ssvid, gear_group)
 
+# How many vessels did we get this info for that weren'te midwater trawls or other? 
+gg_ssvids <- best_gear_group_by_ssvid %>% dplyr::filter(!(gear_group %in% c('OTM', "OTHER"))) %>% pull(ssvid)
+length(gg_ssvids)
+```
+
+```{r}
 # Adjust all trawler gear groups
 trawler_vessel_years_adjusted <- trawler_vessel_years %>% 
   left_join(best_gear_group_by_ssvid, by = 'ssvid') %>% 
@@ -318,41 +325,39 @@ length(unique(trawler_vessel_years_adjusted$ssvid))
 
 We end up with 32,262 vessel-years where we could identify gear group from 6,770 unique vessels. 
 
+# Remove vessels with missing key characteristics
+
+It's key to our analysis that we have length (m), engine power (kw), flag state, and gross tonnage (gt) for each of our vessels. Therefore, we're going to remove vessels missing any of these key characteristics from our vessel list. 
+
 ```{r}
-# QA/QC checks on our vessels of interest - save as tables
-# Gear group distribution: 489 BT, 6,179 OT, 480 TD
-trawler_vessel_years_adjusted %>% 
-  group_by(gear_group) %>% 
-  summarize(n_ssvid = n_distinct(ssvid))
+# Check if any characteristics are missing for length, flag, engine, or tonnage
+check_na <- trawler_vessel_years_adjusted %>% 
+  dplyr::filter(is.na(length_m) | is.na(engine_kw) | 
+                  is.na(flag) | is.na(tonnage_gt)) # 199 vessel-years  - remove for now
+
+# Tidy list of vessel characteristics (will join back to years and avg depth at the end)
+initial_vessel_list <- trawler_vessel_years_adjusted %>% 
+  anti_join(check_na %>% dplyr::select(ssvid, year), by = c("ssvid", "year"))
 ```
 
 ```{r}
-# Number of vessels by flag and gear
-trawlers_by_flag_and_gear <- trawler_vessel_years_adjusted %>% 
-  group_by(flag, gear_group) %>% 
-  summarize(n_vessels = n_distinct(ssvid)) %>%
-  ungroup() %>%
-  spread(gear_group, n_vessels) %>%
-  rowwise() %>%
-  mutate(total = sum(BT,HD,OT,TD, na.rm = T)) %>%
-  mutate_all(~ replace_na(as.character(.x), "-")) %>%
-  mutate(flag = countrycode(flag, "iso3c", "country.name")) %>%
-  arrange(flag)
-
-# Save CSV version
-write_csv(trawlers_by_flag_and_gear, file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawlers_by_flag_and_gear_2016_2021.csv")))
-
-# Make html table
-trawlers_by_flag_and_gear_tbl <- basic_table_html(trawlers_by_flag_and_gear,
-                                         column_names = c("Flag state", "Beam trawls", "Hydraulic dredges", "Otter trawls", "Towed dredges", "Total"),
-                                         fig_caption = "Number of vessels active in study area by flag state and gear group from GFW (2016 - 2021)")
-
-# Save
-save_table(trawlers_by_flag_and_gear_tbl,
-           file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawlers_by_flag_and_gear_2016_2021.png")))
-
-trawlers_by_flag_and_gear_tbl
+length(unique(initial_vessel_list$ssvid))
 ```
+
+```{r}
+#How many did we have registry gear groups for in the end? - 4,987 vessels
+nrow(initial_vessel_list %>%
+  dplyr::filter(ssvid %in% gg_ssvids) %>%
+  distinct(ssvid))
+```
+
+```{r}
+nrow(initial_vessel_list %>%
+  dplyr::filter(ssvid %in% gg_ssvids) %>%
+  distinct(ssvid))/length(unique(initial_vessel_list$ssvid))
+```
+
+This brings our list down to 32,063 vessel-years from 6,680 unique vessels. 
 
 # Inclusion rule - NOT USING FOR THIS ANALYSIS
 
@@ -516,11 +521,11 @@ Find the difference in the proportion of vessel-years included if we use differe
 
 ```{r finalize-vessel-list}
 # Final list of vessel-years of interest
-vessel_years_of_interest <- trawler_vessel_years_adjusted %>% 
+vessel_years_of_interest <- initial_vessel_list %>% 
   dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_kw, avg_fishing_depth_m = avg_fishing_depth)
 
 # Save
-write_rds(vessel_years_of_interest, file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
+write_rds(vessel_years_of_interest, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_ssvids_by_year.rds"))
 
 # Just by ssvid and year for BigQuery 
 bq_vessel_years <- vessel_years_of_interest %>% 
@@ -534,4 +539,41 @@ bq_table(project = "emlab-gcp",
   bq_table_upload(fields = bq_vessel_years, 
                   values = bq_vessel_years,
                   write_disposition = 'WRITE_TRUNCATE')
+```
+# Visualize 
+
+```{r}
+# QA/QC checks on our vessels of interest - save as tables
+# Gear group distribution: 489 BT, 6,179 OT, 480 TD
+initial_vessel_list %>% 
+  group_by(gear_group) %>% 
+  summarize(n_ssvid = n_distinct(ssvid))
+```
+
+```{r}
+# Number of vessels by flag and gear
+trawlers_by_flag_and_gear <- initial_vessel_list %>% 
+  group_by(flag, gear_group) %>% 
+  summarize(n_vessels = n_distinct(ssvid)) %>%
+  ungroup() %>%
+  spread(gear_group, n_vessels) %>%
+  rowwise() %>%
+  mutate(total = sum(BT,HD,OT,TD, na.rm = T)) %>%
+  mutate_all(~ replace_na(as.character(.x), "-")) %>%
+  mutate(flag = countrycode(flag, "iso3c", "country.name")) %>%
+  arrange(flag)
+
+# Save CSV version
+write_csv(trawlers_by_flag_and_gear, file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawlers_by_flag_and_gear_2016_2021.csv")))
+
+# Make html table
+trawlers_by_flag_and_gear_tbl <- basic_table_html(trawlers_by_flag_and_gear,
+                                         column_names = c("Flag state", "Beam trawls", "Hydraulic dredges", "Otter trawls", "Towed dredges", "Total"),
+                                         fig_caption = "Number of vessels active in study area by flag state and gear group from GFW (2016 - 2021)")
+
+# Save
+save_table(trawlers_by_flag_and_gear_tbl,
+           file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawlers_by_flag_and_gear_2016_2021.png")))
+
+trawlers_by_flag_and_gear_tbl
 ```
