@@ -80,7 +80,7 @@ year_max <- 2021
 world <- ne_countries(scale = "medium", returnclass = "sf")
 
 # Basic map layer for plotting
-map_layer <- geom_sf(data = world, aes(group = admin), color = "white", fill = "grey60", size = 0.1)
+map_layer <- geom_sf(data = world, aes(group = admin), color = "black", fill = "grey60", size = 0.1)
 
 # Mollewide projection
 prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
@@ -118,8 +118,11 @@ gabon_eez_sf <- eez_sf %>%
 gabon_eez_layer <- geom_sf(data = gabon_eez_sf, aes(group = mrgid), color = "black", fill = NA, size = 0.1)
 
 # Extract European EEZ boundaries of interest
-europe_eez_sf_moll <- eez_sf %>%
+europe_eez_sf <- eez_sf %>%
   dplyr::filter(eez_ter1_iso3 %in% c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3))
+
+europe_eez_sf_moll <- europe_eez_sf %>%
+  sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
 
 europe_eez_layer_moll <- geom_sf(data = europe_eez_sf_moll, aes(group = mrgid), color = "black", fill = "cornflowerblue", size = 0.1)
 
