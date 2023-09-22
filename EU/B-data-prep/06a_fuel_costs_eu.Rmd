@@ -148,14 +148,14 @@ WITH
         fishing_hours,
         hours,
         
-        hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_consumption_low,
-        price_usd_mt * hours * main_load_factor * main_sfc_low * engine_power_kw / 1000000 AS main_fuel_cost_low,
+        (hours * main_load_factor * main_sfc_low * engine_power_kw) / 1e6 AS main_fuel_consumption_low,
+        (price_usd_mt * hours * main_load_factor * main_sfc_low * engine_power_kw) / 1e6 AS main_fuel_cost_low,
         
-        hours * main_load_factor * main_sfc * engine_power_kw / 1000000 AS main_fuel_consumption_high,
-        price_usd_mt * hours * main_load_factor * main_sfc * engine_power_kw / 1000000 AS main_fuel_cost_high,
+        (hours * main_load_factor * main_sfc * engine_power_kw) / 1e6 AS main_fuel_consumption_high,
+        (price_usd_mt * hours * main_load_factor * main_sfc * engine_power_kw) / 1e6 AS main_fuel_cost_high,
         
-        hours * aux_load_factor * aux_sfc * aux_engine_power_kw / 1000000 AS aux_fuel_consumption,
-        price_usd_mt * hours * aux_load_factor * aux_sfc * aux_engine_power_kw / 1000000 AS aux_fuel_cost
+        (hours * aux_load_factor * aux_sfc * aux_engine_power_kw) / 1e6 AS aux_fuel_consumption,
+        (price_usd_mt * hours * aux_load_factor * aux_sfc * aux_engine_power_kw) / 1e6 AS aux_fuel_cost
       FROM (
         SELECT
           *
