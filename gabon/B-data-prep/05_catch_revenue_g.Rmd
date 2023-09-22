@@ -36,8 +36,7 @@ vessel_years <- readRDS(file.path(gabon_project_dir, "data", "02-processed", "ve
 
 For Gabon, let's calculate total catches and revenue at both the year and the species group-year level (crustaceans vs. finfish + other) using our two data sources. For now we will allocate catches and revenue proportionally across all vessels based on effort, but we could also consider trying to do this by company from the official data if we get better data later on.
 
-**To-Do (6/27/23) - See if we can get SAU data for 2020/2021.**
-*Note (8/10/23) - Still not available at this time - likely not something we will be able to get this year.*
+*Note (8/10/23) - SAU data  for 2020/2021 is still not available at this time - likely not something we will be able to get this year.*
  
 ## By Year
 

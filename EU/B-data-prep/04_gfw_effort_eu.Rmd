@@ -529,11 +529,11 @@ total_effort <- bq_project_query(bq_project,
                  sql_fishing_days) %>%
   bq_table_download(n_max = Inf) # 31,406 vessel-years
 
-write_rds(total_effort, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_total_effort_ssvid_by_year.rds"))
+write_rds(total_effort, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year.rds"))
 
 }else{
   
-total_effort <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_effort_total_ssvid_by_year.rds"))
+total_effort <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year.rds"))
   
 }
 ```

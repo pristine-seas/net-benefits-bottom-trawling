@@ -1,0 +1,134 @@
+---
+title: "catch_revenue_comparison"
+output: html_document
+date: "2023-09-22"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+Compare SAU catches/revenues to other published sources. 
+
+<!-- # Compare Revenues -->
+
+<!-- Compare the SAU revenue by flag and year to the total revenue from the EU Annual Economic Report and the Profitability of Norweigan Fishing Fleets Report.     -->
+
+<!-- ```{r eu-rev} -->
+<!-- eu_rev_17_18 <- read_xlsx(file.path(emLab_project_dir, "data", "01_raw", "2020-12_STECF 20-06 - EU Fleet Economic and Transversal data_fleet segment.xlsx"), -->
+<!--                           sheet = "FS_landings FAO 2017-") -->
+
+<!-- eu_rev_16 <- read_xlsx(file.path(emLab_project_dir, "data", "01_raw", "2020-12_STECF 20-06 - EU Fleet Economic and Transversal data_fleet segment.xlsx"), -->
+<!--                        sheet = "FS_landings FAO 2012-2016") -->
+
+<!-- # Combine landings  -->
+<!-- eu_rev <- eu_rev_16 %>%  -->
+<!--   bind_rows(eu_rev_17_18) -->
+
+<!-- # Clean raw data  -->
+<!-- eu_rev_clean <- eu_rev %>%  -->
+<!--   dplyr::filter(fishing_tech %in% c("DTS", "TBB"), -->
+<!--                 year >= 2016 & year <= 2018, -->
+<!--                 variable_code == 'totvallandg') %>%  -->
+<!--   dplyr::mutate(length_class = case_when(vessel_length == 'VL0006' ~ 	'[0,6)', -->
+<!--                                          vessel_length == 'VL0010' ~ '[0,10)', -->
+<!--                                          vessel_length == 'VL0612' ~ '[6,12)', -->
+<!--                                          vessel_length == 'VL1012' ~ '[10,12)', -->
+<!--                                          vessel_length == 'VL1218' ~ '[12,18)', -->
+<!--                                          vessel_length == 'VL1824' ~ '[18,24)', -->
+<!--                                          vessel_length == 'VL2440' ~ '[24,40)', -->
+<!--                                          vessel_length == 'VL40XX' ~ '[40,200)')) %>%  -->
+<!--   dplyr::select(country = country_name, flag = country_code, year, fishing_tech, length_class, value) %>%  -->
+<!--   group_by(country, flag, year, fishing_tech, length_class) %>%  -->
+<!--   dplyr::mutate(revenue = sum(value, na.rm = TRUE)) %>%  -->
+<!--   ungroup() %>%  -->
+<!--   dplyr::select(-value) %>%  -->
+<!--   distinct() -->
+
+
+<!-- # EU totals by flag/year  -->
+<!-- # inflate 2015 euros to 2018 euros, convert to 2018 USD -->
+<!-- eu_rev_totals <- eu_rev_clean %>%  -->
+<!--   group_by(flag, year) %>%  -->
+<!--   summarize(eu_rev = sum(revenue)) %>%  -->
+<!--   ungroup() %>%  -->
+<!--   # Inflate 2015 Euros to 2018 Euros  -->
+<!--   dplyr::mutate(eu_rev = eu_rev * 1.0389) %>%  -->
+<!--   # Convert to 2018 USD -->
+<!--   dplyr::mutate(reported_rev_usd = eu_rev / 0.848) %>% -->
+<!--   dplyr::select(flag, year, reported_rev_usd) -->
+
+<!-- # Add Norway estimates -->
+<!-- # Inflate to 2018 kroners, convert to 2018 usd -->
+<!-- nor_rev <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "nor_ref_trawls_2016_2018.csv")) -->
+
+<!-- # Inflation rates  -->
+<!-- nok_rates <- data.frame(year = 2016:2018, -->
+<!--                         infl_rate = c(1.0463, 1.0274, 1)) -->
+
+<!-- # Reported revenue on average per trawling vessel  -->
+<!-- # Multiply by the number of trawling vessels in each year to get total estimated revenue  -->
+<!-- nor_rev_usd <- nor_rev %>%  -->
+<!--   left_join(nok_rates, by = "year") %>%  -->
+<!--   # Inflate to 2018 Kroners -->
+<!--   dplyr::mutate(rev_per_vessel = total_operating_rev * infl_rate) %>%  -->
+<!--   # Convert to 2018 USD -->
+<!--   dplyr::mutate(rev_per_vessel_usd = rev_per_vessel/8.143) %>%  -->
+<!--   dplyr::mutate(n_vessels = c(36, 35, 35), #Given number of cod trawlers per year (likely underestimating?) -->
+<!--                 #reported_rev_usd = rev_per_vessel_usd * n_vessels, -->
+<!--                 reported_rev_usd = rev_per_vessel_usd * 196) %>% #196 vessels in Norway's fleet (per frac in AIS estimate) -->
+<!--   dplyr::select(flag, year, reported_rev_usd)  -->
+
+<!-- # Join Norway to EU estimates -->
+<!-- reported_rev <- eu_rev_totals %>%  -->
+<!--   bind_rows(nor_rev_usd) -->
+
+<!-- # Save for reference -->
+<!-- #write_csv(reported_rev, file.path(emLab_project_dir, "data", "02_processed", "eu_nor_reported_revenue_2016_2019.csv")) -->
+<!-- ``` -->
+
+
+<!-- ```{r rev-comparison-graphs} -->
+<!-- reported_rev <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "eu_nor_reported_revenue_2016_2019.csv")) -->
+
+<!-- ## Combine SAU rev and reported rev  -->
+<!-- combine_rev <- flag_year_rev %>%  -->
+<!--   rename(sau = revenue) %>%  -->
+<!--   left_join(reported_rev %>%  -->
+<!--               rename(reported = reported_rev_usd), by = c("flag", "year")) %>%  -->
+<!--   pivot_longer(cols = c('reported', 'sau'), -->
+<!--                names_to = 'est_source', -->
+<!--                values_to = 'revenue') %>%  -->
+<!--   mutate(revenue_mil = revenue / 1000000)  -->
+
+<!-- ## Graph  -->
+<!-- rev_comparison_graph <- combine_rev %>%  -->
+<!--   filter(flag != 'NOR') %>%  -->
+<!--   ggplot() +  -->
+<!--   geom_col(aes(x=flag, y=revenue_mil, fill = est_source), position = 'dodge') +  -->
+<!--   scale_fill_manual(values = c("orange2", "steelblue2"), -->
+<!--                     labels = c("EU Annual Economic Report", "SAU")) +  -->
+<!--   scale_x_discrete(guide = guide_axis(angle = 90)) +  -->
+<!--   labs(x = 'Fishing Flag', -->
+<!--        y = 'Revenue (million USD)', -->
+<!--        fill = 'Estimate Source',  -->
+<!--        title = "Comparison of Annual Revenue by Fishing Flag") +  -->
+<!--   facet_wrap(~year) +  -->
+<!--   theme_basic_html()  -->
+
+<!-- nor_comparison <- combine_rev %>%  -->
+<!--   filter(flag == 'NOR') %>%  -->
+<!--   ggplot() +  -->
+<!--   geom_col(aes(x=year, y=revenue_mil, fill = est_source), position = 'dodge') +  -->
+<!--   scale_fill_manual(values = c("orange2", "steelblue2"), -->
+<!--                     labels = c("Norway Fishing Fleet Report", "SAU")) +  -->
+<!--   scale_x_discrete(guide = guide_axis(angle = 90)) +  -->
+<!--   labs(x = 'Year', -->
+<!--        y = 'Revenue (million USD)', -->
+<!--        fill = 'Estimate Source',  -->
+<!--        title = "Comparison of Annual Revenue in Norway's Fishing Fleet") +  -->
+<!--   theme_basic_html()  -->
+<!-- ``` -->
+

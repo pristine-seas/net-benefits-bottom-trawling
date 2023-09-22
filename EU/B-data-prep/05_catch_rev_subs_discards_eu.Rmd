@@ -1,0 +1,188 @@
+---
+title: 'Revenues'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+# Intro
+
+This script loads cleaned catch, revenue, and subsidy data from Sea Around Us and allocates estimates of total catches and landed value and subsidies by year to all vessels in our sample proportionally based on effort. 
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+library(tidyverse)
+library(bigrquery)
+library(purrr)
+
+# Load helper script
+source(here::here("common.R"))
+
+# SAU catch data 
+catch <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_SEPT2023.csv"))
+
+# Effort data
+total_effort <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year.rds"))
+
+# Vessel list
+vessel_list <- read_csv(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_complete_vessel_characteristics_by_year.csv")) %>%
+  mutate(ssvid = as.character(ssvid))
+
+# EEZs in the study
+eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_index.rds"))
+```
+
+# Allocate effort
+
+Let's add effort to our vessel list, and create a lookup table of total effort by year for each flag state. 
+
+```{r}
+# Add effort and rename some columns
+vessel_list_effort <- vessel_list %>%
+  left_join(total_effort %>% dplyr::select(ssvid, year, contains("total")), by = c("ssvid", "year")) %>%
+  mutate_at(vars(contains("total")), ~ifelse(is.na(.), 0, .)) %>%
+  rename_at(vars(contains("total")), ~str_replace(., "total_", ""))
+
+# Calculate fraction of total annual effort by flag state for each vessel
+vessel_list_effort <- vessel_list_effort %>%
+  group_by(year, flag) %>%
+  mutate(tot_fishing_kwh = sum(fishing_kwh, na.rm = T)) %>%
+  ungroup() %>%
+  mutate(frac_annual_fishing_kwh = fishing_kwh/tot_fishing_kwh)
+```
+
+
+# Wrangle catch and revenue data
+
+Next, let's prepare our annual catch data by flag state from SAU to match. 
+
+*Note (6/29/23) - SAU data is not available for 2020 and 2021. We're therefore going to estimate catches and landed value in those years proportionally based on the difference in observed effort for vessels in our sample.*
+
+**To-Do (Sept 2023) - Rerun catch data aggregation to fix missing flag state catch/effort combos**
+
+```{r}
+# Get total effort by flag and year in our data
+tot_effort_flag_year <- vessel_list_effort %>%
+  group_by(flag) %>%
+  mutate(fishing_kwh_2019 = sum(fishing_kwh[year == 2019], na.rm = T)) %>%
+  group_by(year, flag) %>%
+  summarize(tot_fishing_kwh = sum(fishing_kwh, na.rm = T),
+            fishing_kwh_2019 = unique(fishing_kwh_2019)) %>%
+  ungroup() %>%
+  mutate(frac_2019 = tot_fishing_kwh/fishing_kwh_2019) %>%
+  dplyr::select(year, flag, frac_2019)
+
+# We only have catch data through 2019 from SAU, so create 
+catch_2020 <- catch %>% dplyr::filter(year == 2019) %>% mutate(year = 2020) 
+catch_2021 <- catch %>% dplyr::filter(year == 2019) %>% mutate(year = 2021)
+
+# And add back to the other one
+catch_correct <- catch_2020 %>%
+  bind_rows(catch_2021) %>%
+  left_join(tot_effort_flag_year, by = c("year", "flag_iso3" = "flag")) %>%
+  mutate(frac_2019 = ifelse(is.na(frac_2019), 1, frac_2019)) %>%
+  mutate_at(vars(c("trawl_catch", "industrial_catch", "trawl_LV", "industrial_LV", "trawl_discards", "trawl_discards_value")),
+                 ~.*frac_2019) %>%
+  dplyr::select(-frac_2019)
+
+# Join back together
+catch_out <- catch %>%
+  bind_rows(catch_correct)
+```
+
+## Convert Revenue to 2021 USD
+
+**To-Do (Sept 2023) - Figure out how to deal with this given the assumptions about 2020/2021 data**
+
+Bring all revenue for each flag-year to 2021 USD. Inflation rates are based on the CPI using the formula $CPI_{2021}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://www.bls.gov/cpi/data.htm). 
+
+
+```{r}
+# # Convert to 2018 USD
+# revenue_2021_usd <- flag_year_rev %>% 
+#   left_join(rates, by = "year") %>% 
+#   dplyr::mutate(revenue = revenue * infl_rate) %>% 
+#   dplyr::select(-infl_rate)
+
+# # Save revenue 
+# write_csv(revenue_2021_usd, file.path(eu_project_dir,"data", "02-processed", "catch-revenue", "flag_year_rev_europe_2021usd.csv"))
+```
+
+# Allocate catches, revenues, subsidies, and discards to vessels
+
+```{r}
+vessel_list_out <- vessel_list_effort %>%
+  left_join(catch_out %>% dplyr::select(year, flag = flag_iso3, catch_mt = trawl_catch, rev_usd = trawl_LV, tot_subs_usd = total_subs_trawl, bad_subs_usd = bad_subs_trawl, discards_mt = trawl_discards, discards_value_usd = trawl_discards_value, frac_hc = trawl_frac_hc), by = c("year", "flag")) %>%
+  mutate_at(vars(c("catch_mt", "rev_usd", "tot_subs_usd", "bad_subs_usd", "discards_mt", "discards_value_usd")), ~.*frac_annual_fishing_kwh) %>%
+  dplyr::select(-tot_fishing_kwh)
+
+# Save
+saveRDS(vessel_list_out, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs.rds"))
+```
+
+## Plots
+
+```{r}
+rev_plot <- vessel_list_out %>% 
+  group_by(year, flag, gear_group) %>%
+  summarize(rev_usd = sum(rev_usd, na.rm = T)) %>% 
+  ggplot() + 
+  geom_col(aes(x=flag, y=rev_usd/1e6, fill = gear_group)) + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) + 
+  labs(x = 'Flag state',
+       y = 'Trawl revenue (million $)') + 
+  facet_wrap(~year) + 
+  theme_basic_html() 
+
+save_plots(rev_plot,
+           file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "revenue_by_flag_year.png"),
+           width_in = 12,
+           height_in = 8)
+
+rev_plot
+```
+
+```{r}
+rev_2021_graph <- vessel_list_out %>% 
+  group_by(year, flag, gear_group) %>%
+  summarize(rev_usd = sum(rev_usd, na.rm = T)) %>% 
+  dplyr::filter(year == 2021) %>%
+  ggplot() + 
+  geom_col(aes(x=flag, y=rev_usd/1e6, fill = gear_group)) + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) + 
+  labs(x = 'Flag state',
+       y = 'Trawl revenue (million USD)') + 
+  theme_basic_html() 
+
+save_plots(rev_2021_graph,
+           file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "revenue_by_flag_2021.png"),
+           width_in = 6,
+           height_in = 4.5)
+
+rev_2021_graph
+```
+## Summary tables
+
+```{r}
+vessel_list_out %>% 
+  dplyr::filter(year == 2021) %>%
+  group_by(year, flag) %>%
+  summarize_at(vars(c("catch_mt", "rev_usd", "tot_subs_usd", "bad_subs_usd", "discards_mt", "discards_value_usd")), ~sum(., na.rm = T)) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+```
+
+```{r}
+vessel_list_out %>% 
+  group_by(year) %>%
+  summarize_at(vars(c("catch_mt", "rev_usd", "tot_subs_usd", "bad_subs_usd", "discards_mt", "discards_value_usd")), ~sum(., na.rm = T)) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+```
