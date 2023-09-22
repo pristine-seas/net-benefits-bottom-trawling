@@ -138,7 +138,6 @@ for(i in 1:length(catch_files_keep)){
 }
 ```
 
-
 First, we need to extract the data for the most years. Looks like our data goes through 2019, so let's keep entries for 2010-2019 for now. Let's also assign ISO codes to our fishing entities and areas so we can do some more filtering later, denote the gears that should be considered to be bottom trawl gears, and remove non-industrial fishing. 
 
 ```{r}
@@ -226,7 +225,7 @@ Now, let's take total estimates of subsidies by flag state and estimate the port
 **To-Do (Sept 2023) - Need to get total industrial catches by fishing entity across all areas (not just Europe), to actually estimate this correctly**
 
 ```{r}
-# # The numbers shared in the file from Louise - Outdated, these were actually from the 2017 paper
+# # The numbers shared in the file from Louise - Outdated, these were actually from the 2017 paper, not the 2020 paper
 # subsidy_dat <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "SAU", "2019_subs.xlsx")) %>%
 #   clean_names() %>%
 #   rename(total_subs_2019_usd = 2, frac_LS_subs = 3) %>%
