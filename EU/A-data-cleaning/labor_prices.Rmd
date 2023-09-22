@@ -1,0 +1,209 @@
+---
+title: "Labor price data"
+output: html_document
+date: "2023-09-22"
+---
+
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+# library(missForest)
+# library(kableExtra)
+
+# Source helper script
+source(here::here("common.R"))
+
+# Read in raw EU ref file
+eu_raw_2018 <- read_csv(file.path(eu_project_dir, "data", "01-raw", "STECF", "2020-12_STECF_20-06_EU_Fleet_Economic_and_Transversal_data_national_level.csv"))
+```
+
+# Introduction 
+
+**To-Do (Sept 2023) - Obtain more recent labor cost data for Europe.**
+
+The EU Annual Economic report contains information for the entire EU fleet by vessel size class and all monetary values are in 2015 Euros. The values provided are totals across each flag-year-length class-gear type and will need to be converted into a per vessel average value.
+
+# Clean Raw Data
+
+## EU Economic Report
+
+For each country, year, and demersal trawler or beam trawler size class, find: number of vessels, total vessel tonnage, days at sea, fishing days, gt fishing days, kw fishing days, fishing trips, energy consumption, energy costs, other non-variable costs, other variable costs, repair and maintenance, FTE national, engaged crew, operating subsidies, value of unpaid labor, personnel costs.  
+
+```{r clean-raw-eu-data, message=F, warning=F}
+# Vessel length classes? 
+length_classes <- eu_raw_2018 %>% 
+  group_by(vessel_length) %>% 
+  count() # Some overlapping like 0-6 and 0-10 and 6-12 and 10-12
+
+# Length classes by flag for overlapping classes 
+length_classes_flag <- eu_raw_2018 %>% 
+  dplyr::filter(vessel_length %in% c("VL0006", "VL0010", "VL0612", "VL1012")) %>% 
+  group_by(vessel_length, country_code) %>% 
+  count() # 1 set of flags does 0-6,6-12 and another set does 0-10,10-12
+
+# What are the variables? 
+eu_vars <- eu_raw_2018 %>% 
+  distinct(variable_name)
+
+# Clean raw data 
+eu_ref_clean <- eu_raw_2018 %>% 
+  dplyr::filter(fishing_tech %in% c("DTS", "TBB"),
+                year >= 2016) %>% 
+  dplyr::mutate(variable_name = tolower(variable_name)) %>% 
+  dplyr::filter(variable_name %in% c("number of vessels", "total vessel tonnage", "days at sea", "fishing days",
+                                    "gt fishing days", "kw fishing days", "number of fishing trips", "energy consumption",
+                                    "energy costs", "other non-variable costs", "other variable costs", "repair & maintenance costs",
+                                    "fte national", "engaged crew", "personnel costs", "value of unpaid labour", 
+                                    "value of quota and other fishing rights", "operating subsidies")) %>% 
+  dplyr::mutate(variable_name = case_when(variable_name == "number of fishing trips" ~ "fishing trips",
+                                          variable_name == "other non-variable costs" ~ "other non variable costs",
+                                          variable_name == "repair & maintenance costs" ~ "repair maintenance costs",
+                                          variable_name == "personnel costs" ~ "crew wages",
+                                          variable_name == "value of unpaid labour" ~ "unpaid labor value",
+                                          variable_name == "value of quota and other fishing rights" ~ "rights cost",
+                                          TRUE ~ variable_name)) %>% 
+  dplyr::mutate(variable_name = gsub(" ", "_", variable_name),
+                length_class = case_when(vessel_length == 'VL0006' ~ 	'[0,6)',
+                                         vessel_length == 'VL0010' ~ '[0,10)',
+                                         vessel_length == 'VL0612' ~ '[6,12)',
+                                         vessel_length == 'VL1012' ~ '[10,12)',
+                                         vessel_length == 'VL1218' ~ '[12,18)',
+                                         vessel_length == 'VL1824' ~ '[18,24)',
+                                         vessel_length == 'VL2440' ~ '[24,40)',
+                                         vessel_length == 'VL40XX' ~ '[40,200)')) %>% 
+  dplyr::select(country = country_name, flag = country_code, year, fishing_tech, length_class, variable_name, value) %>% 
+  group_by(country, flag, year, fishing_tech, length_class, variable_name) %>% 
+  dplyr::mutate(value = sum(value, na.rm = TRUE)) %>% 
+  ungroup() %>% 
+  distinct() %>% 
+  pivot_wider(names_from = "variable_name", values_from = "value")
+
+# Convert any zeros back to NA 
+eu_ref_clean[eu_ref_clean == 0] <- NA
+```
+
+```{r save-processed-eu-data, message=F, warning=F, eval=F}
+write_csv(eu_ref_clean, file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_2016_to_2019.csv"))
+```
+
+## Norway 
+
+The average labor wages for crew per vessel was taken from the 2016-2018 Profitability of Norwegian Fishing Fleet Reports (downloaded [here](https://www.fiskeridir.no/English/Fisheries/Statistics/Profitability-survey-of-the-fishing-fleet)) (Table G15), which averaged labor costs per vessel across all trawlers in the Norwegian fleet. These costs are not differentiated by length class.   
+
+The following additional variables are included in the report and were retained for future calculations: average days at sea, fuel and lubrication oil, total operating costs, and total operating revenue.  
+
+```{r create-nor-ref-data, message=F, warning=F}
+# Trawling vessel class (not by size)
+nor_ref_trawl <- data.frame(flag = rep('NOR', 3),
+                            year = rep(2016:2018)) %>% 
+  mutate(labor_cost_per_vessel = c(35048968, 39076615, 43144565),
+         days_at_sea = c(301, 310, 321),
+         fuel_oil_cost = c(12174292, 14506844, 18246151),
+         total_operating_cost = c(88220482, 96577951, 108946863),
+         total_operating_rev = c(122968605, 134812974, 145416455)) %>% 
+  mutate(labor_cost_per_day = labor_cost_per_vessel / days_at_sea)
+```
+
+```{r save-processed-nor-data, message=F, warning=F}
+write_csv(nor_ref_trawl, file.path(eu_project_dir, "data", "02-processed", "costs","nor_ref_trawls_2016_2018.csv"))
+```
+
+# Estimate labor costs
+
+## Entire EU fleet 
+
+Calculate labor cost per day and labor cost per employee. Labor costs are for crew wages and value of unpaid labor are totals across all vessels in each flag-year-length-gear group. To find an average per vessel estimate, the total crew wages, value of unpaid labor, and days at sea are divided by the number of vessels in each category and then labor costs are calculated. 
+
+All values are in 2015 Euros and are first inflated to 2018 Euros and then converted to 2018 USD. Inflation rates are based on the CPI using the formula $CPI_{2018}~/~CPI_{2015}$ and all CPI values are annual averages from [EuroStat](https://ec.europa.eu/eurostat/databrowser/view/PRC_HICP_AIND__custom_1465465/default/table?lang=en). This method, first inflating local currency and then converting to USD, is recommended by [Turner et al. 2019](https://www.sciencedirect.com/science/article/pii/S1098301519321497) for currency conversions where there is high use of nontradable resources (such as labor inputs). The exchange rate for 2018 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the "Euro Zone".   
+*1.20.22 - updated years for the study are only 2016-2018 so we filter the final data set to only include these years*   
+
+```{r}
+# Inflate Euros and convert to 2018 USD dollars 
+# Inflation rate = 1.0389
+# 2018 conversion rate = 0.848
+eu_labor_cost_usd <- eu_ref_clean %>% 
+  replace_na(list(unpaid_labor_value = 0)) %>% 
+  # Convert to an average per vessel estimate 
+  dplyr::mutate_at(vars(crew_wages, unpaid_labor_value, days_at_sea), ~. / number_of_vessels) %>% 
+  dplyr::mutate(labor_cost_per_day = (crew_wages + unpaid_labor_value) / days_at_sea,
+                labor_cost_per_employee = (crew_wages + unpaid_labor_value) / engaged_crew) %>% 
+  dplyr::select(country, flag, length_class, fishing_tech, year, number_of_vessels, days_at_sea,
+                engaged_crew, labor_cost_per_day, labor_cost_per_employee) %>% 
+  dplyr::mutate_if(is.numeric, round) %>% 
+  # Inflate 2015 Euros to 2018 Euros 
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), ~. * 1.0389) %>% 
+  # Convert to 2018 USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_employee), ~./0.848) %>%
+  ungroup() %>% 
+  dplyr::select(flag, year, length_class, gear_group = fishing_tech, number_of_vessels, labor_cost_per_day, labor_cost_per_employee)
+```
+
+```{r summarize-by-size, message=F, warning=F}
+# Let's also create weighted means by year and length class
+eu_labor_cost_by_size_class <- eu_labor_cost_usd %>%
+  dplyr::filter(!is.na(labor_cost_per_day)) %>% 
+  group_by(length_class,year) %>% 
+  summarize(w_mean_labor_cost_per_day = weighted.mean(labor_cost_per_day , w = number_of_vessels),
+            w_mean_labor_cost_per_employee = weighted.mean(labor_cost_per_employee , w = number_of_vessels)) %>% 
+  mutate_if(is.numeric, funs(round)) %>% 
+  ungroup() %>%
+  arrange(year, length_class)
+```
+
+```{r}
+# Since this data only goes through 2018, we're just going to apply 2018 values forward for now, adjusted for inflation. Will update this later on. 
+labor_2019 <- eu_labor_cost_by_size_class %>% dplyr::filter(year == 2018) %>% mutate(year = 2019)
+labor_2020 <- eu_labor_cost_by_size_class %>% dplyr::filter(year == 2018) %>% mutate(year = 2020)
+labor_2021 <- eu_labor_cost_by_size_class %>% dplyr::filter(year == 2018) %>% mutate(year = 2021)
+
+labor_add <- labor_2019 %>%
+  bind_rows(labor_2020) %>%
+  bind_rows(labor_2021) %>%
+  left_join(rates, by = "year") %>%
+  mutate_at(vars(w_mean_labor_cost_per_day, w_mean_labor_cost_per_employee), ~.*(cpi/rates$cpi[rates$year == 2018])) %>% 
+  dplyr::select(-cpi, -infl_rate)
+
+# And combine
+eu_labor_cost_by_size_class <- eu_labor_cost_by_size_class %>%
+  bind_rows(labor_add)
+
+# Save
+write_rds(eu_labor_cost_by_size_class, file.path(eu_project_dir, "data", "02-processed", "costs", "eu_labor_cost_by_size_class.rds"))
+```
+
+Large variability across size classes but in general larger vessels spend more on labor costs per day than smaller vessels.  
+
+## Norway 
+
+Costs from Norway are already average per vessel estimates. All values are in Norwegian Kroners, the same method is followed as above. The currency is first inflated to 2018 Kroners and then converted to 2018 USD. Where the inflation rate is based on the CPI using the formula $CPI_{2018}~/~CPI_{initial}$ and all CPI values are annual averages from [Statistics Norway](https://www.ssb.no/en/priser-og-prisindekser/konsumpriser/statistikk/konsumprisindeksen) Table 1.  The exchange rate for 2018 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates). 
+
+```{r nor-labor-costs, message=F, warning=F}
+# # Inflation rates 
+# nok_rates <- data.frame(year = 2016:2018,
+#                         infl_rate = c(1.0463, 1.0274, 1))
+
+# Inflate and convert to 2018 USD (conversion rate = 8.143)
+nor_labor_cost_usd <- nor_ref_trawl %>% 
+  left_join(rates, by = "year") %>% 
+  # Inflate to 2021 Kroners
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_cost), ~. * infl_rate) %>% 
+  # Convert to USD
+  dplyr::mutate_at(vars(labor_cost_per_day, labor_cost_per_vessel, total_operating_cost), ~./8.143) %>% 
+  dplyr::select(flag, year, labor_cost_per_day, labor_cost_per_vessel, total_operating_cost)
+
+# And do the same to bring it to 2021 for now
+nor_labor_2019 <- nor_labor_cost_usd %>% dplyr::filter(year == 2018) %>% mutate(year = 2019)
+nor_labor_2020 <- nor_labor_cost_usd %>% dplyr::filter(year == 2018) %>% mutate(year = 2020)
+nor_labor_2021 <- nor_labor_cost_usd %>% dplyr::filter(year == 2018) %>% mutate(year = 2021)
+
+nor_labor_add <- nor_labor_2019 %>%
+  bind_rows(nor_labor_2020) %>%
+  bind_rows(nor_labor_2021)
+
+# And combine
+nor_labor_cost_usd <- nor_labor_cost_usd %>%
+  bind_rows(nor_labor_add)
+
+# Save
+write_rds(nor_labor_cost_usd, file.path(eu_project_dir, "data", "02-processed", "costs", "nor_labor_cost_by_year.rds"))
+```

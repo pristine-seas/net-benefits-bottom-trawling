@@ -1,0 +1,83 @@
+---
+title: "Fuel prices"
+output: html_document
+date: "2023-09-22"
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+
+# Load helper script
+source(here::here("common.R"))
+
+# Read in Gavin's fuel data
+fuel_gavin <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "fuel-price", "fuel_prices.csv"))
+
+# Read in Juan's fuel data 
+fuel_juan <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "fuel-price", "mdo_daily_fuel_prices.csv"))
+```
+
+# Compare Fuel Prices
+
+We don't have access to MDO fuel prices from the Bunker Index anymore. Here we compare the MDO fuel prices from 2013 - 2016 from the High Seas project to the four bunker price indices Gavin downloaded for the clean seafood project (MGO, IFO180, IFO380, and the Composite index).   
+
+```{r fuel-comparison, message=F, warning=F}
+# Transform MDO to match the other data
+fuel_mdo <- fuel_juan %>% 
+  dplyr::mutate(fuel_type = 'mdo') %>% 
+  dplyr::select(date, price_usd_mt = price, fuel_type)
+
+# Join fuel types for 2013-2016
+fuels_comp <- fuel_gavin %>% 
+  dplyr::filter(date >= '2013-01-01') %>% 
+  dplyr::select(date, price_usd_mt, fuel_type) %>% 
+  bind_rows(fuel_mdo)
+
+# Date vs. Price
+price_plot <- ggplot() +
+  geom_line(data = fuels_comp,
+            aes(x=date, y=price_usd_mt, group = fuel_type, color = fuel_type)) + 
+  scale_x_date(expand = c(0,0), 
+               date_breaks = "1 years",
+               date_labels = "%Y") + 
+  scale_y_continuous(expand = c(0,0), 
+                     limits = c(150, 1200),
+                     breaks = seq(300, 1200, by=300)) + 
+  scale_colour_brewer(palette = "Set1") + 
+  labs(x = "Date", 
+       y = "Fuel Price (USD / metric ton)",
+       title = "Fuel Price Comparison 2013-2019",
+       color = "Fuel Type") + 
+  theme_bw()
+
+price_plot
+```
+
+While the MGO prices are higher than MDO, given that most vessels either use MGO or MDO (and it's hard to disentangle which fraction of the fishing fleet uses MDO vs. MGO), we'll continue the analysis using the MGO prices. We need to extrapolate this forward through 2021 though until we can find updated data. 
+
+**To-Do (Sept 2023) - Need updated data that goes through 2021.**
+
+```{r save-mgo-data, message=F, warning=F}
+# Save average MGO price per year 2016-2019
+mgo_fuel_price <- fuel_gavin %>% 
+  dplyr::filter(fuel_type == 'mgo' & date >= '2016-01-01') %>% 
+  dplyr::mutate(year = year(date)) %>% 
+  group_by(year) %>% 
+  summarize(price_usd_mt = round(mean(price_usd_mt), 2))
+
+# Now let's project this forward to 2021 - NOTE: Need to change this to either adjust for inflation, or include more recent data. 
+fuel_price_add <- data.frame(year = c(2020, 2021),
+                             price_usd_mt = mgo_fuel_price$price_usd_mt[mgo_fuel_price$year == 2019])
+
+mgo_fuel_price <- mgo_fuel_price %>%
+  bind_rows(fuel_price_add)
+
+# Save to project folder
+write_csv(mgo_fuel_price, file.path(eu_project_dir, "data", "02-processed", "costs", "mgo_fuel_prices_2016_2021.csv"))
+
+# Write table to Bigquery for fuel cost calculation
+bq_table(project = bq_project, 
+         dataset = "trawling_economics_europe", 
+         table = "mgo_fuel_prices") %>% 
+  bq_table_upload(fields = mgo_fuel_price, values = mgo_fuel_price, write_disposition='WRITE_TRUNCATE')
+```

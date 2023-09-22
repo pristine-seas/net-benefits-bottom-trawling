@@ -21,41 +21,7 @@ editor_options:
 source(here::here("common.R"))
 
 # Vessel list
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "characteristics_by_ssvid.rds")) %>%
-  distinct()
-
-# vessel-year total costs
-vessel_year_tc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "vessel_year_costs_2021usd.csv"))
-
-# year revenue 
-flag_year_rev <- read_csv(file.path(eu_project_dir,"data", "02-processed", "catch-revenue", "flag_year_rev_europe_2021usd.csv")) %>%
-  dplyr::select(-cpi)
-
-# # Flag-year subsidies
-# flag_year_sub <- read_csv(file.path(emLab_project_dir, "data", "02_processed", "subsidies", "flag_year_subsidies_2018usd.csv"))
-```
-
-# Combine data (flag-year)
-
-```{r combine-tc-rev}
-# Combine total costs and revenues by flag-year - convert to millions of dollars 
-# Remove the missing data 
-flag_year_combined <- vessel_year_tc %>% 
-  # Group Faroe islands and denmark to match revenues 
-  group_by(flag, year) %>% 
-  summarize(total_costs_low = sum(total_cost_low, na.rm = T),
-            total_costs_high = sum(total_cost_high, na.rm = T)) %>% 
-  full_join(flag_year_rev, by = c("flag", "year")) %>% 
-  filter(!is.na(revenue) & !is.na(total_costs_low)) %>% 
-  mutate(total_cost_low_millions = total_costs_low / 1e7,
-         total_cost_high_millions = total_costs_high /1e7,
-         revenue_millions = revenue / 1e6) %>% 
-  dplyr::select(flag, year, total_cost_low_millions, total_cost_high_millions, revenue_millions) #162 flag-years 
-
-# # Add subsidies
-# flag_year_w_subsidies <- flag_year_combined %>% 
-#   left_join(flag_year_sub %>% 
-#               dplyr::select(-subsidies), by = c("flag", "year"))
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_total_costs_vessel_year_2021usd.rds"))
 ```
 
 # Profits
@@ -80,76 +46,48 @@ $P^*_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y}$
 where $S_{f,y}$ represents subsidies for fishing flag $f$ in year $y$.
 
 
-<!-- **Subsidies and Carbon Costs**  -->
+For each version, we'll have a low and high end estimate because of the range calculated in fuel costs. 
 
-<!-- Profits including both subsidies and carbon costs $P^{**}_{f,y}$ are calculated by flag-year using:  -->
-
-<!-- $P^{**}_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y} - CC_{f,y}$  -->
-
-<!-- where $CC_{f,y}$ denotes the carbon emissions cost from fuel emissions and disturbed sediment by fishing flag $f$ in year $y$.   -->
-
-## Simple Profits
-
-### By flag-year
-
-```{r simple-profits}
-# Calculate profits
-profits_flag_year <- flag_year_combined %>% 
-  mutate(profit_high_millions = revenue_millions - total_cost_low_millions,
-         profit_low_millions = revenue_millions - total_cost_high_millions)
-
-# # Calculate annual average cost and revenue
-# avg_annual <- profits_flag_year %>%
-#   summarize(avg_fuel_cost_low = sum(total_fuel_cost_low)/n_distinct(year),
-#             avg_fuel_cost_high = sum(total_fuel_cost_high)/n_distinct(year),
-#             avg_labor_cost = sum(total_labor_cost)/n_distinct(year),
-#             avg_cost_low = sum(total_cost_low)/n_distinct(year),
-#             avg_cost_high = sum(total_cost_high)/n_distinct(year),
-#             avg_catch_low = sum(catch_mt_low)/n_distinct(year),
-#             avg_catch_high = sum(catch_mt_high)/n_distinct(year),
-#             avg_revenue_low = sum(revenue_usd_low)/n_distinct(year),
-#             avg_revenue_high = sum(revenue_usd_high)/n_distinct(year),
-#             avg_profit_low = sum(profit_low)/n(),
-#             avg_profit_high = sum(profit_high)/n()) %>%
-#   mutate(company = "All")
-# 
-# avg_annual
+```{r}
+profits <- vessel_list %>%
+  mutate(profit_low = rev_usd - total_cost_high,
+         profit_high = rev_usd - total_cost_low,
+         profit_subs_low = (rev_usd + bad_subs_usd) - total_cost_high,
+         profit_subs_high = (rev_usd + bad_subs_usd) - total_cost_low)
 ```
 
-# By year
+# Summarize
+
+## By year
 
 ```{r}
 # Make plot of revenue by year
-profit_year_graph <- profits_flag_year %>% 
+profit_year_graph <- profits %>% 
   group_by(year) %>%
-  summarize(profit_high = sum(profit_high_millions),
-            profit_low = sum(profit_low_millions)) %>%
+  summarize_at(vars(contains("profit")), ~sum(., na.rm = T)) %>%
   ggplot() + 
-  geom_errorbar(aes(x = year, ymin = profit_low, ymax = profit_high), width = 0.2, color = "midnightblue") +
+  geom_errorbar(aes(x = year, ymin = profit_low/1e6, ymax = profit_high/1e6), width = 0.2, color = "midnightblue") +
+  geom_errorbar(aes(x = year, ymin = profit_subs_low/1e6, ymax = profit_subs_high/1e6), width = 0.2, color = "red") +
   geom_hline(yintercept = 0, lty = "solid")+
   #annotate("text", x = 2020.75, y = avg_annual$avg_profit_low*1.4, label = paste0("$", round(avg_annual$avg_profit_low, 1), " million"))+
   labs(x = 'Year',
-       y = 'Profits (million USD)',
-       title = "Annual fisheries profits") + 
+       y = 'Profits (million USD)') + 
   theme_basic_html() 
 
 # Save
 save_plots(profit_year_graph,
-           file.path(eu_project_dir, "figures", "02-data-prep", "profits", "profits_simple_by_year.png"),
-           width_in = 8,
-           height_in = 6)
+           file.path(eu_project_dir, "figures", "02-data-prep", "profits", "profits_by_year.png"),
+           width_in = 6,
+           height_in = 4)
 
 profit_year_graph
 ```
 
 ```{r}
-profits_flag_year %>% 
+profits %>% 
   group_by(year) %>%
-  summarize(profit_high = sum(profit_high_millions),
-            profit_low = sum(profit_low_millions))
+  summarize_at(vars(contains("profit")), ~sum(., na.rm = T)/1e6)
 ```
-
-
 
 ```{r}
 # profits_table <- kable(profits_year %>%,
