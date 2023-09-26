@@ -6,32 +6,68 @@ date: "2023-09-22"
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific packages
+library(lubridate)
 
 # Load helper script
 source(here::here("common.R"))
 
-# Read in Gavin's fuel data
-fuel_gavin <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "fuel-price", "fuel_prices.csv"))
+# Read in fuel data from high seas paper
+fuel_juan <- read_csv(file.path(eu_project_dir, "data", "01-raw", "fuel-price", "mdo_daily_fuel_prices.csv"))
 
-# Read in Juan's fuel data 
-fuel_juan <- read_csv(file.path(gabon_project_dir, "data", "01-raw", "fuel-price", "mdo_daily_fuel_prices.csv"))
+# Read in Gavin's fuel data
+fuel_mgo_global <- read_csv(file.path(eu_project_dir, "data", "01-raw", "fuel-price", "fuel-prices-bix", "bix_world_mgo_0_1_index.csv"))
+fuel_mgo_emea <- read_csv(file.path(eu_project_dir, "data", "01-raw", "fuel-price", "fuel-prices-bix", "bix_emea_mgo_0_1_index.csv"))
 ```
 
-# Compare Fuel Prices
+# Introduction
 
-We don't have access to MDO fuel prices from the Bunker Index anymore. Here we compare the MDO fuel prices from 2013 - 2016 from the High Seas project to the four bunker price indices Gavin downloaded for the clean seafood project (MGO, IFO180, IFO380, and the Composite index).   
+Sala et al. (2018) used MDO (marine diesel oil) fuel prices from the Bunker Index in their analysis. Unfortunately, we don't have direct access to these prices anymore. So let's compare the prices used by Sala et al. (2018) to those downloaded by a collegue to calculate an annual average price of fuel that we can use in our analysis. 
 
-```{r fuel-comparison, message=F, warning=F}
-# Transform MDO to match the other data
+Here we compare the MDO fuel prices from the Bunker Index from 2013 - 2016 (used by Sala et al., 2018) to four bunker price indices downloaded by Gavin McDonald at emLab as part of another project (MGO, IFO180, IFO380, and the Composite index). These four price indices are from https://bunkerindex.com/prices/bix-world.phpat and are described as follows: 
+- IFO 380
+- IFO 180
+- MGO (marine gasoil) with 0.1% max sulphur 
+- VLSFO with 0.5% max sulphur
+
+We have these indices available for a few locations, but the time periods encompassed differ: 
+- Worldwide
+- World 3 (three largest bunker ports in terms of sales value - Singapore, Fujairah, and Rotterdam)
+- Americas
+- APAC (Asia Pacific)
+- EMEA (Europe)
+
+# Compare fuel prices
+
+Given that most fishing vessels either use MGO or MDO (and it's hard to disentangle which fraction of the fishing fleet uses MDO vs. MGO), let's compare using the MGO prices for the worldwide and EMEA indices. 
+
+```{r}
+# Wrangle MDO
 fuel_mdo <- fuel_juan %>% 
+  mutate(date = as_date(date)) %>%
   dplyr::mutate(fuel_type = 'mdo') %>% 
-  dplyr::select(date, price_usd_mt = price, fuel_type)
+  dplyr::select(date, price_usd_mt = price, fuel_type) %>%
+  arrange(date)
 
-# Join fuel types for 2013-2016
-fuels_comp <- fuel_gavin %>% 
-  dplyr::filter(date >= '2013-01-01') %>% 
-  dplyr::select(date, price_usd_mt, fuel_type) %>% 
-  bind_rows(fuel_mdo)
+# Wrangle global MGO
+fuel_mgo_global_comp <- fuel_mgo_global %>% 
+  mutate(fuel_type = 'mgo (global)') %>%
+  mutate(date = as_date(mdy(Date))) %>%
+  arrange(date) %>% 
+  dplyr::select(date, price_usd_mt = Price, fuel_type)
+
+# Wrangle Europe MGO
+fuel_mgo_emea_comp <- fuel_mgo_emea %>% 
+  mutate(fuel_type = 'mgo (EMEA)') %>%
+  mutate(date = as_date(mdy(Date))) %>%
+  arrange(date) %>% 
+  dplyr::select(date, price_usd_mt = Price, fuel_type)
+```
+
+```{r}
+# Combine data
+fuels_comp <- fuel_mdo %>%
+  bind_rows(fuel_mgo_global_comp) %>%
+  bind_rows(fuel_mgo_emea_comp)
 
 # Date vs. Price
 price_plot <- ggplot() +
@@ -40,37 +76,28 @@ price_plot <- ggplot() +
   scale_x_date(expand = c(0,0), 
                date_breaks = "1 years",
                date_labels = "%Y") + 
-  scale_y_continuous(expand = c(0,0), 
-                     limits = c(150, 1200),
-                     breaks = seq(300, 1200, by=300)) + 
   scale_colour_brewer(palette = "Set1") + 
   labs(x = "Date", 
-       y = "Fuel Price (USD / metric ton)",
-       title = "Fuel Price Comparison 2013-2019",
-       color = "Fuel Type") + 
-  theme_bw()
+       y = "Fuel price (US$ / mt)",
+       color = "Fuel type") + 
+  theme_basic_html()
+
+save_plots(price_plot, file.path(eu_project_dir, "figures", "02-data-prep", "costs", "fuel_prices_daily_2013_2022.png"), width_in = 6, height_in = 4)
 
 price_plot
 ```
 
-While the MGO prices are higher than MDO, given that most vessels either use MGO or MDO (and it's hard to disentangle which fraction of the fishing fleet uses MDO vs. MGO), we'll continue the analysis using the MGO prices. We need to extrapolate this forward through 2021 though until we can find updated data. 
+# Calculate annual average fuel price
 
-**To-Do (Sept 2023) - Need updated data that goes through 2021.**
+We only have a small overlapping portion of time (1 year) between the data used by Sala et al. (2018) and that downloaded, but it's clear that the MDO and MGO prices for the EMEA region track very well for that time. Therefore, we're going to use the MGO prices for the EMEA region in our analysis since it will provide a single continous dataset between 2016 and 2021. 
 
 ```{r save-mgo-data, message=F, warning=F}
 # Save average MGO price per year 2016-2019
-mgo_fuel_price <- fuel_gavin %>% 
-  dplyr::filter(fuel_type == 'mgo' & date >= '2016-01-01') %>% 
+mgo_fuel_price <- fuel_mgo_emea_comp %>% 
+  dplyr::filter(date >= '2016-01-01' & date < "2022-01-01") %>% 
   dplyr::mutate(year = year(date)) %>% 
   group_by(year) %>% 
   summarize(price_usd_mt = round(mean(price_usd_mt), 2))
-
-# Now let's project this forward to 2021 - NOTE: Need to change this to either adjust for inflation, or include more recent data. 
-fuel_price_add <- data.frame(year = c(2020, 2021),
-                             price_usd_mt = mgo_fuel_price$price_usd_mt[mgo_fuel_price$year == 2019])
-
-mgo_fuel_price <- mgo_fuel_price %>%
-  bind_rows(fuel_price_add)
 
 # Save to project folder
 write_csv(mgo_fuel_price, file.path(eu_project_dir, "data", "02-processed", "costs", "mgo_fuel_prices_2016_2021.csv"))

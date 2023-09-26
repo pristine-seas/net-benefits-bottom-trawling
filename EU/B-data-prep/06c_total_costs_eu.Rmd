@@ -28,7 +28,7 @@ fuel_cost  <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs"
 labor_cost <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_labor_costs_vessel_year_2021usd.rds"))
 
 # Load cost data
-eu_ref <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_2016_to_2019.csv"))
+eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_agg_2016_2019.csv"))
 nor_ref <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs","nor_ref_trawls_2016_2018.csv"))
 ```
 
@@ -38,55 +38,13 @@ nor_ref <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs","n
 # Combine fuel and labor costs
 fuel_and_labor <- vessel_list %>% 
   left_join(fuel_cost %>% dplyr::select(ssvid, year, total_fuel_consumption_low, total_fuel_consumption_high, total_fuel_cost_low, total_fuel_cost_high), by = c("ssvid", "year")) %>%
-  left_join(labor_cost %>% dplyr::select(ssvid, year, length_class, total_labor_cost, fte_positions), by = c("ssvid", "year"))
+  left_join(labor_cost %>% dplyr::select(ssvid, year, length_class, total_labor_cost, fte_crew), by = c("ssvid", "year")) %>%
+  mutate(gear_code = case_when(gear_group %in% c("TD", "HD") ~ "DRB",
+                               gear_group == "BT" ~ "TBB", 
+                               gear_group == "OT" ~ "DTS"))
 ```
 
 # Fraction of Total Costs
-
-## EU Total Costs
-
-All costs from the EU Annual Economic Report including: energy costs, other variable costs, other non-variable costs, crew wages, unpaid labor costs, repair & maintenance costs, and rights costs (value of quota and other fishing rights)
-
-```{r eu-fraction-total-costs, message=F, warning=F}
-# All costs - note missing depreciation costs and opportunity cost of capital that were used in High Seas paper 
-eu_fraction_total_costs <- eu_ref %>%
-  replace(is.na(.), 0) %>% 
-  group_by(flag, year, length_class) %>% 
-  summarize_at(vars(contains("cost"), unpaid_labor_value, crew_wages), ~mean(., na.rm = T)) %>%
-  dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
-                  rights_cost + unpaid_labor_value + crew_wages) %>% 
-  dplyr::filter(total_costs > 0) %>% 
-  dplyr::mutate(fraction_fuel_and_labor = (crew_wages + unpaid_labor_value + energy_costs) / total_costs) %>% 
-  select(flag, year, length_class, fraction_fuel_and_labor)
-```
-
-Let's also do this by year and flag only.
-
-```{r}
-eu_fraction_total_costs_yf <- eu_ref %>%
-  replace(is.na(.), 0) %>% 
-  group_by(year, flag) %>% 
-  summarize_at(vars(contains("cost"), unpaid_labor_value, crew_wages), ~mean(., na.rm = T)) %>%
-  dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
-                  rights_cost + unpaid_labor_value + crew_wages) %>% 
-  dplyr::filter(total_costs > 0) %>% 
-  dplyr::mutate(fraction_fuel_and_labor = (crew_wages + unpaid_labor_value + energy_costs) / total_costs) %>% 
-  select(flag, year, fraction_fuel_and_labor)
-```
-
-And by year. 
-
-```{r}
-eu_fraction_total_costs_y <- eu_ref %>%
-  replace(is.na(.), 0) %>% 
-  group_by(year) %>% 
-  summarize_at(vars(contains("cost"), unpaid_labor_value, crew_wages), ~mean(., na.rm = T)) %>%
-  dplyr::mutate(total_costs = energy_costs + other_non_variable_costs + other_variable_costs + repair_maintenance_costs + 
-                  rights_cost + unpaid_labor_value + crew_wages) %>% 
-  dplyr::filter(total_costs > 0) %>% 
-  dplyr::mutate(fraction_fuel_and_labor = (crew_wages + unpaid_labor_value + energy_costs) / total_costs) %>% 
-  select(year, fraction_fuel_and_labor)
-```
 
 ## Norway 
 
@@ -96,44 +54,142 @@ nor_fraction_total_costs <- nor_ref %>%
   dplyr::select(flag, year, fraction_fuel_and_labor)
 ```
 
-# Estimate vessel-level total costs
+## EU
 
-Now we take those year, flag, and length class estimates of the fraction of total costs made up by fuel and labor, and apply these to our vessel-years to estimate total costs.
+All costs from the EU Annual Economic Report including: energy costs, other variable costs, other non-variable costs, crew wages, unpaid labor costs, repair & maintenance costs, and rights costs (value of quota and other fishing rights)
 
-```{r combine-fraction-of-total-cost, message=F, warning=F}
-# Add to total costs
-frac_total_costs <- fuel_and_labor %>% 
-  left_join(eu_fraction_total_costs, by = c("year", "flag", "length_class")) %>% 
+*Note - these aren't including depreciation costs and opportunity costs of capital that were included in the High Seas paper*
+
+```{r eu-fraction-total-costs, message=F, warning=F}
+eu_fraction_total_costs <- eu_dat %>%
+  replace(is.na(.), 0) %>% 
+  dplyr::mutate(total_costs = fuel_cost + labor_costs + labor_unpaid_costs + other_non_variable_costs + other_variable_costs + quota_fishing_right_value + repair_maintenance_costs) %>% 
+  dplyr::filter(total_costs > 0) %>% 
+  dplyr::mutate(fraction_fuel_and_labor = (fuel_cost + labor_costs + labor_unpaid_costs) / total_costs) %>% 
+  select(flag, year, gear_code, length_class, vessels, fraction_fuel_and_labor)
+
+eu_fraction_total_costs_yflg <- eu_fraction_total_costs %>% dplyr::select(-vessels)
+```
+
+Let's now calculate the weighted mean by year and length class. 
+
+```{r}
+eu_fraction_total_costs_yl <- eu_fraction_total_costs %>%
+  group_by(year, length_class) %>%
+  summarize(fraction_fuel_and_labor = weighted.mean(fraction_fuel_and_labor, w = vessels)) %>%
+  ungroup()
+```
+
+Next by year and flag only. 
+
+```{r}
+eu_fraction_total_costs_yf <- eu_fraction_total_costs %>%
+  group_by(year, flag) %>%
+  summarize(fraction_fuel_and_labor = weighted.mean(fraction_fuel_and_labor, w = vessels)) %>%
+  ungroup()
+```
+
+And finally by year only. 
+
+```{r}
+eu_fraction_total_costs_y <- eu_fraction_total_costs %>%
+  group_by(year) %>%
+  summarize(fraction_fuel_and_labor = weighted.mean(fraction_fuel_and_labor, w = vessels)) %>%
+  ungroup()
+```
+
+# Estimate vessel-level fraction of total costs
+
+Now we take those year, flag, and length class estimates of the fraction of total costs made up by fuel and labor, and apply these to our vessel-years to estimate the fraction that fuel and labor make up of total costs. 
+
+We use the following ranked system of gapfilling to apply our calculated fractions to vessels in our sample: 
+ 1. Norwegian vessels - Fill with the fraction of total cost by year for only Norwegian trawlers.
+ 2. All other vessels - Fill with the fraction of total cost by year, flag, length class, and gear group (an EU average across fleet segments)
+ 3. All other vessels - Fill with the fraction of total cost by year and length class
+ 4. All other vessels - Fill with the fraction of total cost by year and flag
+ 5. All other vessels - Fill with the fraction of total cost by year 
+
+```{r}
+frac_total_costs_nor <- fuel_and_labor %>% 
   left_join(nor_fraction_total_costs, by = c("year", "flag")) %>%
-  left_join(eu_fraction_total_costs_yf, by = c("year", "flag")) %>% 
-  left_join(eu_fraction_total_costs_y, by = c("year")) %>% 
-  dplyr::mutate(fraction_total_cost = case_when(!is.na(fraction_fuel_and_labor.x) ~ fraction_fuel_and_labor.x,
-                                                !is.na(fraction_fuel_and_labor.y) ~ fraction_fuel_and_labor.y,
-                                                !is.na(fraction_fuel_and_labor.x.x) ~ fraction_fuel_and_labor.x.x,
-                                                !is.na(fraction_fuel_and_labor.y.y) ~ fraction_fuel_and_labor.y.y)) %>%
-  dplyr::select(-contains(".x"), -contains(".y"))
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # From 32,063 to 484 vessel-years
 
-# Fraction total cost that are still NA
-frac_total_cost_na <- frac_total_costs %>% 
-  dplyr::filter(is.na(fraction_total_cost)) #16,061 observations... 
-
-# For now, we'll just set the missing ones to the average until we get more recent data
-frac_total_costs$fraction_total_cost[is.na(frac_total_costs$fraction_total_cost)] <- mean(eu_fraction_total_costs_y$fraction_fuel_and_labor)
+frac_total_costs_out <- frac_total_costs_nor
 ```
 
 ```{r}
+frac_total_costs_yflg <- fuel_and_labor %>% 
+  anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% #31,579
+  left_join(eu_fraction_total_costs_yflg, by = c("year", "flag", "length_class", "gear_code")) %>% 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # From 31,579 to 13,767
+
+frac_total_costs_out <- frac_total_costs_out %>%
+  bind_rows(frac_total_costs_yflg)
+```
+
+```{r}
+frac_total_costs_yl <- fuel_and_labor %>% 
+  anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% #17,812
+  left_join(eu_fraction_total_costs_yl, by = c("year", "length_class")) %>% 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) #17,812 to 1742
+
+frac_total_costs_out <- frac_total_costs_out %>%
+  bind_rows(frac_total_costs_yl)
+```
+
+```{r}
+frac_total_costs_yf <- fuel_and_labor %>% 
+  anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% #16,070
+  left_join(eu_fraction_total_costs_yf, by = c("year", "flag")) %>% 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) #16,070 to 9
+
+frac_total_costs_out <- frac_total_costs_out %>%
+  bind_rows(frac_total_costs_yf)
+```
+
+```{r}
+frac_total_costs_y <- fuel_and_labor %>% 
+  anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% #16,061
+  left_join(eu_fraction_total_costs_y, by = c("year")) %>% 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) #16,070 to 0
+
+frac_total_costs_out <- frac_total_costs_out %>%
+  bind_rows(frac_total_costs_y)
+```
+
+Combine
+
+```{r}
+frac_total_costs_combined <- fuel_and_labor %>%
+  anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>%
+  mutate(fraction_fuel_and_labor = 0.6) %>%
+  bind_rows(frac_total_costs_out) # 32,063
+```
+
+# Estimate vessel-level total_costs
+
+```{r}
 # Calculate
-total_costs <- frac_total_costs %>%
-  mutate_at(vars(total_fuel_cost_low, total_fuel_cost_high), ~ifelse(is.na(.), 0, .)) %>% # We have 657 vessel-years with no fuel costs... 
-  dplyr::mutate(total_cost_low = (total_fuel_cost_low + total_labor_cost) / fraction_total_cost,
-                total_cost_high = (total_fuel_cost_high + total_labor_cost) / fraction_total_cost) 
+total_costs <- frac_total_costs_combined %>%
+  mutate_at(vars(contains("fuel_cost")), ~ifelse(is.na(.), 0, .)) %>% # We have vessel-years with no fuel costs
+  dplyr::mutate(total_cost_low = (total_fuel_cost_low + total_labor_cost) / fraction_fuel_and_labor,
+                total_cost_high = (total_fuel_cost_high + total_labor_cost) / fraction_fuel_and_labor) 
 
 # Check NAs
 total_cost_na <- total_costs %>% 
   dplyr::filter(is.na(total_cost_low)) #0
 ```
 
-## Save
+## Compare
+
+```{r}
+# Total costs by year 
+total_costs %>% 
+  group_by(year) %>% 
+  summarise(total_cost_low_mil_usd = sum(total_cost_low)/1e6,
+            total_cost_high_mil_usd = sum(total_cost_high)/1e6) %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+```
 
 ```{r}
 # Save
@@ -141,15 +197,6 @@ write_rds(total_costs, file.path(eu_project_dir, "data", "02-processed", "costs"
 ```
 
 # Summarize
-
-```{r}
-# Total costs by year 
-total_costs %>% 
-  group_by(year) %>% 
-  summarise(total_cost_low_bil = sum(total_cost_low)/1e9,
-            total_cost_high_bil = sum(total_cost_high)/1e9) %>%
-  dplyr::mutate_if(is.numeric, round, 2)
-```
 
 ```{r}
 # Labor costs by company and year
@@ -168,17 +215,17 @@ total_cost_range_plot <- total_costs %>%
   summarise(total_cost_low = sum(total_cost_low),
             total_cost_high = sum(total_cost_high)) %>%
   ggplot()+
-  geom_errorbar(aes(x = flag, ymin = total_cost_low/1e9, ymax = total_cost_high/1e9))+
+  geom_errorbar(aes(x = flag, ymin = total_cost_low/1e6, ymax = total_cost_high/1e6))+
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Total vessel operating costs (billion USD)")
+       y = "Total vessel operating costs (million USD)")
 
 save_plots(total_cost_range_plot,
            file.path(eu_project_dir, "figures", "02-data-prep", "costs", "total_costs_by_flag_2021.png"),
            width_in = 6,
-           height_in = 4.5)
+           height_in = 4)
 
 total_cost_range_plot
 ```

@@ -58,6 +58,12 @@ profits <- vessel_list %>%
 
 # Summarize
 
+```{r}
+profits %>%
+  group_by(year) %>%
+  summarize_at(vars(contains("profit")), ~sum(., na.rm = T)/1e6)
+```
+
 ## By year
 
 ```{r}

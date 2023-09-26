@@ -19,9 +19,7 @@ eu_raw_2018 <- read_csv(file.path(eu_project_dir, "data", "01-raw", "STECF", "20
 
 # Introduction 
 
-**To-Do (Sept 2023) - Obtain more recent labor cost data for Europe.**
-
-The EU Annual Economic report contains information for the entire EU fleet by vessel size class and all monetary values are in 2015 Euros. The values provided are totals across each flag-year-length class-gear type and will need to be converted into a per vessel average value.
+The annual economic reports on the EU fishing fleet contain useful information regarding the cost of labor that we can use to estimate labor wages. An older version of this report included information for the entire EU fleet by vessel size class and gear type. We want to convert these into into a per-vessel average. 
 
 # Clean Raw Data
 
