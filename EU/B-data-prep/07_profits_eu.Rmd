@@ -45,7 +45,6 @@ $P^*_{f,y} = R_{f,y} - TC_{f,y} + S_{f,y}$
 
 where $S_{f,y}$ represents subsidies for fishing flag $f$ in year $y$.
 
-
 For each version, we'll have a low and high end estimate because of the range calculated in fuel costs. 
 
 ```{r}
@@ -54,6 +53,8 @@ profits <- vessel_list %>%
          profit_high = rev_usd - total_cost_low,
          profit_subs_low = (rev_usd + bad_subs_usd) - total_cost_high,
          profit_subs_high = (rev_usd + bad_subs_usd) - total_cost_low)
+
+write_rds(profits, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_profits_vessel_year_2021usd.rds"))
 ```
 
 # Summarize

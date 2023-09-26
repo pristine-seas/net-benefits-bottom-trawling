@@ -1,5 +1,5 @@
 ---
-title: "Fuel Costs - Europe"
+title: "Fuel Costs and Emissions - Europe"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -16,7 +16,7 @@ editor_options:
 
 # Intro
 
-This script estimates fuel costs by vessel based on all activity by those vessels within our study area. 
+This script estimates fuel consumption, cost, and emissions associated with burning fuel by vessel based on all activity by those vessels within our study area. 
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific package
@@ -41,7 +41,7 @@ where $P$ is the engine power (in kilowatts), $SFC$ is the specific fuel consump
 
 To get total fuel cost, multiply the fuel consumption (in tons) by the global annual average price of fuel (USD / ton). Fuel costs are calculated for 2016-2018.    
 
-*Note (Sept 2023) - We're only calculating fuel costs for positions that fall within our study area. However, vessels in our sample may have fished or been active in other areas and the costs associated with those aren't included here. It's worth checking to make sure that this isn't inflating our estimate of costs somehow.*
+*Note (Sept 2023) - We're only calculating fuel consumption, costs, and emissions for positions that fall within our study area. However, vessels in our sample may have fished or been active in other areas and the costs associated with those aren't included here. It's worth checking to make sure that this isn't inflating our estimate of costs somehow.*
 
 ```{r sql-fuel-cost, eval=F}
 if(rerun_sql){
@@ -238,22 +238,6 @@ fuel_cost_na <- fuel_cost %>%
   dplyr::filter(is.na(total_fuel_cost_low) & is.na(total_fuel_cost_high)) 
 ```
 
-<!-- FIXED. Why do we have negative fuel costs for some years? We have 34 vessel-years with stupidly negative main fuel consumption rates, being caused by a negative design speed.  -->
-
-<!-- ```{r} -->
-<!-- neg_costs <- fuel_costs_filtered %>% -->
-<!--   dplyr::filter(total_fuel_cost_low < 0 | total_fuel_cost_high < 0) -->
-<!-- ``` -->
-<!-- ```{r} -->
-<!-- # Load vessel characteristics -->
-<!-- vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs.rds")) -->
-
-<!-- # Bad vessels  -->
-<!-- bad_vessel_years <- vessel_list %>% -->
-<!--   semi_join(neg_costs, by = c("ssvid", "year")) -->
-<!-- ``` -->
-<!-- Looks like all of these vessels have negative design speeds... Not sure why, but we need to correct this in the initial query.  -->
-
 ## Convert Costs to 2021 USD 
 
 Bring all fuel costs for each vessel-year to 2021 USD. Inflation rates are based on the CPI using the formula $CPI_{2021}~/~CPI_{initial}$ and all CPI values are annual averages from the [U.S. Bureau of Labor Statistics](https://www.bls.gov/cpi/data.htm). 
@@ -293,14 +277,47 @@ fuel_costs_filtered %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
 
+## Calculate CO2 emissions
+
+Next, we want to calculate carbon emissions from fuel consumption per vessel-year. CO2 emissions are calculated for both estimates of fuel consumption (low and high). Emissions are calculated as $F_c~*~EF$, where $F_c$ is the total fuel consumption (in tons) and $EF$ is the emissions factor. The emissions factor used is 3.17 tons of CO2 per ton of fuel consumed ([Corbett et al. 2009](https://www.sciencedirect.com/science/article/pii/S1361920909001072), [Greer et al. 2019](https://www.sciencedirect.com/science/article/pii/S0308597X1730893X#bib13)).
+
+```{r}
+# Emissions factor
+ef <- 3.17
+
+# Calculate emissions
+emissions <- fuel_costs_filtered %>% 
+  dplyr::mutate(co2_emissions_low = total_fuel_consumption_low * ef,
+                co2_emissions_high = total_fuel_consumption_high * ef)
+```
+
+## Value emitted carbon
+
+In order to put a cost on CO2 emissions, we need to do two steps:
+1. Convert tons of CO2 to tons of carbon, since that's what will be valued;
+2. Apply the social cost of carbon
+
+```{r}
+emissions_valued <- emissions %>%
+  mutate(c_emissions_low = co2_emissions_low*(1/3.67),
+         c_emissions_high = co2_emissions_high*(1/3.67),
+         c_value_low = c_emissions_low*51,
+         c_value_high = c_emissions_high*51,
+         c_value_low_infl = c_emissions_low*190,
+         c_value_high_infl = c_emissions_high*190)
+```
+
+## Apply corrections (if necessary)
+
 ```{r}
 # Correct
-fuel_costs_out <- fuel_costs_filtered %>%
-  dplyr::mutate_at(vars(contains("fuel_cost"), contains("fuel_consumption")), 
-                   ~ (.*corr_fac)) # Correction factor
+fuel_costs_out <- emissions_valued %>%
+  dplyr::mutate_at(
+    vars(contains("fuel_cost"), contains("fuel_consumption"), contains("emissions"), contains("c_value")), 
+    ~ (.*corr_fac)) # Correction factor
 
 # Save to project drive
-write_rds(fuel_costs_out, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_vessel_year_2021usd.rds"))
+write_rds(fuel_costs_out, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_emissions_vessel_year_2021usd.rds"))
 ```
 
 ```{r}
@@ -313,11 +330,27 @@ fuel_costs_out %>%
             fuel_cost_high_mil_eur = (sum(total_fuel_cost_high, na.rm = T)/1e6)*1.183)%>% 
   dplyr::mutate_if(is.numeric, round, 2)
 ```
+
+```{r}
+# Emissions from fuel by year 
+fuel_costs_out %>% 
+  group_by(year) %>% 
+  summarise(co2_low_mil_mt = sum(co2_emissions_low, na.rm = T)/1e6,
+            co2_high_mil_mt = sum(co2_emissions_high, na.rm = T)/1e6,
+            c_value_low_mil_usd = sum(c_value_low, na.rm = T)/1e6,
+            c_value_high_mil_usd = sum(c_value_high, na.rm = T)/1e6,
+            c_value_low_infl_mil_usd = sum(c_value_low_infl, na.rm = T)/1e6,
+            c_value_high_infl_mil_usd = sum(c_value_high_infl, na.rm = T)/1e6)%>% 
+  dplyr::mutate_if(is.numeric, round, 2)
+```
+
 # Summarize
 
 ```{r}
 vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs.rds")) 
 ```
+
+## Fuel costs
 
 ```{r}
 fuel_cost_range_plot <- fuel_costs_out %>% 
@@ -341,4 +374,82 @@ save_plots(fuel_cost_range_plot,
 
 fuel_cost_range_plot
 ```
+## Emissions from fuel
 
+```{r emissions-summary, message=F, warning=F}
+sum_by_flag <- fuel_costs_out %>% 
+  left_join(vessel_list %>% dplyr::select(ssvid, year, flag)) %>%
+  group_by(flag, year) %>% 
+  summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6) %>%
+  ungroup() %>%
+  complete(flag, year) 
+
+# Graph by flag and year
+emissions_plot_flag <- ggplot(sum_by_flag) + 
+  geom_point(aes(x=year, y=co2_emissions_high), color = 'red') + 
+  geom_line(aes(x=year, y=co2_emissions_high, id=flag), color = 'red') + 
+  geom_point(aes(x=year, y=co2_emissions_low), color = 'purple') + 
+  geom_line(aes(x=year, y=co2_emissions_low, id=flag), color = 'purple') + 
+  labs(x = "Year",
+       y = "CO2 Emissions (million mt)",
+       title = "Total CO2 emissions from fuel by flag state",
+       subtitle = "Red-high estimate, purple-low estimate") + 
+  facet_wrap(~flag, ncol = 3, scales = "free_y") + 
+  theme_basic_html()
+
+save_plots(emissions_plot_flag,
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_by_flag_year.png"),
+           width_in = 6,
+           height_in = 7)
+
+emissions_plot_flag
+```
+
+```{r}
+# Graph by flag and year - same again, but even scale
+emissions_plot_flag_ss <- ggplot(sum_by_flag) + 
+  geom_point(aes(x=year, y=co2_emissions_high), color = 'red') + 
+  geom_line(aes(x=year, y=co2_emissions_high, id=flag), color = 'red') + 
+  geom_point(aes(x=year, y=co2_emissions_low), color = 'purple') + 
+  geom_line(aes(x=year, y=co2_emissions_low, id=flag), color = 'purple') + 
+  labs(x = "Year",
+       y = "CO2 Emissions (million mt)",
+       title = "Total CO2 emissions from fuel by flag state",
+       subtitle = "Red-high estimate, purple-low estimate") + 
+  facet_wrap(~flag, ncol = 3) + 
+  theme_basic_html()
+
+save_plots(emissions_plot_flag_ss,
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_by_flag_year_same_scale.png"),
+           width_in = 6,
+           height_in = 7)
+
+emissions_plot_flag_ss
+```
+
+```{r}
+fuel_emission_value_range_plot <- fuel_costs_out %>% 
+  left_join(vessel_list %>% dplyr::select(ssvid, year, flag)) %>%
+  dplyr::filter(year == 2021) %>%
+  group_by(year, flag) %>% 
+  summarize_at(vars(contains("c_value")), ~sum(., na.rm = T)/1e6) %>%
+  gather(group, value, contains("c_value")) %>%
+  mutate(level = ifelse(grepl("low", group), "low", "high"),
+         social_cost = ifelse(grepl("infl", group), "high", "low")) %>%
+  dplyr::select(-group) %>%
+  spread(level, value) %>%
+  ggplot()+
+  geom_errorbar(aes(x = flag, ymin = low, ymax = high, color = social_cost))+
+  theme_basic_html()+
+  theme(axis.text.x = element_text(angle = 45))+
+  scale_y_continuous(labels = scales::comma)+
+  labs(x = "Flag state",
+       y = "Value of C emissions from fuel (million USD)")
+
+save_plots(fuel_emission_value_range_plot,
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "fuel_emissions_value_by_flag_2021.png"),
+           width_in = 6,
+           height_in = 4.5)
+
+fuel_emission_value_range_plot
+```
