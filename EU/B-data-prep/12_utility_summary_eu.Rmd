@@ -1,0 +1,250 @@
+---
+title: 'Utility Summary - Europe'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+library(scales)
+
+# Load helper script
+source(here::here("common.R"))
+
+# Load vessel list with all components (except sediment carbon)
+vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "profits", "gfw_protein_vessel_year_2021usd.rds"))
+
+# Load CO2 efflux data
+sed_emissions_fleet_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year.rds"))
+```
+
+# Summarize by fleet and year
+
+For the European analysis, we're going to use flag state to define fleets here.
+
+## Fleet characteristics
+
+We first need to define some average characteristics of each fleet that will be used to parameterize the projection model. 
+
+```{r}
+characteristics_fleet <- profits_vessel_year %>%
+  group_by(year, flag) %>%
+  summarize(n_vessels = n_distinct(ssvid),
+            avg_length_m = mean(length_m, na.rm = T),
+            avg_engine_kw = mean(engine_kw, na.rm = T),
+            tot_engine_kw = sum(engine_kw, na.rm = T),
+            avg_aux_engine_kw = mean(aux_engine_kw),
+            tot_aux_engine_kw = sum(aux_engine_kw),
+            avg_tonnage_gt = mean(tonnage_gt, na.rm = T),
+            tot_tonnage_gt = sum(tonnage_gt, na.rm = T),
+            avg_crew = mean(crew, na.rm = T),
+            tot_crew = sum(crew, na.rm = T),
+            avg_design_speed_knots = mean(design_speed_knots),
+            avg_main_sfc = mean(main_sfc),
+            avg_main_sfc_low = mean(main_sfc_low),
+            avg_aux_sfc = mean(aux_sfc),
+            avg_gear_width_m = mean(gear_width_m),
+            avg_p_depth_m = mean(p_depth_m),
+            tot_active_days = sum(active_days),
+            tot_active_hours = sum(active_hours),
+            tot_active_kwh = tot_active_hours*tot_engine_kw,
+            tot_fishing_days = sum(fishing_days),
+            tot_fishing_hours = sum(fishing_hours),
+            tot_fishing_kwh = sum(fishing_kwh),
+            fishing_frac_of_active_kwh = tot_fishing_kwh/tot_active_kwh,
+            tot_distance_fished_nm = sum(distance_fished_nm),
+            tot_swept_area_m2 = sum(swept_area_m2))
+```
+
+## Fishery profits
+
+```{r}
+profits_fleet <- profits_vessel_year %>%
+  group_by(year, company) %>%
+  summarize_at(vars(contains("catch"),
+                    contains("revenue"),
+                    contains("cost"),
+                    contains("profit")), ~ sum(., na.rm = T)) %>%
+  mutate(fuel_labor_frac_of_costs = ifelse(total_cost_usd_low > 0, (fuel_cost_usd_low + labor_cost_usd)/total_cost_usd_low, 0))
+```
+
+```{r}
+profits_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  mutate_at(vars(contains("revenue"),
+                 contains("cost"),
+                 contains("profit")), function(x) round(x/1e6, 1))
+```
+
+```{r}
+profits_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  group_by(year) %>%
+  summarize_if(is.numeric, sum) %>%
+  mutate_at(vars(contains("revenue"),
+                 contains("cost"),
+                 contains("profit")), function(x) round(x/1e6, 1))
+```
+## Direct employment
+
+```{r}
+employment_fleet <- profits_fleet %>%
+  dplyr::select(year, company, employment_usd = labor_cost_usd) 
+```
+
+## Protein
+
+```{r}
+protein_fleet <- protein_vessel_year %>%
+  group_by(year, company) %>%
+  summarize_at(vars(contains("protein"),
+                    contains("catch")), ~ sum(., na.rm = T)) %>%
+  rename(protein_value_usd_high = protein_value_usd_value_high)
+```
+
+```{r}
+protein_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
+```
+
+```{r}
+protein_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  group_by(year) %>%
+  summarize_at(vars(contains("protein"),
+                    contains("catch")), ~ sum(., na.rm = T)) %>%
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
+```
+
+## Carbon Emissions (fuel)
+
+```{r}
+emissions_value_fleet <- fuel_emissions_vessel_year %>%
+  group_by(year, company) %>%
+  summarize_at(vars(contains("value")), ~ sum(., na.rm = T))
+```
+
+```{r}
+emissions_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  mutate_if(is.numeric, function(x) round(x/1e6, 2))
+```
+
+```{r}
+emissions_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  group_by(year) %>%
+  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 2))
+```
+
+## Carbon Emissions (sediment)
+
+```{r}
+sediment_emissions_value_fleet <- sediment_emissions_fleet_year %>%
+  rename(company = fleet) %>%
+  group_by(year, company) %>%
+  summarize_at(vars(contains("value"),
+                    "carbon",
+                    contains("area")), ~ sum(., na.rm = T)) %>%
+  rename(sed_c_value_usd_low = c_value_usd_low) %>%
+  rename(sed_c_value_usd_high = c_value_usd_high)
+
+# We also need to add a couple of averages in here that we want exported to the model
+sediment_avgs <- sediment_emissions_fleet_year %>%
+  rename(company = fleet) %>%
+  group_by(year, company) %>%
+  summarize_at(vars("avg_depletion_factor", 
+                    "avg_p_labile",
+                    "avg_k_decay"), ~ mean(., na.rm = T))
+
+# Rejoin
+sediment_emissions_value_fleet <- sediment_emissions_value_fleet %>%
+  left_join(sediment_avgs, by = c("year", "company"))
+```
+
+```{r}
+sediment_emissions_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
+```
+
+```{r}
+sediment_emissions_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  group_by(year) %>%
+  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1))
+```
+
+## Discards
+
+```{r}
+discards_value_fleet_raw <- discards_vessel_year %>%
+  group_by(year, company) %>%
+  summarize_at(vars(contains("discard")), ~ sum(., na.rm = T)) %>%
+  dplyr::filter(year != 2021)
+
+# Fix 2021 
+discards_value_fleet <- discards_value_fleet_raw %>%
+  dplyr::filter(year == 2020) %>%
+  mutate(year = 2021) %>%
+  bind_rows(discards_value_fleet_raw)
+```
+
+```{r}
+discards_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  mutate_at(vars(contains("value")), function(x) round(x/1e6, 2))
+```
+
+```{r}
+discards_value_fleet %>%
+  dplyr::filter(year == 2017) %>%
+  group_by(year) %>%
+  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 2))
+```
+
+## Totals
+
+```{r}
+fleet_out <- characteristics_fleet %>%
+  left_join(profits_fleet, by = c("year", "company")) %>%
+  left_join(employment_fleet, by = c("year", "company")) %>%
+  left_join(protein_fleet, by = c("year", "company")) %>%
+  left_join(emissions_value_fleet, by = c("year", "company")) %>%
+  left_join(sediment_emissions_value_fleet, by = c("year", "company")) %>%
+  left_join(discards_value_fleet, by = c("year", "company")) %>%
+  mutate(industry_utility_low = revenue_usd_low - total_cost_usd_high,
+         industry_utility_high = revenue_usd_high - total_cost_usd_low,
+         society_utility_low = (employment_usd + protein_value_usd_low) - (c_value_usd_high + sed_c_value_usd_high + discard_value_usd),
+         society_utility_high = (employment_usd + protein_value_usd_high) - (c_value_usd_low + sed_c_value_usd_low + discard_value_usd)) %>%
+  mutate(net_utility_low = industry_utility_low + society_utility_low,
+         net_utility_high = industry_utility_high + society_utility_high)
+
+# And save for input into the projection model
+write_rds(fleet_out, file.path(gabon_project_dir, "data", "02-processed", "utility", "all_utility_by_fleet_year.rds"))
+```
+
+```{r}
+fleet_out %>%
+  dplyr::filter(year == 2017) %>%
+  dplyr::select(year, company, contains("utility")) %>%
+  mutate_if(is.numeric, function(x) round(x/1e6, 1))
+```
+```{r}
+fleet_out %>%
+  dplyr::filter(year == 2017) %>%
+  dplyr::select(year, company, contains("utility")) %>%
+  group_by(year) %>%
+  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1))
+```

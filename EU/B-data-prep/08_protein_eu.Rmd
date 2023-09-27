@@ -1,0 +1,127 @@
+---
+title: 'Calculate protein value - Europe'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+library(scales)
+
+# Load helper script
+source(here::here("common.R"))
+
+# Load vessel list with protein
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_profits_vessel_year_2021usd.rds"))
+
+# Load fraction of landings for human consumption from Eurostat
+eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "eu_fraction_human_consumption.csv")) %>%
+  mutate(flag = countrycode(flag_state, "country.name", "iso3c")) %>%
+  dplyr::select(-flag_state) %>%
+  rename(eu_frac_hc = frac_local)
+```
+
+# Estimate catches for consumption
+
+We have the estimated fraction of total trawl catch going toward human consumption for each flag-year from SAU, but we are also able to estimate these values by flag state from the official Eurostat data. However, the fractions from the Eurostat data are not trawl-specific. Nonetheless, let's see how the two sources compare before we estimate vessel-level catches going toward direct consumption. 
+
+```{r}
+sau_frac_hc <- vessel_list %>%
+  distinct(year, flag, frac_hc) %>%
+  group_by(flag) %>%
+  summarize(frac_hc = mean(frac_hc))
+```
+
+```{r}
+compare_frac_plot <- sau_frac_hc %>%
+  left_join(eu_frac_hc, by = "flag") %>%
+  ggplot()+
+  geom_segment(aes(x = flag, xend = flag, y = eu_frac_hc, yend = frac_hc), color = "grey")+
+  geom_point(aes(x = flag, y = frac_hc), color = "midnightblue", size = 2)+
+  geom_point(aes(x = flag, y = eu_frac_hc), color = "purple", size = 1.5)+
+  theme_basic_html()+
+  labs(x = "Flag state", y = "Fraction of landings for direct human consumption")+
+  theme(axis.text.x = element_text(angle = 45))
+
+save_plots(compare_frac_plot, file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "sau_vs_eurostat_fraction_human_consumption.png"),
+           width_in = 6,
+           height_in = 4)
+
+compare_frac_plot
+```
+
+The fractions estimated from the SAU data are higher for most flag states, but we're going to stick with these because they're trawl-specific. I suspect the lower fractions estimated from the Eurostat data for many flag states (not trawl specific) are in part a result of those states having midwater/purse seine fisheries for baitfish. 
+
+```{r}
+catch_for_consumption <- vessel_list %>%
+  mutate(catch_hc_mt = catch_mt*frac_hc)
+```
+
+```{r}
+# By flag
+catch_for_consumption %>% 
+  dplyr::filter(year == 2021) %>%
+  group_by(flag) %>% 
+  summarise_at(vars(contains("catch")), ~sum(., na.rm = T))
+```
+
+# Apply protein content and value
+
+**To-Do (Sept 2023) - Need to incorporate better data here, potentially at the year and/or species level.**
+
+The average protein content of a few select species is as follows:
+- Shrimp: 22g protein/100g or 0.22g protein/g fish
+- Catfish: 19g protein/100g or 0.19g protein/g fish
+- Cod: 18g protein/100g or 0.18g protein/g fish
+- Haddock: 16.7g protein/100g or 0.167g protein/g fish
+
+Let's use an average of 18g protein/100g of catch. 
+
+We can also estimate the price of a gram of protein from a readily available food source in the country. Let's use chicken - 1lb of chicken filets costs an average of $4-7 in the EU. Chicken breast has 31 g of protein per 100 g or 0.31 g/g. 1 lb is equal to 453.6 grams, so our cost per gram of protein for chicken is equal to \$4-7/453.6. 
+
+```{r}
+protein_value <- catch_for_consumption %>%
+  mutate(value_protein_low = catch_hc_mt*(0.18*1e6)*((4/453.6)),
+         value_protein_high = catch_hc_mt*(0.18*1e6)*((7/453.6)))
+
+write_rds(protein_value, file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd.rds"))
+```
+
+# Summarize
+
+```{r}
+protein_value %>% 
+  group_by(year) %>%
+  summarise_at(vars(contains("protein")), ~sum(., na.rm = T)/1e6)
+```
+```{r}
+protein_value_plot <- protein_value %>% 
+  dplyr::filter(year == 2021) %>%
+  group_by(year, flag) %>% 
+  summarise_at(vars(contains("protein")), ~sum(., na.rm = T)/1e6) %>%
+  ggplot()+
+  geom_errorbar(aes(x = flag, ymin = value_protein_low, ymax = value_protein_high), stat = "identity", color = "midnightblue")+
+  theme_basic_html()+
+  theme(axis.text.x = element_text(angle = 45))+
+  scale_y_continuous(labels = scales::comma)+
+  labs(x = "Flag state",
+       y = "Protein value (million USD)")
+
+save_plots(protein_value_plot,
+           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "protein_value_by_flag_2021.png"),
+           width_in = 6,
+           height_in = 4)
+
+protein_value_plot
+```
+
