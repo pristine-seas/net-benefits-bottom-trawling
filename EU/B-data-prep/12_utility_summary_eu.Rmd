@@ -22,33 +22,42 @@ library(scales)
 source(here::here("common.R"))
 
 # Load vessel list with all components (except sediment carbon)
-vessel_list <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "profits", "gfw_protein_vessel_year_2021usd.rds"))
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd.rds"))
 
-# Load CO2 efflux data
-sed_emissions_fleet_year <- read_rds(file.path(gabon_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year.rds"))
+# Load CO2 efflux data (fleet-level)
+sed_emissions_fleet_year <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year.rds"))
+
+sed_emissions_fleet_year_keep <- sed_emissions_fleet_year %>%
+  dplyr::select(year, flag = fleet, carbon, avg_depletion_factor, avg_p_labile, avg_k_decay, area_km2, area_km3, sed_c_emissions = c_emissions_mt, sed_c_value_low = c_value_usd_low, sed_c_value_high = c_value_usd_high)
+
+# Load CO2 efflux data (aggregate)
+sed_emissions_year <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_aggregate_by_year.rds"))
+
+sed_emissions_year_keep <- sed_emissions_year %>%
+  dplyr::select(year, flag = fleet, carbon, avg_depletion_factor, avg_p_labile, avg_k_decay, area_km2, area_km3, sed_c_emissions = c_emissions_mt, sed_c_value_low = c_value_usd_low, sed_c_value_high = c_value_usd_high)
 ```
 
-# Summarize by fleet and year
+# Summarize by year and fleet
 
-For the European analysis, we're going to use flag state to define fleets here.
+For the European analysis, we're going to look at two versions: 1) aggregate fleet, 2) fleets defined by flag state. Let's create two outputs that can be used as model inputs with these groupings. 
 
 ## Fleet characteristics
 
-We first need to define some average characteristics of each fleet that will be used to parameterize the projection model. 
+We first need to define some average characteristics of each fleet that will be used to parameterize the projection model. We're going to do this separately at the year versus fleet-year level because some of these are means, and this will eliminate us having to take the mean of means later.
 
 ```{r}
-characteristics_fleet <- profits_vessel_year %>%
-  group_by(year, flag) %>%
+characteristics_agg <- vessel_list %>%
+  left_join(sed_emissions_year_keep, by = c("year")) %>%
+  group_by(year) %>%
   summarize(n_vessels = n_distinct(ssvid),
             avg_length_m = mean(length_m, na.rm = T),
-            avg_engine_kw = mean(engine_kw, na.rm = T),
-            tot_engine_kw = sum(engine_kw, na.rm = T),
-            avg_aux_engine_kw = mean(aux_engine_kw),
-            tot_aux_engine_kw = sum(aux_engine_kw),
+            avg_engine_power_kw = mean(engine_power_kw, na.rm = T),
+            tot_engine_power_kw = sum(engine_power_kw, na.rm = T),
+            avg_aux_engine_power_kw = mean(aux_engine_power_kw),
+            tot_aux_engine_power_kw = sum(aux_engine_power_kw),
             avg_tonnage_gt = mean(tonnage_gt, na.rm = T),
             tot_tonnage_gt = sum(tonnage_gt, na.rm = T),
-            avg_crew = mean(crew, na.rm = T),
-            tot_crew = sum(crew, na.rm = T),
+            avg_crew = mean(crew_size, na.rm = T),
             avg_design_speed_knots = mean(design_speed_knots),
             avg_main_sfc = mean(main_sfc),
             avg_main_sfc_low = mean(main_sfc_low),
@@ -57,194 +66,482 @@ characteristics_fleet <- profits_vessel_year %>%
             avg_p_depth_m = mean(p_depth_m),
             tot_active_days = sum(active_days),
             tot_active_hours = sum(active_hours),
-            tot_active_kwh = tot_active_hours*tot_engine_kw,
+            tot_active_kwh = tot_active_hours*tot_engine_power_kw,
             tot_fishing_days = sum(fishing_days),
             tot_fishing_hours = sum(fishing_hours),
             tot_fishing_kwh = sum(fishing_kwh),
             fishing_frac_of_active_kwh = tot_fishing_kwh/tot_active_kwh,
             tot_distance_fished_nm = sum(distance_fished_nm),
-            tot_swept_area_m2 = sum(swept_area_m2))
-```
-
-## Fishery profits
-
-```{r}
-profits_fleet <- profits_vessel_year %>%
-  group_by(year, company) %>%
-  summarize_at(vars(contains("catch"),
-                    contains("revenue"),
-                    contains("cost"),
-                    contains("profit")), ~ sum(., na.rm = T)) %>%
-  mutate(fuel_labor_frac_of_costs = ifelse(total_cost_usd_low > 0, (fuel_cost_usd_low + labor_cost_usd)/total_cost_usd_low, 0))
+            tot_swept_area_m2 = sum(swept_area_m2),
+            tot_carbon = sum(carbon),
+            avg_depletion_factor = mean(avg_depletion_factor),
+            avg_p_labile = mean(avg_p_labile),
+            avg_k_decay = mean(avg_k_decay),
+            area_km2 = sum(area_km2),
+            area_km3 = sum(area_km3))
 ```
 
 ```{r}
-profits_fleet %>%
-  dplyr::filter(year == 2017) %>%
-  mutate_at(vars(contains("revenue"),
-                 contains("cost"),
-                 contains("profit")), function(x) round(x/1e6, 1))
+characteristics_fleet <- vessel_list %>%
+  left_join(sed_emissions_fleet_year_keep, by = c("year", "flag")) %>%
+  group_by(year, flag) %>%
+  summarize(n_vessels = n_distinct(ssvid),
+            avg_length_m = mean(length_m, na.rm = T),
+            avg_engine_power_kw = mean(engine_power_kw, na.rm = T),
+            tot_engine_power_kw = sum(engine_power_kw, na.rm = T),
+            avg_aux_engine_power_kw = mean(aux_engine_power_kw),
+            tot_aux_engine_power_kw = sum(aux_engine_power_kw),
+            avg_tonnage_gt = mean(tonnage_gt, na.rm = T),
+            tot_tonnage_gt = sum(tonnage_gt, na.rm = T),
+            avg_crew = mean(crew_size, na.rm = T),
+            avg_design_speed_knots = mean(design_speed_knots),
+            avg_main_sfc = mean(main_sfc),
+            avg_main_sfc_low = mean(main_sfc_low),
+            avg_aux_sfc = mean(aux_sfc),
+            avg_gear_width_m = mean(gear_width_m),
+            avg_p_depth_m = mean(p_depth_m),
+            tot_active_days = sum(active_days),
+            tot_active_hours = sum(active_hours),
+            tot_active_kwh = tot_active_hours*tot_engine_power_kw,
+            tot_fishing_days = sum(fishing_days),
+            tot_fishing_hours = sum(fishing_hours),
+            tot_fishing_kwh = sum(fishing_kwh),
+            fishing_frac_of_active_kwh = tot_fishing_kwh/tot_active_kwh,
+            tot_distance_fished_nm = sum(distance_fished_nm),
+            tot_swept_area_m2 = sum(swept_area_m2),
+            tot_carbon = sum(carbon),
+            avg_depletion_factor = mean(avg_depletion_factor),
+            avg_p_labile = mean(avg_p_labile),
+            avg_k_decay = mean(avg_k_decay),
+            area_km2 = sum(area_km2),
+            area_km3 = sum(area_km3))
 ```
 
+## Fishing industry benefits
+
+Next, let's extract the components going into fishery profits and summarize these. Since these are all sums, we don't need to do this separately by year versus by fleet-year. 
+
 ```{r}
-profits_fleet %>%
-  dplyr::filter(year == 2017) %>%
+# Define variables relevant to this portion
+fi_values_keep <- c("rev_usd", "bad_subs_usd", "total_fuel_cost_low", "total_fuel_cost_high", "total_labor_cost", "total_cost_low", "total_cost_high", "profit_low", "profit_high", "profit_subs_low", "profit_subs_high", "other_cost_low", "other_cost_high")
+fi_metrics_keep <- c("fishing_days", "fishing_kwh", "catch_mt", "crew_size", "fte_crew")
+
+# Summarize industry benefits at the fleet-year level
+industry_benefits_fleet <- vessel_list %>%
+  group_by(year, flag) %>%
+  summarize_at(vars(any_of(c(fi_values_keep, fi_metrics_keep))), ~ sum(., na.rm = T)) %>%
+  ungroup() %>%
+  mutate(other_cost_low = total_cost_low - (total_fuel_cost_high + total_labor_cost),
+         other_cost_high = total_cost_high - (total_fuel_cost_low + total_labor_cost))
+
+# Summarize industry benefits at the fleet-year level
+industry_benefits_year <- vessel_list %>%
   group_by(year) %>%
-  summarize_if(is.numeric, sum) %>%
-  mutate_at(vars(contains("revenue"),
-                 contains("cost"),
-                 contains("profit")), function(x) round(x/1e6, 1))
-```
-## Direct employment
-
-```{r}
-employment_fleet <- profits_fleet %>%
-  dplyr::select(year, company, employment_usd = labor_cost_usd) 
+  summarize_at(vars(any_of(c(fi_values_keep, fi_metrics_keep))), ~ sum(., na.rm = T)) %>%
+  ungroup() %>%
+  mutate(other_cost_low = total_cost_low - (total_fuel_cost_high + total_labor_cost),
+         other_cost_high = total_cost_high - (total_fuel_cost_low + total_labor_cost))
 ```
 
-## Protein
+Quick summary tables at the flag state level for 2021...
 
 ```{r}
-protein_fleet <- protein_vessel_year %>%
-  group_by(year, company) %>%
-  summarize_at(vars(contains("protein"),
-                    contains("catch")), ~ sum(., na.rm = T)) %>%
-  rename(protein_value_usd_high = protein_value_usd_value_high)
+# Summarize monetary values
+industry_benefits_fleet %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, flag, any_of(fi_values_keep)) %>%
+  mutate_at(vars(any_of(fi_values_keep)), ~round(./1e6, 2))
 ```
 
 ```{r}
-protein_fleet %>%
-  dplyr::filter(year == 2017) %>%
-  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
+# Summarize non-monetary values
+industry_benefits_fleet %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, flag, any_of(fi_metrics_keep)) %>%
+  mutate_at(vars(any_of(fi_metrics_keep)), ~round(., 0))
+```
+
+And then some by year... 
+
+```{r}
+# Summarize monetary values
+industry_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, any_of(fi_values_keep)) %>%
+  mutate_at(vars(any_of(fi_values_keep)), ~round(./1e6, 2))
 ```
 
 ```{r}
-protein_fleet %>%
-  dplyr::filter(year == 2017) %>%
+# Summarize non-monetary values
+industry_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, any_of(fi_metrics_keep)) %>%
+  mutate_at(vars(any_of(fi_metrics_keep)), ~round(., 0))
+```
+
+## Local society benefits
+
+Next up we have benefits accruing to local society (Europe). Again, these are all sums, so we don't need to do this separately for year versus fleet-year. 
+
+```{r}
+# Define variables relevant to this portion
+ls_values_keep <- c("tot_subs_usd", "total_labor_cost", "discards_value_usd", "value_protein_low", "value_protein_high", "employment_value")
+ls_metrics_keep <- c("crew_size", "fte_crew", "discards_mt", "catch_hc_mt")
+
+# Summarize local society benefits at the fleet-year level
+local_society_benefits_fleet <- vessel_list %>%
+  group_by(year, flag) %>%
+  summarize_at(vars(any_of(c(ls_values_keep, ls_metrics_keep))), ~ sum(., na.rm = T)) %>%
+  ungroup() %>%
+  rename(employment_value = total_labor_cost)
+
+# Summarize local society benefits at the year level
+local_society_benefits_year <- vessel_list %>%
   group_by(year) %>%
-  summarize_at(vars(contains("protein"),
-                    contains("catch")), ~ sum(., na.rm = T)) %>%
-  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
+  summarize_at(vars(any_of(c(ls_values_keep, ls_metrics_keep))), ~ sum(., na.rm = T)) %>%
+  ungroup() %>%
+  rename(employment_value = total_labor_cost)
 ```
 
-## Carbon Emissions (fuel)
+Quick summary tables at the flag state level for 2021...
 
 ```{r}
-emissions_value_fleet <- fuel_emissions_vessel_year %>%
-  group_by(year, company) %>%
-  summarize_at(vars(contains("value")), ~ sum(., na.rm = T))
-```
-
-```{r}
-emissions_value_fleet %>%
-  dplyr::filter(year == 2017) %>%
-  mutate_if(is.numeric, function(x) round(x/1e6, 2))
+# Summarize monetary values
+local_society_benefits_fleet %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, flag, any_of(ls_values_keep)) %>%
+  mutate_at(vars(any_of(ls_values_keep)), ~round(./1e6, 2))
 ```
 
 ```{r}
-emissions_value_fleet %>%
-  dplyr::filter(year == 2017) %>%
+# Summarize non-monetary values
+local_society_benefits_fleet %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, flag, any_of(ls_metrics_keep)) %>%
+  mutate_at(vars(any_of(ls_metrics_keep)), ~round(., 0))
+```
+
+And then some by year... 
+
+```{r}
+# Summarize monetary values
+local_society_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, any_of(ls_values_keep)) %>%
+  mutate_at(vars(any_of(ls_values_keep)), ~round(./1e6, 2))
+```
+
+```{r}
+# Summarize non-monetary values
+local_society_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, any_of(ls_metrics_keep)) %>%
+  mutate_at(vars(any_of(ls_metrics_keep)), ~round(., 0))
+```
+
+## Global society benefits
+
+And finally, our benefits accruing to society globally. 
+
+```{r}
+# Define variables relevant to this portion
+gs_values_keep <- c("c_value_low", "c_value_high", "c_value_low_infl", "c_value_high_infl", "sed_c_value_low", "sed_c_value_high")
+gs_metrics_keep <- c("total_fuel_consumption_low", "total_fuel_consumption_high", "c_emissions_low", "c_emissions_high", "sed_c_emissions")
+
+# Summarize industry benefits at the fleet-year level
+global_society_benefits_fleet <- vessel_list %>%
+  group_by(year, flag) %>%
+  summarize_at(vars(any_of(c(gs_values_keep, gs_metrics_keep))), ~ sum(., na.rm = T)) %>%
+  ungroup() %>%
+  left_join(sed_emissions_fleet_year_keep %>% dplyr::select(year, flag, any_of(c(gs_values_keep, gs_metrics_keep))), by = c("year", "flag"))
+
+# Summarize industry benefits at the year level
+global_society_benefits_year <- vessel_list %>%
   group_by(year) %>%
-  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 2))
+  summarize_at(vars(any_of(c(gs_values_keep, gs_metrics_keep))), ~ sum(., na.rm = T)) %>%
+  ungroup() %>%
+  left_join(sed_emissions_year_keep %>% dplyr::select(year, any_of(c(gs_values_keep, gs_metrics_keep))), by = c("year"))
 ```
 
-## Carbon Emissions (sediment)
+Quick summary tables at the flag state level for 2021...
 
 ```{r}
-sediment_emissions_value_fleet <- sediment_emissions_fleet_year %>%
-  rename(company = fleet) %>%
-  group_by(year, company) %>%
-  summarize_at(vars(contains("value"),
-                    "carbon",
-                    contains("area")), ~ sum(., na.rm = T)) %>%
-  rename(sed_c_value_usd_low = c_value_usd_low) %>%
-  rename(sed_c_value_usd_high = c_value_usd_high)
-
-# We also need to add a couple of averages in here that we want exported to the model
-sediment_avgs <- sediment_emissions_fleet_year %>%
-  rename(company = fleet) %>%
-  group_by(year, company) %>%
-  summarize_at(vars("avg_depletion_factor", 
-                    "avg_p_labile",
-                    "avg_k_decay"), ~ mean(., na.rm = T))
-
-# Rejoin
-sediment_emissions_value_fleet <- sediment_emissions_value_fleet %>%
-  left_join(sediment_avgs, by = c("year", "company"))
+# Monetary values
+global_society_benefits_fleet %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, flag, any_of(gs_values_keep)) %>%
+  mutate_at(vars(any_of(gs_values_keep)), ~round(./1e6, 2))
 ```
 
 ```{r}
-sediment_emissions_value_fleet %>%
-  dplyr::filter(year == 2017) %>%
-  mutate_at(vars(contains("value")), function(x) round(x/1e6, 1))
+# Non-monetary values
+global_society_benefits_fleet %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, flag, any_of(gs_metrics_keep)) %>%
+  mutate_at(vars(any_of(gs_metrics_keep)), ~round(., 0))
+```
+
+And then some by year... 
+
+```{r}
+# Monetary values
+global_society_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, any_of(gs_values_keep)) %>%
+  mutate_at(vars(any_of(gs_values_keep)), ~round(./1e6, 2))
 ```
 
 ```{r}
-sediment_emissions_value_fleet %>%
-  dplyr::filter(year == 2017) %>%
+# Non-monetary values
+global_society_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, any_of(gs_metrics_keep)) %>%
+  mutate_at(vars(any_of(gs_metrics_keep)), ~round(., 0))
+```
+
+## Aggregate
+
+Now, let's aggregate all of the components we might need to feed into our model. First, let's do this at the year level
+
+```{r}
+all_benefits_year <- characteristics_agg %>%
+  left_join(industry_benefits_year, by = "year") %>%
+  left_join(local_society_benefits_year %>% dplyr::select(-crew_size, -fte_crew), by = "year") %>%
+  left_join(global_society_benefits_year, by = "year") %>%
+  mutate(industry_utility_low = profit_subs_low,
+         industry_utility_high = profit_subs_high,
+         local_utility_low = (employment_value + value_protein_low) - (discards_value_usd + tot_subs_usd),
+         local_utility_high = (employment_value + value_protein_high) - (discards_value_usd + tot_subs_usd),
+         global_utility_low = c_value_low + sed_c_value_low,
+         global_utility_high = c_value_high_infl + sed_c_value_high) %>%
+  mutate(net_utility_low = (profit_subs_low + employment_value + value_protein_low) - (discards_value_usd + tot_subs_usd + c_value_high_infl + sed_c_value_high),
+         net_utility_high = (profit_subs_high + employment_value + value_protein_high) - (discards_value_usd + tot_subs_usd + c_value_low + sed_c_value_low))
+```
+
+```{r}
+all_benefits_fleet <- characteristics_fleet %>%
+  left_join(industry_benefits_fleet, by = c("year", "flag")) %>%
+  left_join(local_society_benefits_fleet %>% dplyr::select(-crew_size, -fte_crew), by = c("year", "flag")) %>%
+  left_join(global_society_benefits_fleet, by = c("year", "flag")) %>%
+  mutate(industry_utility_low = profit_subs_low,
+          industry_utility_high = profit_subs_high,
+          local_utility_low = (employment_value + value_protein_low) - (discards_value_usd + tot_subs_usd),
+          local_utility_high = (employment_value + value_protein_high) - (discards_value_usd + tot_subs_usd),
+          global_utility_low = c_value_low + sed_c_value_low,
+          global_utility_high = c_value_high_infl + sed_c_value_high) %>%
+  mutate(net_utility_low = (profit_subs_low + employment_value + value_protein_low) - (discards_value_usd + tot_subs_usd + c_value_high_infl + sed_c_value_high),
+         net_utility_high = (profit_subs_high + employment_value + value_protein_high) - (discards_value_usd + tot_subs_usd + c_value_low + sed_c_value_low))
+```
+
+Total summaries just to check. Again, very close, we're off every so slightly because of the C calculation. 
+
+```{r}
+all_benefits_fleet %>%
   group_by(year) %>%
-  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1))
-```
-
-## Discards
-
-```{r}
-discards_value_fleet_raw <- discards_vessel_year %>%
-  group_by(year, company) %>%
-  summarize_at(vars(contains("discard")), ~ sum(., na.rm = T)) %>%
-  dplyr::filter(year != 2021)
-
-# Fix 2021 
-discards_value_fleet <- discards_value_fleet_raw %>%
-  dplyr::filter(year == 2020) %>%
-  mutate(year = 2021) %>%
-  bind_rows(discards_value_fleet_raw)
+  summarize_at(vars(contains("utility")), ~sum(., na.rm = T)/1e6)
 ```
 
 ```{r}
-discards_value_fleet %>%
-  dplyr::filter(year == 2017) %>%
-  mutate_at(vars(contains("value")), function(x) round(x/1e6, 2))
-```
-
-```{r}
-discards_value_fleet %>%
-  dplyr::filter(year == 2017) %>%
+all_benefits_year %>%
   group_by(year) %>%
-  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 2))
+  summarize_at(vars(contains("utility")), ~sum(., na.rm = T)/1e6)
 ```
 
-## Totals
+## Output
+
+We need to output the final utility summary files that will become the inputs for our projection model.
 
 ```{r}
-fleet_out <- characteristics_fleet %>%
-  left_join(profits_fleet, by = c("year", "company")) %>%
-  left_join(employment_fleet, by = c("year", "company")) %>%
-  left_join(protein_fleet, by = c("year", "company")) %>%
-  left_join(emissions_value_fleet, by = c("year", "company")) %>%
-  left_join(sediment_emissions_value_fleet, by = c("year", "company")) %>%
-  left_join(discards_value_fleet, by = c("year", "company")) %>%
-  mutate(industry_utility_low = revenue_usd_low - total_cost_usd_high,
-         industry_utility_high = revenue_usd_high - total_cost_usd_low,
-         society_utility_low = (employment_usd + protein_value_usd_low) - (c_value_usd_high + sed_c_value_usd_high + discard_value_usd),
-         society_utility_high = (employment_usd + protein_value_usd_high) - (c_value_usd_low + sed_c_value_usd_low + discard_value_usd)) %>%
-  mutate(net_utility_low = industry_utility_low + society_utility_low,
-         net_utility_high = industry_utility_high + society_utility_high)
-
 # And save for input into the projection model
-write_rds(fleet_out, file.path(gabon_project_dir, "data", "02-processed", "utility", "all_utility_by_fleet_year.rds"))
+write_rds(all_benefits_year, file.path(eu_project_dir, "data", "02-processed", "utility", "all_utility_by_year.rds"))
+write_rds(all_benefits_fleet, file.path(eu_project_dir, "data", "02-processed", "utility", "all_utility_by_fleet_year.rds"))
+```
+
+## Plots
+
+In order to make our main results plots, we first need to do some wrangling of the data. Let's do that here. For now, let's do all of this using the fleet-year level data. 
+
+```{r}
+plot_variables_keep <- c("rev_usd", "bad_subs_usd", "total_fuel_cost_low", "total_fuel_cost_high", "total_labor_cost", "other_cost_low", "other_cost_high", "tot_subs_usd", "discards_value_usd", "value_protein_low", "value_protein_high", "employment_value", "c_value_low", "c_value_high_infl", "sed_c_value_low", "sed_c_value_high")
+
+fleet_plot_dat <-  all_benefits_fleet %>%
+  dplyr::select(year, flag, any_of(plot_variables_keep)) %>%
+  gather(variable, value, -c(year, flag)) %>%
+  mutate(category = case_when(variable %in% c(fi_values_keep)  ~ "Fishing industry",
+                              variable %in% c(ls_values_keep) ~ "Society (local)",
+                              variable %in% gs_values_keep ~ "Society (global)"),
+         
+         level = case_when(grepl("low", variable) ~ "low",
+                           grepl("high", variable) ~ "high",
+                           T ~ "median"),
+         
+         variable_clean = case_when(variable == "rev_usd" ~ "Revenues",
+                                    variable == "bad_subs_usd" ~ "Operating subsidies",
+                                    grepl("fuel_cost", variable) ~ "Fuel costs",
+                                    variable == "total_labor_cost" ~ "Labor costs",
+                                    grepl("other_cost", variable) ~ "Other costs",
+                                    variable == "tot_subs_usd" ~ "All subsidies",
+                                    variable == "employment_value" ~ "Employment",
+                                    variable == "discards_value_usd" ~ "Discards",
+                                    grepl("protein", variable) ~ "Protein",
+                                    grepl("sed", variable) ~ "C emissions (sediment)",
+                                    grepl("c_value", variable) ~ "C emissions (fuel)")) %>%
+  dplyr::select(-variable) %>%
+  pivot_wider(names_from = level, values_from = value, values_fn = mean)
+```
+
+Let's start by plotting this across the entire fishery by year... 
+
+```{r}
+variable_levels <- c("Revenues", "Operating subsidies", "Fuel costs", "Labor costs", "Other costs", "Protein", "Employment", "Discards", "All subsidies", "C emissions (fuel)", "C emissions (sediment)")
+
+category_levels <- c("Fishing industry", "Society (local)", "Society (global)")
+
+year_plot_dat <- fleet_plot_dat %>%
+  group_by(year, category, variable_clean) %>%
+  summarize_at(vars(c("median", "low", "high")), ~sum(., na.rm = T)/1e9) %>%
+  mutate_at(vars(c("median", "low", "high")), ~ifelse(variable_clean %in% variable_levels[c(3:5, 8:11)], .*-1, .))
 ```
 
 ```{r}
-fleet_out %>%
-  dplyr::filter(year == 2017) %>%
-  dplyr::select(year, company, contains("utility")) %>%
-  mutate_if(is.numeric, function(x) round(x/1e6, 1))
+all_benefits_year_plot <- year_plot_dat %>%
+  dplyr::filter(year == 2021) %>%
+  mutate(label = case_when(median != 0 ~ as.character(round(median, 1)),
+                           low < high ~ paste0(round(low, 1), " to ", round(high, 1)),
+                           T ~ paste0(round(high, 1), " to ", round(low, 1))),
+         median = ifelse(median == 0, low, median),
+         low = ifelse(low == 0, median, low),
+         high = ifelse(high == 0, median, high),
+         label_pos = case_when(variable_clean %in% variable_levels[c(10:11)] ~ high-2,
+                               variable_clean %in% variable_levels[c(2)] ~ high+1.5,
+                               variable_clean %in% variable_levels[c(3:5,9)] ~ high-1.5,
+                               variable_clean %in% variable_levels[c(1,6:7)] ~ high+1,
+                               variable_clean %in% variable_levels[c(8)] ~ high-1),
+         category = factor(category, levels = category_levels, ordered = T),
+         variable_clean = factor(variable_clean, levels = variable_levels, 
+                                 labels = str_replace_all(variable_levels, " ", "\n"), ordered = T),
+         full_label = paste0(variable_clean, "\n", label)) %>%
+  ggplot()+
+  geom_bar(aes(x = variable_clean, y = median, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
+  geom_errorbar(aes(x = variable_clean, ymin = low, ymax = high, color = category), size = 1, alpha = 1)+
+  geom_text(aes(x = variable_clean, y = label_pos, label = full_label), size = 2)+
+  geom_hline(yintercept = 0, size = 0.75)+
+  theme_basic_html()+
+  scale_y_continuous(limits = c(-12, 12))+
+  labs(x = "By benefit, cost, or externality", y = "Value (billion US$)", fill = "")+
+  guides(color = "none")+
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank())
+
+save_plots(all_benefits_year_plot, file.path(eu_project_dir, "figures", "03-main", "utility", "utility_by_component_2021.png"),
+           width_in = 6.5,
+           height_in = 4.5)
+
+all_benefits_year_plot
 ```
+
 ```{r}
-fleet_out %>%
-  dplyr::filter(year == 2017) %>%
-  dplyr::select(year, company, contains("utility")) %>%
-  group_by(year) %>%
-  summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1))
+# So this version is going to use high positives and low negatives
+all_benefits_year_category_plot <- year_plot_dat %>%
+  dplyr::filter(year == 2021) %>%
+  group_by(year, category) %>%
+  summarize_at(vars(c("median", "low", "high")), ~sum(., na.rm = T)) %>%
+  ungroup() %>%
+  mutate(net_high = pmax((median + low), (median + high)),
+         net_low = pmin((median + low), (median + high))) %>%
+  mutate(bar = ifelse(net_low > 0, net_low, net_high),
+         label = ifelse(net_low < net_high, 
+                        paste0(round(net_low, 1), " to ", round(net_high, 1)), 
+                        paste0(round(net_high, 1), " to ", round(net_low, 1))),
+         label_pos = case_when(category %in% category_levels[1:2] ~ net_high+2.3,
+                               T ~ net_low-2.3),
+         category = factor(category, levels = category_levels, ordered = T),
+         full_label = paste0(str_replace_all(category, " ", "\n"), "\n", label)) %>%
+  ggplot()+
+  geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
+  geom_errorbar(aes(x = category, ymin = net_low, ymax = net_high, color = category), size = 1, alpha = 1)+
+  geom_text(aes(x = category, y = label_pos, label = full_label), size = 2)+
+  geom_hline(yintercept = 0, size = 0.75)+
+  theme_basic_html()+
+  scale_y_continuous(limits = c(-12, 12))+
+  labs(x = "By beneficiary", y = "Value (billion US$)", fill = "")+
+  guides(color = "none", fill = "none")+
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank())
+
+save_plots(all_benefits_year_category_plot, file.path(eu_project_dir, "figures", "03-main", "utility", "utility_by_category_2021.png"),
+           width_in = 6.5,
+           height_in = 4.5)
+
+all_benefits_year_category_plot
 ```
+
+And finally, a total plot
+
+```{r}
+# We need new data for this
+net_plot_dat <- all_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, net_utility_low, net_utility_high)
+
+# So this version is going to use high positives and low negatives
+all_benefits_year_net_plot <- net_plot_dat %>%
+  mutate(net_low = net_utility_low/1e9, net_high = net_utility_high/1e9) %>%
+  mutate(label = ifelse(net_low < net_high, 
+                        paste0(round(net_low, 1), " to ", round(net_high, 1)), 
+                        paste0(round(net_high, 1), " to ", round(net_low, 1))),
+         label_pos = net_high+1.5,
+         full_label = paste0("Net", "\n", label)) %>%
+  ggplot()+
+  #geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
+  geom_errorbar(aes(x = 1, ymin = net_low, ymax = net_high), size = 1, alpha = 1, color = "grey4")+
+  geom_text(aes(x = 1, y = label_pos, label = full_label), size = 2)+
+  geom_hline(yintercept = 0, size = 0.75)+
+  theme_basic_html()+
+  scale_y_continuous(limits = c(-12, 12))+
+  labs(x = "Net", y = "Value (billion US$)", fill = "")+
+  guides(color = "none", fill = "none")+
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank())
+
+# save_plots(all_benefits_year_net_plot, file.path(eu_project_dir, "figures", "03-main", "utility", "utility_net_2021.png"),
+#            width_in = 6.5,
+#            height_in = 4.5)
+
+all_benefits_year_net_plot
+```
+
+And let's combine to make one plot 
+
+```{r}
+year_benefits_plot <- cowplot::plot_grid(
+  cowplot::plot_grid(all_benefits_year_plot + theme(legend.position = "none"),
+                     all_benefits_year_category_plot + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
+                     all_benefits_year_net_plot + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
+                     nrow = 1, rel_widths = c(3,1.5,0.6), align = "hv"),
+  cowplot::get_legend(all_benefits_year_plot),
+  ncol = 1, rel_heights = c(4,1))
+
+save_plots(year_benefits_plot, file.path(eu_project_dir, "figures", "03-main", "utility", "utility_combo_plot_2021.png"),
+           width_in = 8.5,
+           height_in = 5.5)
+
+year_benefits_plot
+```
+
+<!-- <!-- ## Totals --> -->
+
+<!-- ```{r} -->
+<!-- fleet_out %>% -->
+<!--   dplyr::filter(year == 2017) %>% -->
+<!--   dplyr::select(year, company, contains("utility")) %>% -->
+<!--   mutate_if(is.numeric, function(x) round(x/1e6, 1)) -->
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- fleet_out %>% -->
+<!--   dplyr::filter(year == 2017) %>% -->
+<!--   dplyr::select(year, company, contains("utility")) %>% -->
+<!--   group_by(year) %>% -->
+<!--   summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1)) -->
+<!-- ``` -->
