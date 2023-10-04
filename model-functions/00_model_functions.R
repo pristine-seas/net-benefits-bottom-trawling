@@ -228,3 +228,16 @@ CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_con
 #   
 #   return(sigma)
 # }
+
+### Discards [fleet-level calculation]
+Discards <- function(harvest_mt, frac_discarded, p_discards_usd_mt){
+  
+  # Get magnitude of likely discards (mt)
+  discards <- harvest_mt * frac_discarded
+  
+  # Value (usd)
+  discard_value <- discards * p_discards_usd_mt
+  
+  return(list(discards_mt = discards,
+              discard_value_usd = discard_value))
+}

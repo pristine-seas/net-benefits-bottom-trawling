@@ -97,9 +97,12 @@ fleet_input_low <- list(
   deg_rate_constant = md$avg_k_decay,                                           # Average degradation rate constant for fishing area
   penetration_depth_m = md$avg_p_depth_m,                                       # Average penetration depth of fishing gear (m)
   dist_m_h = (md$tot_distance_fished_nm / md$tot_fishing_hours) * 1852,         # Average distance fished in one hour (m/h) - 1852 m in 1 nautical mile
-  W_m = mean(md$avg_gear_width_m),                                              # Average width of fishing gear (m)
-  A_km3 = sum(md$area_km3)                                                      # Total volume of fishing area (km3) - fishing area (km2) * 1 m
-                    
+  W_m = md$avg_gear_width_m,                                                    # Average width of fishing gear (m)
+  A_km3 = md$area_km3,                                                          # Total volume of fishing area (km3) - fishing area (km2) * 1 m
+  
+  ## Discards
+  frac_discarded = md$discards_mt / md$catch_mt,                                # Weight of discards relative to total catch
+  p_discards_usd_mt = md$discards_value_usd / md$discards_mt                    # Average value of discards (usd/mt)                  
 )
 
 #Save outputs so we can read them in the next file
@@ -149,9 +152,12 @@ fleet_input_high <- list(
   deg_rate_constant = md$avg_k_decay,                                           # Average degradation rate constant for fishing area
   penetration_depth_m = md$avg_p_depth_m,                                       # Average penetration depth of fishing gear (m)
   dist_m_h = (md$tot_distance_fished_nm / md$tot_fishing_hours) * 1852,         # Average distance fished in one hour (m/h) - 1852 m in 1 nautical mile
-  W_m = mean(md$avg_gear_width_m),                                              # Average width of fishing gear (m)
-  A_km3 = sum(md$area_km3)                                                      # Total volume of fishing area (km3) - fishing area (km2) * 1 m
+  W_m = md$avg_gear_width_m,                                                    # Average width of fishing gear (m)
+  A_km3 = md$area_km3,                                                          # Total volume of fishing area (km3) - fishing area (km2) * 1 m
   
+  ## Discards
+  frac_discarded = md$discards_mt / md$catch_mt,                                # Weight of discards relative to total catch
+  p_discards_usd_mt = md$discards_value_usd / md$discards_mt                    # Average value of discards (usd/mt)
 )
 
 #Save outputs so we can read them in the next file

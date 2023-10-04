@@ -12,10 +12,11 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
   bi <- bio_input
   f <- fleet_names
   n_f <- length(fleet_names)
+  effort <- fi$E_active_kwh * effort_multiplier
   
   ### Set up output containers
   # Fishery profits
-  profit_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), harvest = NA, revenue = NA, fuel_costs = NA, labor_costs = NA, total_costs = NA, profits = NA)
+  profit_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), harvest = NA, revenue = NA, bad_subs = NA, fuel_costs = NA, labor_costs = NA, total_costs = NA, profits = NA)
   
   # Direct employment
   direct_employment_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), direct_fte = NA, direct_value = NA)
@@ -28,6 +29,12 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
   
   # Carbon
   carbon_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), fuel_co2_emitted = NA, fuel_c_emitted = NA, fuel_c_value = NA, sed_co2_emitted = NA, sed_c_emitted = NA, sed_c_value = NA, tot_co2_emitted = NA, tot_c_emitted = NA, tot_c_value = NA)
+  
+  # Discards
+  discard_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), discards = NA, discard_value = NA)
+  
+  # Subsidies
+  subsidy_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), tot_subs = NA)
   
   # Total Utility
   utility_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), industry_utility = NA, local_utility = NA, global_utility = NA, society_utility = NA, utility = NA)
@@ -50,13 +57,13 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     FC <- FuelCosts(KW = fi$KW, 
                     SFC_g_kwh = fi$SFC_g_kwh,
                     frac_fishing = fi$frac_fishing,
-                    E_active_kwh = fi$E_active_kwh * effort_multiplier,
+                    E_active_kwh = effort,
                     #LF_fishing = fi$LF_fishing,
                     #LF_cruising = fi$LF_cruising,
                     p_fuel_usd_mt = fi$p_fuel_usd_mt)
     
     # Labor - Returns a list with 2 components ("direct_fte_crew", "labor_cost_usd")
-    LC <- LaborCosts(E_active_kwh = fi$E_active_kwh * effort_multiplier,
+    LC <- LaborCosts(E_active_kwh = effort,
                      KW = fi$KW,
                      crew_size = fi$crew_size,
                      crew_wage_usd_person_day = fi$crew_wage_usd_person_day)
@@ -66,7 +73,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
 
     # Profits - Returns a list with 4 components ("harvest_mt", "revenue_usd", "subsidies_usd", "profits_usd")
     profits <- Profits(q = fi$q,
-                       E_active_kwh = fi$E_active_kwh * effort_multiplier,
+                       E_active_kwh = effort,
                        frac_fishing = fi$frac_fishing,
                        phi = fi$phi,
                        total_costs = TC,
@@ -78,7 +85,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     profits_value <- profits$profits_usd
     
     # Save outputs
-    profit_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, harvest = profits$harvest_mt, revenue = profits$revenue_usd, fuel_costs = FC$fuel_cost_usd, labor_costs = LC$labor_cost_usd, total_costs = TC, profits = profits_value)
+    profit_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, harvest = profits$harvest_mt, revenue = profits$revenue_usd, bad_subs = profits$subsidies_usd, fuel_costs = FC$fuel_cost_usd, labor_costs = LC$labor_cost_usd, total_costs = TC, profits = profits_value)
     
     ### 2. Direct Employment ---------------------------------------------------
     direct_e_value <- LC$labor_cost_usd # Single value
@@ -112,7 +119,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
                         cost_carbon_usd_mt = fi$cost_carbon_usd_mt)
     
     # Swept volume ratio - Returns a single fraction
-    svr <- SVR(E_active_kwh = fi$E_active_kwh * effort_multiplier,
+    svr <- SVR(E_active_kwh = effort,
                frac_fishing = fi$frac_fishing,
                KW = fi$KW,
                dist_m_h = fi$dist_m_h,
@@ -138,19 +145,27 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     carbon_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, fuel_co2_emitted = CE$fuel_co2_emitted_mt, fuel_c_emitted = CE$fuel_c_emitted_mt, fuel_c_value = CE$fuel_c_value_usd, sed_co2_emitted = CD$sed_co2_emitted_mt, sed_c_emitted = CD$sed_c_emitted_mt, sed_c_value = CD$sed_c_value_usd, tot_co2_emitted = tot_co2, tot_c_emitted = tot_c, tot_c_value = c_value)
     
     ### 6. Discards ------------------------------------------------------------
-    #discards <- Discards(x)
+    # Returns a list with 2 components ("discards_mt", "discard_value_usd")
+    D <- Discards(harvest_mt = profits$harvest_mt,
+                  frac_discarded = fi$frac_discarded,
+                  p_discards_usd_mt = fi$p_discards_usd_mt)
+    
+    d_value <- D$discard_value_usd
+    
+    discard_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, discards = D$discards_mt, discard_value = D$discard_value_usd)
     
     ### 7. Total Subsidies -----------------------------------------------------
     # Subsidies borne by taxpayer - single value per fleet
-    tot_subs_value <- fi$tot_subs_usd_kwh * fi$E_active_kwh
+    tot_subs_value <- fi$tot_subs_usd_kwh * effort
+    
+    subsidy_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, tot_subs = tot_subs_value)
     
     ### 7. Total Utility -------------------------------------------------------
-    #NEED TO ADD DISCARDS TO LOCAL, SOCIETY, AND NET U
     industry_U <- profits_value
-    local_U <- (direct_e_value + protein_value) - (tot_subs_value) # HERE
+    local_U <- (direct_e_value + protein_value) - (tot_subs_value + d_value)
     global_U <- -1*(c_value)
-    society_U <- (direct_e_value + protein_value) - (tot_subs_value + c_value) # HERE
-    net_U <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + c_value) # HERE
+    society_U <- (direct_e_value + protein_value) - (tot_subs_value + d_value + c_value)
+    net_U <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + d_value + c_value)
     
     # Save
     utility_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, industry_utility = industry_U, local_utility = local_U, global_utility = global_U, society_utility = society_U, utility = net_U)
@@ -172,6 +187,8 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     #left_join(indirect_employment_df, by = c("t", "fleet")) %>%
     left_join(protein_df, by = c("t", "fleet")) %>%
     left_join(carbon_df, by = c("t", "fleet")) %>%
+    left_join(discard_df, by = c("t", "fleet")) %>%
+    left_join(subsidy_df, by = c("t", "fleet")) %>%
     left_join(utility_df, by = c("t", "fleet")) %>%
     left_join(biomass_df, by = "t") %>%
     mutate(fleet_effort_multiplier = rep(effort_multiplier, times = n_years),

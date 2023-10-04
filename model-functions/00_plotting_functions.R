@@ -1,31 +1,40 @@
 
-TradeoffPlot <- function(dat, 
+### Tradeoff plot --------------------------------------------------------------
+# This plot creaets the tradeoff curves between different model outputs
+TradeoffPlot <- function(dat, var_conversion = 1e9, 
                          x_var = "global_utility", y_var = "industry_utility", size_var = "tot_effort_multiplier", color_var = "utility", 
                          x_lim = c(-2,0), y_lim = c(-4,1), size_lim = c(0,2), color_lim = c(-2,2), 
                          x_lab = "Public benefit (billion US$)", y_lab = "Industry benefit (billion US$)", size_lab = "Effort relative to BAU", 
-                         color_lab = "Net benefit (billion US$)", subtitle = "Low", save_path, width_in = 6, height_in = 6){
+                         color_lab = "Net benefit (billion US$)", subtitle = "Low", save_path, width_in = 6, height_in = 6, show_best = T){
   
   # Get current values
   curr <- dat %>%
+    mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
     dplyr::filter(get(size_var) == 1) %>%
     dplyr::select(x = any_of(x_var), y = any_of(y_var))
   
-  # Get best values
-  best_x <- dat %>%
-    dplyr::filter(get(x_var) == max(get(x_var))) %>%
-    dplyr::select(x = any_of(x_var), y = any_of(y_var))
+  if(show_best){ 
+    # Get best values
+    best_x <- dat %>%
+      mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+      dplyr::filter(get(x_var) == max(get(x_var))) %>%
+      dplyr::select(x = any_of(x_var), y = any_of(y_var))
   
-  best_y <- dat %>%
-    dplyr::filter(get(y_var) == max(get(y_var))) %>%
-    dplyr::select(x = any_of(x_var), y = any_of(y_var))
+    best_y <- dat %>%
+      mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+      dplyr::filter(get(y_var) == max(get(y_var))) %>%
+      dplyr::select(x = any_of(x_var), y = any_of(y_var))
   
-  best_color <- dat %>%
-    dplyr::filter(get(color_var) == max(get(color_var))) %>%
-    dplyr::select(x = any_of(x_var), y = any_of(y_var))
+    best_color <- dat %>%
+      mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+      dplyr::filter(get(color_var) == max(get(color_var))) %>%
+      dplyr::select(x = any_of(x_var), y = any_of(y_var))
+  }
   
   # Plot
   p <- dat %>%
-    dplyr::select(any_of(size_var), contains("utility")) %>%
+    dplyr::select(any_of(x_var, y_var, size_var, color_var)) %>%
+    mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
     ggplot()+
     
     # 0 Lines
@@ -38,11 +47,6 @@ TradeoffPlot <- function(dat,
     # BAU values
     geom_hline(yintercept = curr$y, linetype = "dashed", color = "purple")+
     geom_vline(xintercept = curr$x, linetype = "dashed", color = "purple")+ 
-    
-    # Optimal values (diamond is y best, triangle is x best, square is color best)
-    annotate("point", x = best_x$x, y = best_x$y, shape = 17, size = 4)+
-    annotate("point", x = best_y$x, y = best_y$y, shape = 18, size = 4)+
-    annotate("point", x = best_color$x, y = best_color$y, shape = 15, size = 4)+
     
     # Theme
     theme_basic_html()+                                                          
@@ -57,6 +61,14 @@ TradeoffPlot <- function(dat,
          color = color_lab,
          subtitle = subtitle)
   
+  if(show_best){
+    p <- p + 
+    # Optimal values (diamond is y best, triangle is x best, square is color best)
+    annotate("point", x = best_x$x, y = best_x$y, shape = 17, size = 4)+
+      annotate("point", x = best_y$x, y = best_y$y, shape = 18, size = 4)+
+      annotate("point", x = best_color$x, y = best_color$y, shape = 15, size = 4)
+  }
+  
   
   # Save
   save_plots(p,
@@ -66,3 +78,237 @@ TradeoffPlot <- function(dat,
   
   return(p)
 }
+
+### All function plots --------------------------------------------------------------
+# This function creates plots of the full set of functions in our model (e.g., costs, revenues, profits, etc.)
+
+ProjectionPlots <- function(dat,
+                            x_var = "tot_effort_multiplier", x_lab = "Effort relative to BAU",
+                            y_lab = "Value (billion US$)", y_conversion = 1e9, # Do you want your y value divided by any amount (input 1 if no)
+                            subtitle = "", save_path = NULL, width_in = 6, height_in = 6,
+                            
+                            # Ideally, don't mess with the following parameters, but they're there if we need to change this later
+                            fishing_vars = c("revenue", "bad_subs", "fuel_costs", "labor_costs", "other_costs"),
+                            fishing_var_labels = c("Revenues", "Operating subsidies", "Fuel costs", "Labor costs", "Other costs"),
+                            local_vars = c("direct_value", "protein_value", "discard_value", "tot_subs"),
+                            local_var_labels = c("Employment", "Protein", "Discards", "All subsidies"),
+                            global_vars = c("fuel_c_value", "sed_c_value"),
+                            global_var_labels = c("C emissions (fuel)", "C emissions (sediment)"),
+                            net_vars = c("profits", "local_utility", "global_utility"),
+                            net_var_labels = c("Fishing industry", "Society (local)", "Society (global)"),
+                            color_pal = c("darkorchid4", "aquamarine4", "yellow2"),
+                            by_fleet = F # For multiple fleets, do you want plots faceted by fleet? 
+                            ){
+
+  
+  if(!by_fleet){
+    
+    ### Data
+    p_dat <- dat %>%
+      mutate(other_costs = total_costs - (fuel_costs + labor_costs)) %>%
+      mutate_at(vars(contains("costs"), "discard_value", "tot_subs", contains("c_value")), ~.*-1) %>%
+      dplyr::select(-fleet, -t) %>%
+      group_by_at(vars(all_of(x_var))) %>%
+      summarize_if(is.numeric, ~ifelse(. == "BvsK", mean(.), sum(.)/y_conversion)) %>%
+      gather(parameter, value, -all_of(x_var))
+  
+    ### Industry (benefits/costs)
+    p_fi <- p_dat %>%
+      dplyr::filter(parameter %in% fishing_vars) %>%
+      mutate(parameter = factor(parameter, levels = fishing_vars, labels = fishing_var_labels, ordered = T)) %>%
+      ggplot()+
+    
+      # Lines
+      geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+   
+      geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 1, linetype = "dashed", color = "grey", size = 1)+
+    
+      # Values
+      geom_line(aes_string(x = x_var, y = "value", group = "parameter"), color = color_pal[1], size = 1)+
+    
+      # Theme
+      theme_basic_html()+
+      labs(x = "", y = y_lab)+
+      facet_wrap(~parameter, ncol = 1, scales = "free_y")
+    
+    ### Local Public (benefits/costs/externalities)
+    p_local <- p_dat %>%
+      dplyr::filter(parameter %in% local_vars) %>%
+      mutate(parameter = factor(parameter, levels = local_vars, labels = local_var_labels, ordered = T)) %>%
+      ggplot()+
+      
+      # 0 Lines
+      geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 1, linetype = "dashed", color = "grey", size = 1)+
+      
+      # Values
+      geom_line(aes_string(x = x_var, y = "value", group = "parameter"), color = color_pal[2], size = 1)+
+      
+      # Theme
+      theme_basic_html()+
+      labs(x = "", y = "")+
+      facet_wrap(~parameter, ncol = 1, scales = "free_y")
+    
+    ### Global Public (externalities)
+    p_global <- p_dat %>%
+      dplyr::filter(parameter %in% global_vars) %>%
+      mutate(parameter = factor(parameter, levels = global_vars, labels = global_var_labels, ordered = T)) %>%
+      ggplot()+
+      
+      # 0 Lines
+      geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 1, linetype = "dashed", color = "grey", size = 1)+
+      
+      # Values
+      geom_line(aes_string(x = x_var, y = "value", group = "parameter"), color = color_pal[3], size = 1)+
+      
+      # Theme
+      theme_basic_html()+
+      labs(x = "", y = "")+
+      facet_wrap(~parameter, ncol = 1, scales = "free_y")
+    
+    ### Net benefits
+    p_net <- p_dat %>%
+      dplyr::filter(parameter %in% net_vars) %>%
+      mutate(parameter = factor(parameter, levels = net_vars, labels = net_var_labels, ordered = T)) %>%
+      ggplot()+
+      
+      # 0 Lines
+      geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 1, linetype = "dashed", color = "grey", size = 1)+
+      
+      # Values
+      geom_line(aes_string(x = x_var, y = "value", group = "parameter", color = "parameter"), size = 1)+
+      
+      # Theme
+      theme_basic_html()+
+      scale_color_manual(values = color_pal) %>%
+      labs(x = "", y = y_lab)+
+      facet_wrap(~parameter, ncol = 3, scales = "free_y")+
+      guides(color = "none")
+    
+    ### Combine and arrange
+    p_combined <- cowplot::plot_grid(p_net + theme(plot.background = element_rect(color = "black", size = 2)),
+                                     cowplot::plot_grid(p_fi,
+                                                        plot_grid(p_local, NULL, ncol = 1, rel_heights = c(4.1, 1)),
+                                                        plot_grid(p_global, NULL, ncol = 1, rel_heights = c(2.2, 3)),
+                                                        ncol = 3),
+                                     rel_heights = c(0.75,3),
+                                     nrow = 2, align = "hv")
+      #theme(plot.margin = unit(c(0.5,0.5,0.5,0.5), "cm"))
+    
+    p_out <- add_sub(p_combined, label = x_lab, y  = 0, vjust = 0, size = 8, fontfamily = "Arial Bold", color = "#363c4c")
+
+    # Save
+    save_plots(p_out,
+               save_path,
+               width_in = width_in,
+               height_in = height_in)
+    
+    return(p_out)
+  }
+}
+
+  # # Direct employment
+  # projection_plots_de <- rbe_l %>%
+  #   dplyr::select(-t) %>%
+  #   mutate_at(vars("direct_value"), ~./1e6) %>%
+  #   gather(parameter, value, -effort_multiplier) %>%
+  #   dplyr::filter(parameter %in% c("direct_fte", "direct_value")) %>%
+  #   mutate(parameter = factor(parameter, levels = c("direct_fte", "direct_value"), labels = c("Direct FTE jobs", "Direct employment value (million US$)"), ordered = T)) %>%
+  #   ggplot()+
+  #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "darkgreen")+
+  #   theme_basic_html()+
+  #   labs(x = "Effort", y = "")+
+  #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+  # 
+  # # # Indirect employment
+  # # projection_plots_ide <- rbe_l %>%
+  # #   dplyr::select(-t) %>%
+  # #   mutate_at(vars("indirect_value"), ~./1e6) %>%
+  # #   gather(parameter, value, -effort_multiplier) %>%
+  # #   dplyr::filter(parameter %in% c("indirect_fte", "indirect_value")) %>%
+  # #   mutate(parameter = factor(parameter, levels = c("indirect_fte", "indirect_value"), labels = c("Indirect FTE jobs", "Indirect employment value (million US$)"), ordered = T)) %>%
+  # #   ggplot()+
+  # #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "aquamarine4")+
+  # #   theme_basic_html()+
+  # #   labs(x = "Effort", y = "")+
+  # #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+  # 
+  # # Protein
+  # projection_plots_protein <- rbe_l %>%
+  #   dplyr::select(-t) %>%
+  #   mutate_at(vars("protein_value"), ~./1e6) %>%
+  #   gather(parameter, value, -effort_multiplier) %>%
+  #   dplyr::filter(parameter %in% c("food_provided", "protein_value")) %>%
+  #   mutate(parameter = factor(parameter, levels = c("food_provided", "protein_value"), labels = c("Food provided (mt)", "Protein value (million US$)"), ordered = T)) %>%
+  #   ggplot()+
+  #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "cornflowerblue")+
+  #   theme_basic_html()+
+  #   labs(x = "Effort", y = "")+
+  #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+  # 
+  # # Carbon 
+  # projection_plots_carbon <- rbe_l %>%
+  #   dplyr::select(-t) %>%
+  #   mutate_at(vars("carbon_emitted", "carbon_disturbed"), ~./1e6) %>%
+  #   gather(parameter, value, -effort_multiplier) %>%
+  #   dplyr::filter(parameter %in% c("carbon_emitted", "carbon_disturbed")) %>%
+  #   mutate(parameter = factor(parameter, levels = c("carbon_emitted", "carbon_disturbed"), labels = c("Value of C emitted from fuel (million US$)", "Value of C emitted from sediment (million US$)"), ordered = T)) %>%
+  #   ggplot()+
+  #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "orange")+
+  #   theme_basic_html()+
+  #   labs(x = "Effort", y = "")+
+  #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+  # 
+  # # Discards
+  # # projection_plots_discards <- rbe_l %>%
+  # #   dplyr::select(-t) %>%
+  # #   mutate_at(vars("carbon_emitted", "carbon_disturbed"), ~./1e6) %>%
+  # #   gather(parameter, value, -effort_multiplier) %>%
+  # #   dplyr::filter(parameter %in% c("carbon_emitted", "carbon_disturbed")) %>%
+  # #   mutate(parameter = factor(parameter, levels = c("carbon_emitted", "carbon_disturbed"), labels = c("Value of C emitted from fuel (million US$)", "Value of carbon emitted from sediment (million US$)"), ordered = T)) %>%
+  # #   ggplot()+
+  # #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "orange")+
+  # #   theme_basic_html()+
+  # #   labs(x = "Effort", y = "")+
+  # #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+  # 
+  # # Utility
+  # projection_plots_utility <- rbe_l %>%
+  #   dplyr::select(-t) %>%
+  #   mutate_at(vars("industry_utility", "society_utility", "utility"), ~./1e6) %>%
+  #   gather(parameter, value, -effort_multiplier) %>%
+  #   dplyr::filter(parameter %in% c("BvsK", "industry_utility", "society_utility", "utility")) %>%
+  #   mutate(parameter = factor(parameter, levels = c("BvsK", "industry_utility", "society_utility", "utility"), labels = c("Stock size (B/K)", "Utility to industry (million US$)", "Utility to society (million US$", "Net utility (million US$)"), ordered = T)) %>%
+  #   ggplot()+
+  #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "black")+
+  #   theme_basic_html()+
+  #   labs(x = "Effort", y = "")+
+  #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+  # 
+  #  
+  # projection_plots_all <- cowplot::plot_grid(projection_plots_fishing, 
+  #                                            plot_grid(NULL,
+  #                                                      plot_grid(projection_plots_de,
+  #                                                                projection_plots_protein,
+  #                                                                projection_plots_carbon,
+  #                                                                nrow = 1),
+  #                                                      NULL,
+  #                                                      ncol = 1,
+  #                                                      rel_heights = c(1,2,1)),
+  #                                            projection_plots_utility,
+  #                                            nrow = 1,
+  #                                            align = "h",
+  #                                            rel_widths = c(1,3,1))
+  # 
+  # projection_plots_all
+  # 
+  # # Save
+  # save_plots(projection_plots_all,
+  #            file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "projection_plots_all.png"),
+  #            width_in = 12,
+  #            height_in = 6)
