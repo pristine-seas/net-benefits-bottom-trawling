@@ -262,7 +262,7 @@ Let's look at total fuel costs by year, and quickly compare these to our publish
 
 The 2022 EU economic report says that the entire LSF (of which our analysis is a subset), only spent 515 million euros and 704 million euros on energy costs in 2020 and 2021. So our estimates are ~2x high. 
 
-Let's also look at fuel consumption in liters. Assuming 1 mt of fuel is ~ 1388.9 liters, we estimate that between 2.5 and 3.4 billion liters of fuel were consumed by the fleet in 2021. The value for energy consumption for the entire EU LSF is only only 1.3 billion liters though. So again, we're off roughly by a factor of 2. Let's correct these for now. 
+Let's also look at fuel consumption in liters. Assuming 1 mt of fuel is ~ 1388.9 liters, we estimate that between 2.5 and 3.4 billion liters of fuel were consumed by the fleet in 2021. The value for energy consumption for the entire EU LSF is only only 1.3 billion liters though. So again, we're off roughly by a factor of 2.
 
 ```{r}
 # Fuel costs by year 

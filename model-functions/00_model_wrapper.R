@@ -51,8 +51,8 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
                     SFC_g_kwh = fi$SFC_g_kwh,
                     frac_fishing = fi$frac_fishing,
                     E_active_kwh = fi$E_active_kwh * effort_multiplier,
-                    LF_fishing = fi$LF_fishing,
-                    LF_cruising = fi$LF_cruising,
+                    #LF_fishing = fi$LF_fishing,
+                    #LF_cruising = fi$LF_cruising,
                     p_fuel_usd_mt = fi$p_fuel_usd_mt)
     
     # Labor - Returns a list with 2 components ("direct_fte_crew", "labor_cost_usd")
@@ -108,8 +108,8 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     
     ### 5. Carbon --------------------------------------------------------------
     # Carbon emitted - Returns a list with 3 components ("fuel_co2_emitted_mt", "fuel_c_emitted_mt", "fuel_c_value_usd")
-    CE <- carbon_emitted_f(fuel_consumed_mt = FC_list$fuel_consumed_mt,
-                           cost_carbon_usd_mt = fi$cost_carbon_usd_mt)
+    CE <- CarbonEmitted(fuel_consumed_mt = FC$fuel_consumed_mt,
+                        cost_carbon_usd_mt = fi$cost_carbon_usd_mt)
     
     # Swept volume ratio - Returns a single fraction
     svr <- SVR(E_active_kwh = fi$E_active_kwh * effort_multiplier,
@@ -148,12 +148,12 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     #NEED TO ADD DISCARDS TO LOCAL, SOCIETY, AND NET U
     industry_U <- profits_value
     local_U <- (direct_e_value + protein_value) - (tot_subs_value) # HERE
-    global_U <- -1*(C)
+    global_U <- -1*(c_value)
     society_U <- (direct_e_value + protein_value) - (tot_subs_value + c_value) # HERE
-    U <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + c_value) # HERE
+    net_U <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + c_value) # HERE
     
     # Save
-    utility_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, industry_utility = industry_U, local_utility = local_U, global_utility = global_U, society_utility = society_U, utility = U)
+    utility_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, industry_utility = industry_U, local_utility = local_U, global_utility = global_U, society_utility = society_U, utility = net_U)
     
     ### 7. Grow Stock ----------------------------------------------------------
     B_tplus <- GrowStock(B = B, r = bi$r, K = bi$K, harvest_mt = sum(profits$harvest_mt, na.rm = T))
@@ -169,8 +169,8 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
   # Combine into single df
   out_df <- profit_df %>% 
     left_join(direct_employment_df, by = c("t", "fleet")) %>%
-    left_join(indirect_employment_df, by = c("t", "fleet")) %>%
-    left_join(food_provisioning_df, by = c("t", "fleet")) %>%
+    #left_join(indirect_employment_df, by = c("t", "fleet")) %>%
+    left_join(protein_df, by = c("t", "fleet")) %>%
     left_join(carbon_df, by = c("t", "fleet")) %>%
     left_join(utility_df, by = c("t", "fleet")) %>%
     left_join(biomass_df, by = "t") %>%

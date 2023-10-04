@@ -21,7 +21,7 @@ load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregat
 load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_high_eu.Rdata"))
 
 # Load data used to create model inputs
-model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "all_utility_by_fleet_year.rds"))
+model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "all_utility_by_year.rds"))
 
 # For this run we used 2021 data only
 md <- model_data_raw %>%
@@ -42,18 +42,16 @@ results_high <- RunModel(effort_multiplier = 1, fleet_input = fleet_input_high, 
 utility_model_low <- results_low %>%
   dplyr::filter(t == 1) %>%
   dplyr::select(fleet, contains("utility")) %>%
-  mutate(level = "low", type = "modeled") %>%
-  gather(group, value, contains("utility")) %>%
-  mutate(group = case_when(group == "industry_utility" ~ "industry",
-                           group == "local_utility" ~ "public (local)",
-                           group == "global_utility" ~ "public (global)",
-                           group == "society_utility" ~ "public (total)",
-                           T ~ "net"))
+  mutate(level = "low")
 
 utility_model_high <- results_high %>%
   dplyr::filter(t == 1) %>%
   dplyr::select(fleet, contains("utility")) %>%
-  mutate(level = "high", type = "modeled") %>%
+  mutate(level = "high")
+
+utility_model <- utility_model_low %>%
+  bind_rows(utility_model_high) %>%
+  mutate(type = "modeled") %>%
   gather(group, value, contains("utility")) %>%
   mutate(group = case_when(group == "industry_utility" ~ "industry",
                            group == "local_utility" ~ "public (local)",
@@ -61,13 +59,9 @@ utility_model_high <- results_high %>%
                            group == "society_utility" ~ "public (total)",
                            T ~ "net"))
 
-utility_model <- utility_model_low %>%
-  bind_rows(utility_model_high)
-
 # Extract current estimated utility
 utility_est <- md %>%
-  ungroup() %>%
-  summarize_at(vars(contains("utility")), sum) %>%
+  dplyr::select(contains("utility")) %>%
   mutate(type = "calculated",
          fleet = "ALL") %>%
   pivot_longer(cols = c(contains("low"), contains("high"))) %>%
@@ -95,6 +89,8 @@ utility_comp_plot <- utility_comp %>%
   theme_basic_html()+
   labs(x = "", y = "Utility (million US$)")
 
+utility_comp_plot
+
 # Save
 save_plots(utility_comp_plot,
            file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "utility_present_comparison_plot.png"),
@@ -105,80 +101,35 @@ save_plots(utility_comp_plot,
 
 # Loop over effort multiplier
 effort_mult <- seq(0.01, 2, by = 0.01)
-rbe_l <- map_df(effort_mult, RunModel, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 20)
-rbe_h <- map_df(effort_mult, RunModel, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 20)
+rbe_l <- map_df(effort_mult, RunModel, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 20) %>% 
+  mutate_at(vars(contains("utility")), ~./1e9)
+rbe_h <- map_df(effort_mult, RunModel, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 20) %>% 
+  mutate_at(vars(contains("utility")), ~./1e9)
 
-# Step 4: Equilibrium plots ----------------------------------------------------------------
+### Plots -----
 
-### Utility tradeoff (society vs. industry) - Low estimate
-utility_tradeoff_plot_low <- rbe_l %>%
-  dplyr::select(tot_effort_multiplier, contains("utility")) %>%
-  ggplot()+
-  # Layout
-  geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_point(aes(x = society_utility/1e6, y = industry_utility/1e6, size = tot_effort_multiplier, color = utility/1e6))+
-  # Current effort
-  geom_hline(yintercept = rbe_l$industry_utility[rbe_l$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  geom_vline(xintercept = rbe_l$society_utility[rbe_l$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  # Optimal values
-  annotate("point", x = unlist(rbe_l[which(rbe_l$society_utility == max(rbe_l$society_utility)), "society_utility"]/1e6),
-           y = unlist(rbe_l[which(rbe_l$society_utility == max(rbe_l$society_utility)), "industry_utility"]/1e6), shape = 17, size = 4)+
-  annotate("point", x = unlist(rbe_l[which(rbe_l$industry_utility == max(rbe_l$industry_utility)), "society_utility"]/1e6), 
-           y = unlist(rbe_l[which(rbe_l$industry_utility == max(rbe_l$industry_utility)), "industry_utility"]/1e6), shape = 18, size = 4)+
-  # Theme
-  theme_basic_html()+
-  #scale_x_continuous(limits = c(-53, 0))+
-  #scale_y_continuous(limits = c(-60, 10))+
-  #scale_color_gradientn(colours = hcl.colors(10, "Blue-Red", rev = T), 
-                        #breaks =c(-25, -50, -75, -100, -125), limits = c(-125, 0))+
-  # Labs
-  labs(x = "Utility to the public (million US$)", 
-       y = "Utility to industry (million US$)", 
-       size = "Effort relative to BAU", 
-       color = "Net utility (million US$)",
-       subtitle = "Low")
+# Utility tradeoff (global vs. industry) - Low estimate
+utility_tradeoff_plot_low <- TradeoffPlot(dat = rbe_l, 
+                                          x_var = "global_utility", y_var = "industry_utility", size_var = "tot_effort_multiplier", color_var = "utility", 
+                                          x_lim = c(-1.5,0), y_lim = c(-4,2), size_lim = c(0,2), color_lim = c(-2, 6), 
+                                          x_lab = "Global benefit (billion US$)", y_lab = "Industry benefit (billion US$)", 
+                                          size_lab = "Effort relative to BAU", 
+                                          color_lab = "Net benefit (billion US$)", subtitle = "Low",
+                                          save_path = file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "utility_tradeoff_plot_low.png"), width_in = 6, height_in = 6)
 
-# Save
-save_plots(utility_tradeoff_plot_low,
-           file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "utility_tradeoff_plot_low.png"),
-           width_in = 8,
-           height_in = 6)
+utility_tradeoff_plot_low
 
-### Utlity tradeoff (society vs. industry) - High estimate
-utility_tradeoff_plot_high <- rbe_h %>%
-  dplyr::select(tot_effort_multiplier, contains("utility")) %>%
-  ggplot()+
-  # Layout
-  geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_point(aes(x = society_utility/1e6, y = industry_utility/1e6, size = tot_effort_multiplier, color = utility/1e6))+
-  # Current effort
-  geom_hline(yintercept = rbe_h$industry_utility[rbe_h$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  geom_vline(xintercept = rbe_h$society_utility[rbe_h$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  # Optimal values
-  annotate("point", x = unlist(rbe_h[which(rbe_h$society_utility == max(rbe_h$society_utility)), "society_utility"]/1e6),
-           y = unlist(rbe_h[which(rbe_h$society_utility == max(rbe_h$society_utility)), "industry_utility"]/1e6), shape = 17, size = 4)+
-  annotate("point", x = unlist(rbe_h[which(rbe_h$industry_utility == max(rbe_h$industry_utility)), "society_utility"]/1e6), 
-           y = unlist(rbe_h[which(rbe_h$industry_utility == max(rbe_h$industry_utility)), "industry_utility"]/1e6), shape = 18, size = 4)+
-  # Theme
-  theme_basic_html()+
-  #scale_x_continuous(limits = c(-53, 0))+
-  #scale_y_continuous(limits = c(-60, 10))+
-  #scale_color_gradientn(colours = hcl.colors(10, "Blue-Red", rev = T), 
-    #breaks =c(-25, -50, -75, -100, -125), limits = c(-125, 0))+
-  labs(x = "Utility to society (million US$)", 
-       y = "Utility to industry (million US$)", 
-       size = "Effort relative to BAU", 
-       color = "Net utility (million US$)",
-       subtitle = "High")
+# Utility tradeoff (global vs. industry) - High estimate
+utility_tradeoff_plot_high <- TradeoffPlot(dat = rbe_h, 
+                                           x_var = "global_utility", y_var = "industry_utility", size_var = "tot_effort_multiplier", color_var = "utility", 
+                                           x_lim = c(-0.3,0), y_lim = c(-4,2), size_lim = c(0,2), color_lim = c(-2, 6), 
+                                           x_lab = "Global benefit (billion US$)", y_lab = "Industry benefit (billion US$)", 
+                                           size_lab = "Effort relative to BAU", 
+                                           color_lab = "Net benefit (billion US$)", subtitle = "High",
+                                           save_path = file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "utility_tradeoff_plot_high.png"), width_in = 6, height_in = 6)
 
-# Save
-save_plots(utility_tradeoff_plot_high,
-           file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "utility_tradeoff_plot_high.png"),
-           width_in = 8,
-           height_in = 6)
-
+utility_tradeoff_plot_high
+  
 # Combine plots
 utility_tradeoff_plot <- cowplot::plot_grid(cowplot::plot_grid(utility_tradeoff_plot_low+theme(legend.position = "none"), 
                                                               utility_tradeoff_plot_high+theme(legend.position = "none"), ncol = 2),
@@ -186,212 +137,170 @@ utility_tradeoff_plot <- cowplot::plot_grid(cowplot::plot_grid(utility_tradeoff_
   
 # Save
 save_plots(utility_tradeoff_plot,
-           file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "utility_tradeoff_plot.png"),
-           width_in = 12,
-           height_in = 6)
+           file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "utility_tradeoff_plot.png"),
+           width_in = 8,
+           height_in = 5.5)
 
-### Full set of plots
-
-# Fishing
-projection_plots_fishing <- rbe_l %>%
-  dplyr::select(-t) %>%
-  mutate_at(vars("revenue", "costs", "profit"), ~./1e6) %>%
-  gather(parameter, value, -effort_multiplier) %>%
-  dplyr::filter(parameter %in% c("harvest", "revenue", "costs", "profit")) %>%
-  mutate(parameter = factor(parameter, levels = c("harvest", "revenue", "costs", "profit"), 
-                            labels = c("Harvest (mt)", "Revenue (million US$)", "Costs (million US$)", "Profits (million US$)"), ordered = T)) %>%
-  ggplot()+
-  geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "purple")+
-  theme_basic_html()+
-  labs(x = "Effort", y = "")+
-  facet_wrap(~parameter, ncol = 1, scales = "free_y")
-
-# Direct employment
-projection_plots_de <- rbe_l %>%
-  dplyr::select(-t) %>%
-  mutate_at(vars("direct_value"), ~./1e6) %>%
-  gather(parameter, value, -effort_multiplier) %>%
-  dplyr::filter(parameter %in% c("direct_fte", "direct_value")) %>%
-  mutate(parameter = factor(parameter, levels = c("direct_fte", "direct_value"), labels = c("Direct FTE jobs", "Direct employment value (million US$)"), ordered = T)) %>%
-  ggplot()+
-  geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "darkgreen")+
-  theme_basic_html()+
-  labs(x = "Effort", y = "")+
-  facet_wrap(~parameter, ncol = 1, scales = "free_y")
-
-# # Indirect employment
-# projection_plots_ide <- rbe_l %>%
-#   dplyr::select(-t) %>%
-#   mutate_at(vars("indirect_value"), ~./1e6) %>%
-#   gather(parameter, value, -effort_multiplier) %>%
-#   dplyr::filter(parameter %in% c("indirect_fte", "indirect_value")) %>%
-#   mutate(parameter = factor(parameter, levels = c("indirect_fte", "indirect_value"), labels = c("Indirect FTE jobs", "Indirect employment value (million US$)"), ordered = T)) %>%
-#   ggplot()+
-#   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "aquamarine4")+
-#   theme_basic_html()+
-#   labs(x = "Effort", y = "")+
-#   facet_wrap(~parameter, ncol = 1, scales = "free_y")
-
-# Protein
-projection_plots_protein <- rbe_l %>%
-  dplyr::select(-t) %>%
-  mutate_at(vars("protein_value"), ~./1e6) %>%
-  gather(parameter, value, -effort_multiplier) %>%
-  dplyr::filter(parameter %in% c("food_provided", "protein_value")) %>%
-  mutate(parameter = factor(parameter, levels = c("food_provided", "protein_value"), labels = c("Food provided (mt)", "Protein value (million US$)"), ordered = T)) %>%
-  ggplot()+
-  geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "cornflowerblue")+
-  theme_basic_html()+
-  labs(x = "Effort", y = "")+
-  facet_wrap(~parameter, ncol = 1, scales = "free_y")
-
-# Carbon 
-projection_plots_carbon <- rbe_l %>%
-  dplyr::select(-t) %>%
-  mutate_at(vars("carbon_emitted", "carbon_disturbed"), ~./1e6) %>%
-  gather(parameter, value, -effort_multiplier) %>%
-  dplyr::filter(parameter %in% c("carbon_emitted", "carbon_disturbed")) %>%
-  mutate(parameter = factor(parameter, levels = c("carbon_emitted", "carbon_disturbed"), labels = c("Value of C emitted from fuel (million US$)", "Value of C emitted from sediment (million US$)"), ordered = T)) %>%
-  ggplot()+
-  geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "orange")+
-  theme_basic_html()+
-  labs(x = "Effort", y = "")+
-  facet_wrap(~parameter, ncol = 1, scales = "free_y")
-
-# Discards
-# projection_plots_discards <- rbe_l %>%
-#   dplyr::select(-t) %>%
-#   mutate_at(vars("carbon_emitted", "carbon_disturbed"), ~./1e6) %>%
-#   gather(parameter, value, -effort_multiplier) %>%
-#   dplyr::filter(parameter %in% c("carbon_emitted", "carbon_disturbed")) %>%
-#   mutate(parameter = factor(parameter, levels = c("carbon_emitted", "carbon_disturbed"), labels = c("Value of C emitted from fuel (million US$)", "Value of carbon emitted from sediment (million US$)"), ordered = T)) %>%
-#   ggplot()+
-#   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "orange")+
-#   theme_basic_html()+
-#   labs(x = "Effort", y = "")+
-#   facet_wrap(~parameter, ncol = 1, scales = "free_y")
-
-# Utility
-projection_plots_utility <- rbe_l %>%
-  dplyr::select(-t) %>%
-  mutate_at(vars("industry_utility", "society_utility", "utility"), ~./1e6) %>%
-  gather(parameter, value, -effort_multiplier) %>%
-  dplyr::filter(parameter %in% c("BvsK", "industry_utility", "society_utility", "utility")) %>%
-  mutate(parameter = factor(parameter, levels = c("BvsK", "industry_utility", "society_utility", "utility"), labels = c("Stock size (B/K)", "Utility to industry (million US$)", "Utility to society (million US$", "Net utility (million US$)"), ordered = T)) %>%
-  ggplot()+
-  geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "black")+
-  theme_basic_html()+
-  labs(x = "Effort", y = "")+
-  facet_wrap(~parameter, ncol = 1, scales = "free_y")
-
- 
-projection_plots_all <- cowplot::plot_grid(projection_plots_fishing, 
-                                           plot_grid(NULL,
-                                                     plot_grid(projection_plots_de,
-                                                               projection_plots_protein,
-                                                               projection_plots_carbon,
-                                                               nrow = 1),
-                                                     NULL,
-                                                     ncol = 1,
-                                                     rel_heights = c(1,2,1)),
-                                           projection_plots_utility,
-                                           nrow = 1,
-                                           align = "h",
-                                           rel_widths = c(1,3,1))
-
-projection_plots_all
-
-# Save
-save_plots(projection_plots_all,
-           file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "projection_plots_all.png"),
-           width_in = 12,
-           height_in = 6)
-
-# Step 5: Utility as a function of effort (NPV) -------------------------------- 
+# Step 4: Utility as a function of effort (NPV) -------------------------------- 
 
 # Loop over effort multiplier
-rbe_l_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 50, return = "npv")
-rbe_h_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 50, return = "npv")
+rbe_l_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 5, return = "npv") %>% 
+  mutate_at(vars(contains("utility")), ~./1e9)
+rbe_h_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 5, return = "npv") %>% 
+  mutate_at(vars(contains("utility")), ~./1e9)
 
-# Step 6: NPV plots ----------------------------------------------------------------
+### Plots -----
 
-### Utility tradeoff (society vs. industry) - Low estimate
-utility_tradeoff_plot_npv_low <- rbe_l_npv %>%
-  dplyr::select(tot_effort_multiplier, contains("utility")) %>%
-  ggplot()+
-  # Layout
-  geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_point(aes(x = society_utility/1e6, y = industry_utility/1e6, size = tot_effort_multiplier, color = utility/1e6))+
-  # Current effort
-  geom_hline(yintercept = rbe_l_npv$industry_utility[rbe_l_npv$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  geom_vline(xintercept = rbe_l_npv$society_utility[rbe_l_npv$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  # Optimal values
-  annotate("point", x = unlist(rbe_l_npv[which(rbe_l_npv$society_utility == max(rbe_l_npv$society_utility)), "society_utility"]/1e6),
-           y = unlist(rbe_l_npv[which(rbe_l_npv$society_utility == max(rbe_l_npv$society_utility)), "industry_utility"]/1e6), shape = 17, size = 4)+
-  annotate("point", x = unlist(rbe_l_npv[which(rbe_l_npv$industry_utility == max(rbe_l_npv$industry_utility)), "society_utility"]/1e6), 
-           y = unlist(rbe_l_npv[which(rbe_l_npv$industry_utility == max(rbe_l_npv$industry_utility)), "industry_utility"]/1e6), shape = 18, size = 4)+
-  # Theme
-  theme_basic_html()+
-  scale_x_continuous(limits = c(-1100, 0))+
-  scale_y_continuous(limits = c(-800, 100))+
-  scale_color_gradientn(colours = hcl.colors(10, "Blue-Red", rev = T),
-                        breaks =c(-500,-1000, -1500, -2000), limits = c(-2000, 0))+
-  # Labs
-  labs(x = "NPV of utility to society (million US$)", 
-       y = "NPV of utility to industry (million US$)", 
-       size = "Effort relative to BAU", 
-       color = "NPV of net utility (million US$)",
-       subtitle = "Low")
+# Utility tradeoff (global vs. industry) - Low estimate
+utility_tradeoff_plot_npv_low <- TradeoffPlot(dat = rbe_l_npv, 
+                                              x_var = "global_utility", y_var = "industry_utility", size_var = "tot_effort_multiplier", color_var = "utility", 
+                                              x_lim = c(-7,0), y_lim = c(-4,2), size_lim = c(0,2), color_lim = c(-10, 18), 
+                                              x_lab = "Global benefit (NPV, billion US$)", y_lab = "Industry benefit (NPV, billion US$)", 
+                                              size_lab = "Effort relative to BAU", 
+                                              color_lab = "Net benefit (NPV, billion US$)", subtitle = "Low",
+                                              save_path = file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "utility_tradeoff_plot_npv_low.png"), width_in = 6, height_in = 6)
 
-# Save
-save_plots(utility_tradeoff_plot_npv_low,
-           file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "npv_utility_tradeoff_plot_low.png"),
-           width_in = 8,
-           height_in = 6)
+utility_tradeoff_plot_npv_low
 
-### Utlity tradeoff (society vs. industry) - High estimate
-utility_tradeoff_plot_npv_high <- rbe_h_npv %>%
-  dplyr::select(tot_effort_multiplier, contains("utility")) %>%
-  ggplot()+
-  # Layout
-  geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
-  geom_point(aes(x = society_utility/1e6, y = industry_utility/1e6, size = tot_effort_multiplier, color = utility/1e6))+
-  # Current effort
-  geom_hline(yintercept = rbe_h_npv$industry_utility[rbe_h_npv$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  geom_vline(xintercept = rbe_h_npv$society_utility[rbe_h_npv$tot_effort_multiplier == 1]/1e6, linetype = "dashed", color = "purple")+
-  # Optimal values
-  annotate("point", x = unlist(rbe_h_npv[which(rbe_h_npv$society_utility == max(rbe_h_npv$society_utility)), "society_utility"]/1e6),
-           y = unlist(rbe_h_npv[which(rbe_h_npv$society_utility == max(rbe_h_npv$society_utility)), "industry_utility"]/1e6), shape = 17, size = 4)+
-  annotate("point", x = unlist(rbe_h_npv[which(rbe_h_npv$industry_utility == max(rbe_h_npv$industry_utility)), "society_utility"]/1e6), 
-           y = unlist(rbe_h_npv[which(rbe_h_npv$industry_utility == max(rbe_h_npv$industry_utility)), "industry_utility"]/1e6), shape = 18, size = 4)+
-  # Theme
-  theme_basic_html()+
-  scale_x_continuous(limits = c(-1100, 0))+
-  scale_y_continuous(limits = c(-800, 100))+
-  scale_color_gradientn(colours = hcl.colors(10, "Blue-Red", rev = T),
-                        breaks =c(-500,-1000, -1500, -2000), limits = c(-2000, 0))+
-  labs(x = "NPV of utility to society (million US$)", 
-       y = "NPV of utility to industry (million US$)", 
-       size = "Effort relative to BAU", 
-       color = "NPV of net utility (million US$)",
-       subtitle = "High")
+# Utility tradeoff (global vs. industry) - High estimate
+utility_tradeoff_plot_npv_high <- TradeoffPlot(dat = rbe_h_npv, 
+                                              x_var = "global_utility", y_var = "industry_utility", size_var = "tot_effort_multiplier", color_var = "utility", 
+                                              x_lim = c(-7,0), y_lim = c(-4,20), size_lim = c(0,2), color_lim = c(-10, 30), 
+                                              x_lab = "Global benefit (NPV, billion US$)", y_lab = "Industry benefit (NPV, billion US$)", 
+                                              size_lab = "Effort relative to BAU", 
+                                              color_lab = "Net benefit (NPV, billion US$)", subtitle = "High",
+                                              save_path = file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "utility_tradeoff_plot_npv_high.png"), width_in = 6, height_in = 6)
 
-# Save
-save_plots(utility_tradeoff_plot_npv_high,
-           file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "npv_utility_tradeoff_plot_high.png"),
-           width_in = 8,
-           height_in = 6)
+utility_tradeoff_plot_npv_high
 
 # Combine plots
 utility_tradeoff_npv_plot <- cowplot::plot_grid(cowplot::plot_grid(utility_tradeoff_plot_npv_low+theme(legend.position = "none"), 
                                                                    utility_tradeoff_plot_npv_high+theme(legend.position = "none"), ncol = 2),
                                             get_legend(utility_tradeoff_plot_npv_low), ncol = 1, rel_heights = c(2,0.5))
 
+utility_tradeoff_npv_plot
+
 # Save
 save_plots(utility_tradeoff_npv_plot,
-           file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "npv_utility_tradeoff_plot.png"),
-           width_in = 12,
+           file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "npv_utility_tradeoff_plot.png"),
+           width_in = 8,
            height_in = 6)
 
+### OLD ------------------------------------------------------------------------
+
+# ### Full set of plots
+# 
+# # Fishing
+# projection_plots_fishing <- rbe_l %>%
+#   dplyr::select(-t) %>%
+#   mutate_at(vars("revenue", "costs", "profit"), ~./1e6) %>%
+#   gather(parameter, value, -effort_multiplier) %>%
+#   dplyr::filter(parameter %in% c("harvest", "revenue", "costs", "profit")) %>%
+#   mutate(parameter = factor(parameter, levels = c("harvest", "revenue", "costs", "profit"), 
+#                             labels = c("Harvest (mt)", "Revenue (million US$)", "Costs (million US$)", "Profits (million US$)"), ordered = T)) %>%
+#   ggplot()+
+#   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "purple")+
+#   theme_basic_html()+
+#   labs(x = "Effort", y = "")+
+#   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+# 
+# # Direct employment
+# projection_plots_de <- rbe_l %>%
+#   dplyr::select(-t) %>%
+#   mutate_at(vars("direct_value"), ~./1e6) %>%
+#   gather(parameter, value, -effort_multiplier) %>%
+#   dplyr::filter(parameter %in% c("direct_fte", "direct_value")) %>%
+#   mutate(parameter = factor(parameter, levels = c("direct_fte", "direct_value"), labels = c("Direct FTE jobs", "Direct employment value (million US$)"), ordered = T)) %>%
+#   ggplot()+
+#   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "darkgreen")+
+#   theme_basic_html()+
+#   labs(x = "Effort", y = "")+
+#   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+# 
+# # # Indirect employment
+# # projection_plots_ide <- rbe_l %>%
+# #   dplyr::select(-t) %>%
+# #   mutate_at(vars("indirect_value"), ~./1e6) %>%
+# #   gather(parameter, value, -effort_multiplier) %>%
+# #   dplyr::filter(parameter %in% c("indirect_fte", "indirect_value")) %>%
+# #   mutate(parameter = factor(parameter, levels = c("indirect_fte", "indirect_value"), labels = c("Indirect FTE jobs", "Indirect employment value (million US$)"), ordered = T)) %>%
+# #   ggplot()+
+# #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "aquamarine4")+
+# #   theme_basic_html()+
+# #   labs(x = "Effort", y = "")+
+# #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+# 
+# # Protein
+# projection_plots_protein <- rbe_l %>%
+#   dplyr::select(-t) %>%
+#   mutate_at(vars("protein_value"), ~./1e6) %>%
+#   gather(parameter, value, -effort_multiplier) %>%
+#   dplyr::filter(parameter %in% c("food_provided", "protein_value")) %>%
+#   mutate(parameter = factor(parameter, levels = c("food_provided", "protein_value"), labels = c("Food provided (mt)", "Protein value (million US$)"), ordered = T)) %>%
+#   ggplot()+
+#   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "cornflowerblue")+
+#   theme_basic_html()+
+#   labs(x = "Effort", y = "")+
+#   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+# 
+# # Carbon 
+# projection_plots_carbon <- rbe_l %>%
+#   dplyr::select(-t) %>%
+#   mutate_at(vars("carbon_emitted", "carbon_disturbed"), ~./1e6) %>%
+#   gather(parameter, value, -effort_multiplier) %>%
+#   dplyr::filter(parameter %in% c("carbon_emitted", "carbon_disturbed")) %>%
+#   mutate(parameter = factor(parameter, levels = c("carbon_emitted", "carbon_disturbed"), labels = c("Value of C emitted from fuel (million US$)", "Value of C emitted from sediment (million US$)"), ordered = T)) %>%
+#   ggplot()+
+#   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "orange")+
+#   theme_basic_html()+
+#   labs(x = "Effort", y = "")+
+#   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+# 
+# # Discards
+# # projection_plots_discards <- rbe_l %>%
+# #   dplyr::select(-t) %>%
+# #   mutate_at(vars("carbon_emitted", "carbon_disturbed"), ~./1e6) %>%
+# #   gather(parameter, value, -effort_multiplier) %>%
+# #   dplyr::filter(parameter %in% c("carbon_emitted", "carbon_disturbed")) %>%
+# #   mutate(parameter = factor(parameter, levels = c("carbon_emitted", "carbon_disturbed"), labels = c("Value of C emitted from fuel (million US$)", "Value of carbon emitted from sediment (million US$)"), ordered = T)) %>%
+# #   ggplot()+
+# #   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "orange")+
+# #   theme_basic_html()+
+# #   labs(x = "Effort", y = "")+
+# #   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+# 
+# # Utility
+# projection_plots_utility <- rbe_l %>%
+#   dplyr::select(-t) %>%
+#   mutate_at(vars("industry_utility", "society_utility", "utility"), ~./1e6) %>%
+#   gather(parameter, value, -effort_multiplier) %>%
+#   dplyr::filter(parameter %in% c("BvsK", "industry_utility", "society_utility", "utility")) %>%
+#   mutate(parameter = factor(parameter, levels = c("BvsK", "industry_utility", "society_utility", "utility"), labels = c("Stock size (B/K)", "Utility to industry (million US$)", "Utility to society (million US$", "Net utility (million US$)"), ordered = T)) %>%
+#   ggplot()+
+#   geom_line(aes(x = effort_multiplier, y = value, group = parameter), color = "black")+
+#   theme_basic_html()+
+#   labs(x = "Effort", y = "")+
+#   facet_wrap(~parameter, ncol = 1, scales = "free_y")
+# 
+#  
+# projection_plots_all <- cowplot::plot_grid(projection_plots_fishing, 
+#                                            plot_grid(NULL,
+#                                                      plot_grid(projection_plots_de,
+#                                                                projection_plots_protein,
+#                                                                projection_plots_carbon,
+#                                                                nrow = 1),
+#                                                      NULL,
+#                                                      ncol = 1,
+#                                                      rel_heights = c(1,2,1)),
+#                                            projection_plots_utility,
+#                                            nrow = 1,
+#                                            align = "h",
+#                                            rel_widths = c(1,3,1))
+# 
+# projection_plots_all
+# 
+# # Save
+# save_plots(projection_plots_all,
+#            file.path(gabon_project_dir, "figures", "02-main", "01-aggregate", "projection_plots_all.png"),
+#            width_in = 12,
+#            height_in = 6)

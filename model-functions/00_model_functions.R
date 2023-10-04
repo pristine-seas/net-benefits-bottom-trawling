@@ -41,7 +41,7 @@ GrowStock <- function(B, r, K, harvest_mt){
 # ------------------------------------------------------------------------------
 
 ### Fuel Costs [fleet-level]
-FuelCosts <- function(KW, SFC_g_kwh, frac_fishing, E_active_kwh, LF_fishing = 0.7, LF_cruising = 0.01, p_fuel_usd_mt){
+FuelCosts <- function(KW, SFC_g_kwh, frac_fishing, E_active_kwh, LF_fishing = 0.6, LF_cruising = 0.0005, p_fuel_usd_mt){
   
   # Calculate effective hours fishing
   effective_h_fishing <- ((E_active_kwh/KW)*frac_fishing) * LF_fishing
@@ -59,7 +59,7 @@ FuelCosts <- function(KW, SFC_g_kwh, frac_fishing, E_active_kwh, LF_fishing = 0.
   fuel_cost = p_fuel_usd_mt * (fuel_consumed_g/1e6)
   
   return(list(fuel_consumed_l = fuel_consumed_l,
-              fuel_consumed_mt = fuel_consumed_g/1e6,
+              fuel_consumed_mt = (fuel_consumed_g/1e6),
               fuel_cost_usd = fuel_cost))
 }
 
@@ -69,7 +69,7 @@ FuelCosts <- function(KW, SFC_g_kwh, frac_fishing, E_active_kwh, LF_fishing = 0.
 LaborCosts <- function(E_active_kwh, KW, crew_size, crew_wage_usd_person_day){
   
   # Calculate labor utilized
-  direct_person_days <- ((E_active_kwh/KW)*(1/24)) * crew_size
+  direct_person_days <- ((E_active_kwh/(KW*24))) * crew_size
   direct_fte <- direct_person_days/83 # Check on this calculation
 
   # Calculate labor costs
@@ -89,7 +89,7 @@ Profits <- function(q, E_active_kwh, frac_fishing, phi, total_costs, B, p_exvess
   # Harvest and revenue 
   harvest <- pmax(q * (E_active_kwh * frac_fishing) * (B * phi), 0)
   revenue <- p_exvessel_usd_mt * harvest
-   
+  
   if(version == "1"){
     
     subsidies <- NA

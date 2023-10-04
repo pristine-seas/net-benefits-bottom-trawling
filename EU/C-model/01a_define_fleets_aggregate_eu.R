@@ -37,19 +37,16 @@ bio_data_out <- bio_data_raw %>%
 bio_input <- list(
   
   ## Biological
-  # B_t: Total biomass (timeseries)
-  # r: growth rate
-  # K: carrying capacity
-  B_0 = bio_data_out$biomass[bio_data_out$year == 2021]*1.2, # Adjusting to account for improvements since this database was generated
-  r = bio_data_out$g[bio_data_out$year == 2021],
-  K = bio_data_out$K[bio_data_out$year == 2021]
+  B_0 = bio_data_out$biomass[bio_data_out$year == 2021],                        # B_0: biomass in base year (mt)
+  r = bio_data_out$g[bio_data_out$year == 2021],                                # r: growth rate
+  K = bio_data_out$K[bio_data_out$year == 2021]                                 # K: carrying capacity (mt)
 )
 
 # Step 3: Wrangle fleet information --------------------------------------------
-# Load information by fleet
-model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "all_utility_by_fleet_year.rds"))
+# Load information by year - already aggregated across all flag states
+model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "all_utility_by_year.rds"))
 
-# For this run, aggregate, and use 2017 data only
+# For this run use 2021 data only
 md <- model_data_raw %>%
   dplyr::filter(year == 2021)
 
@@ -63,74 +60,45 @@ catchability <- sum(md$catch_mt)/(sum(md$tot_fishing_kwh)*bio_input$B_0)
 fleet_input_low <- list(
   
   ## Profits
-  # p_ex_t: Ex-vessel price (single value or value per fleet) [$/mt]
-  # q_f: Catchability (single value per fleet) [kWh^-1]
-  # E_f_t: Total effort for the fleet (single value or timeseries per fleet) [active kWh]
-  # phi_f: Fraction of biomass accessible to the fleet (single value per fleet) [0-1]
-  # subs_f: Total subsidies provided to the fleet (single value or timeseries per fleet) [$]
-  # frac_fishing_f: Fraction of total active kWh that are spent fishing [0-1]
-  p_exvessel_usd_mt = sum(md$rev_usd)/sum(md$catch_mt),
-  q = catchability,
-  E_active_kwh = sum(md$tot_active_kwh),
-  phi = 1, # All biomass is accessible
-  bad_subs_usd_kwh = sum(md$bad_subs_usd)/sum(md$tot_active_kwh),
-  tot_subs_usd_kwh = sum(md$tot_subs_usd)/sum(md$tot_active_kwh),
-  frac_fishing = sum(md$tot_fishing_kwh)/sum(md$tot_active_kwh),
-                    # mean(md$fishing_frac_of_active_kwh) # yields a very different result - 1 order of mag higher
+  p_exvessel_usd_mt = md$rev_usd/md$catch_mt,                                   # Average ex-vessel landings price ($/mt)
+  q = catchability,                                                             # Catchability (kWh^-1)
+  E_active_kwh = md$tot_active_kwh,                                             # Total effort (active kWh)
+  phi = 1,                                                                      # Fraction of biomass accessible to the fleet (0-1)
+  bad_subs_usd_kwh = md$bad_subs_usd/md$tot_active_kwh,                         # Operating subsidies per active kWh ($/kWh)
+  tot_subs_usd_kwh = md$tot_subs_usd/md$tot_active_kwh,                         # Total subsidies per active kWh ($/kWh)
+  frac_fishing = md$tot_fishing_kwh/md$tot_active_kwh,                          # Fraction of total active kWh spent fishing
+                 #mean(md$fishing_frac_of_active_kwh) # old version
   
   ## Costs/Direct Employment
-  # frac_total_costs_f: Fraction that fuel and labor make up of total costs (single value per fleet)
-  # KW_f: Total engine power for the fleet (timeseries by vessel or by fleet) [kwH]
-  # SFC_f: Average specific fuel consumption for all vessels in the fleet (single value per fleet) [g/kWh]
-  # LF_fishing_f: Average loading factor when fishing for all vessels in the fleet (single value per fleet)
-  # LF_cruising_f: Average loading factor when cruising for all vessels in the fleet (single value per fleet)
-  # p_fuel_t: Price of fuel (single value or timeseries) [$/g] - check units
-  # crew_size_f: Average crew size for all vessels in the fleet (single value per fleet) [# persons]
-  # crew_wage_f: Average crew wage (per day) across all vessels in the fleet (single value per fleet) [$/person active day]
-  frac_total_costs = (sum(md$total_labor_cost)+sum(md$total_fuel_cost_high))/sum(md$total_cost_high),
-  KW = sum(md$tot_engine_power_kw),
-  SFC_g_kwh = mean(md$avg_main_sfc), # High end estimate of SFC for this version = higher fuel costs
-  LF_fishing = 0.7,
-  LF_cruising = 0.01,
-  p_fuel_usd_mt = (sum(md$total_fuel_cost_high)/sum(md$total_fuel_consumption_high)),
-  crew_size = mean(md$avg_crew),
-  crew_wage_usd_person_day = sum(md$total_labor_cost)/(sum(md$tot_active_days)*mean(md$avg_crew)),
+  frac_total_costs = (md$total_labor_cost + md$total_fuel_cost_high)/md$total_cost_high, # Fraction of total costs made up by fuel and labor
+  KW = md$tot_engine_power_kw,                                                  # Total engine power (kW)
+  SFC_g_kwh = md$avg_main_sfc,                                                  # Average specific fuel consumption (g/kWh) - HIGH
+  LF_fishing = 0.7,                                                             # Average loading factor when fishing
+  LF_cruising = 0.01,                                                           # Average loading factor when cruising
+  p_fuel_usd_mt = md$total_fuel_cost_high/md$total_fuel_consumption_high,       # Average price of fuel ($/mt) - HIGH data
+  crew_size = md$avg_crew,                                                      # Average crew size (persons)
+  crew_wage_usd_person_day = md$total_labor_cost/(md$tot_active_days * md$avg_crew), # Average crew wage ($/person * active day)
   
-  ## Indirect Employment - NOT INCLUDING RIGHT NOW
-  # frac_processing_f: Fraction of total harvest from the fleet that is processed domestically (single value per fleet)
-  # kappa: Factor scaling harvest to number of people involved in processing
-  # processing_wage: Average annual wage for a person employed in the processing sector
-  frac_processing = 0,
-  kappa = 0,
-  processing_wage = 0,
+  # ## Indirect Employment - NOT INCLUDING RIGHT NOW
+  # frac_processing = 0,                                                          # Fraction of harvest processed domestically
+  # kappa = 0,                                                                    # Factor scaling harvest to persons employed in processing sector
+  # processing_wage = 0,                                                          # Average annual processing wage ($/person * year)
   
   ## Food Provisioning
-  # frac_consumption_f: Fraction of total harvest from the fleet that is consumed domestically (single value per fleet)
-  # protein_content_f: Average protein content of fish harvested by the fleet that is consumed (single value per fleet) [g protein/mt catch]
-  # p_protein_t: Average price of protein consumed domestically (single value or timeseries) [$/g]
-  frac_consumption = sum(md$catch_hc_mt)/sum(md$catch_mt),
-  protein_content_g_mt = 0.18 * 1e6, # convert g protein/g fish to g protein/mt fish
-  p_protein_usd_g = 4 / 453.6, # Low price for this version, convert $/lb to $/g
+  frac_consumption = md$catch_hc_mt / md$catch_mt,                              # Fraction of harvest for human consumption
+  protein_content_g_mt = 0.18 * 1e6, # convert g/g to g/mt                      # Average protein content of fish harvested (g protein/mt harvest)
+  p_protein_usd_g = 4 / 453.6, # convert $/lb to $/g                            # Average market price of protein consumed domestically ($/g) - LOW
   
   ## Carbon
-  # cost_carbon_t: Social cost of carbon [$/mt]
-  # carbon_stored_mt: Total amount of carbon stored in the first meter of sediment in trawled pixels [mt?]
-  # depletion_factor: Average depletion factor for area trawled
-  # prop_labile: Avg proportion that is labile in area fished by the fleet
-  # deg_rate_constant: Constant 
-  # penetration_depth_m: Average penetration depth of gear in the fleet [m]
-  # dist_m_h: Average distance traveled in one hour of fishing by vessels in the fleet [m/h]
-  # W_m: average width of gear for vessels in the fleet [m]
-  # A_km3: volume trawled by the fishery [km3] - total fishing area (km2) times first meter of sediment
-  cost_carbon_usd_mt = 190, # High cost for this version
-  carbon_stored_mt = sum(md$tot_carbon),
-  depletion_factor = mean(md$avg_depletion_factor),
-  prop_labile = mean(md$avg_p_labile),
-  deg_rate_constant = mean(md$avg_k_decay),
-  penetration_depth_m = mean(md$avg_p_depth_m),
-  dist_m_h = (sum(md$tot_distance_fished_nm)/sum(md$tot_fishing_hours))*1852, # 1852 m in 1 nautical mile
-  W_m = mean(md$avg_gear_width_m),
-  A_km3 = sum(md$area_km3)
+  cost_carbon_usd_mt = 190,                                                     # Social cost of emitted carbon ($/mt) - HIGH
+  carbon_stored_mt = md$tot_carbon,                                             # Carbon stored in first meter of sediment in fishing area (mt)
+  depletion_factor = md$avg_depletion_factor,                                   # Average historical depletion factor for fishing area
+  prop_labile = md$avg_p_labile,                                                # Average fraction of carbon that is labile in fishing area
+  deg_rate_constant = md$avg_k_decay,                                           # Average degradation rate constant for fishing area
+  penetration_depth_m = md$avg_p_depth_m,                                       # Average penetration depth of fishing gear (m)
+  dist_m_h = (md$tot_distance_fished_nm / md$tot_fishing_hours) * 1852,         # Average distance fished in one hour (m/h) - 1852 m in 1 nautical mile
+  W_m = mean(md$avg_gear_width_m),                                              # Average width of fishing gear (m)
+  A_km3 = sum(md$area_km3)                                                      # Total volume of fishing area (km3) - fishing area (km2) * 1 m
                     
 )
 
@@ -140,80 +108,49 @@ save(bio_input, fleet_input_low,
 
 # ----
 
-# We're going to do two input versions
 # Version 2: high estimates of positive attributes and low estimates of negative attributes
 fleet_input_high <- list(
   
   ## Profits
-  # p_ex_t: Ex-vessel price (single value or value per fleet) [$/mt]
-  # q_f: Catchability (single value per fleet) [kWh^-1]
-  # E_f_t: Total effort for the fleet (single value or timeseries per fleet) [active kWh]
-  # phi_f: Fraction of biomass accessible to the fleet (single value per fleet) [0-1]
-  # subs_f: Total subsidies provided to the fleet (single value or timeseries per fleet) [$]
-  # frac_fishing_f: Fraction of total active kWh that are spent fishing [0-1]
-  p_exvessel_usd_mt = sum(md$rev_usd)/sum(md$catch_mt),
-  q = catchability,
-  E_active_kwh = sum(md$tot_active_kwh),
-  phi = 1, # All biomass is accessible
-  bad_subs_usd_kwh = sum(md$bad_subs_usd)/sum(md$tot_active_kwh),
-  tot_subs_usd_kwh = sum(md$tot_subs_usd)/sum(md$tot_active_kwh),
-  frac_fishing = sum(md$tot_fishing_kwh)/sum(md$tot_active_kwh),
-                  #mean(md$fishing_frac_of_active_kwh),
-  ## Costs/Direct Employment
-  # frac_total_costs_f: Fraction that fuel and labor make up of total costs (single value per fleet)
-  # KW_f: Total engine power for the fleet (timeseries by vessel or by fleet) [kwH]
-  # SFC_f: Average specific fuel consumption for all vessels in the fleet (single value per fleet) [g/kWh]
-  # LF_fishing_f: Average loading factor when fishing for all vessels in the fleet (single value per fleet)
-  # LF_cruising_f: Average loading factor when cruising for all vessels in the fleet (single value per fleet)
-  # p_fuel_t: Price of fuel (single value or timeseries) [$/g] - check units
-  # crew_size_f: Average crew size for all vessels in the fleet (single value per fleet) [# persons]
-  # crew_wage_f: Average crew wage across all vessels in the fleet (single value per fleet) [$/person active days]
-  frac_total_costs = (sum(md$total_labor_cost) + sum(md$total_fuel_cost_low))/sum(md$total_cost_low),
-  KW = sum(md$tot_engine_power_kw),
-  SFC_g_kwh = mean(md$avg_main_sfc_low), # Low end estimate for this version = lower fuel costs
-  LF_fishing = 0.7,
-  LF_cruising = 0.01,
-  p_fuel_usd_mt = (sum(md$total_fuel_cost_low)/sum(md$total_fuel_consumption_low)),
-  crew_size = mean(md$avg_crew),
-  crew_wage_usd_person_day = sum(md$total_labor_cost)/(sum(md$tot_active_days)*mean(md$avg_crew)),
+  p_exvessel_usd_mt = md$rev_usd/md$catch_mt,                                   # Average ex-vessel landings price ($/mt)
+  q = catchability,                                                             # Catchability (kWh^-1)
+  E_active_kwh = md$tot_active_kwh,                                             # Total effort (active kWh)
+  phi = 1,                                                                      # Fraction of biomass accessible to the fleet (0-1)
+  bad_subs_usd_kwh = md$bad_subs_usd/md$tot_active_kwh,                         # Operating subsidies per active kWh ($/kWh)
+  tot_subs_usd_kwh = md$tot_subs_usd/md$tot_active_kwh,                         # Total subsidies per active kWh ($/kWh)
+  frac_fishing = md$tot_fishing_kwh/md$tot_active_kwh,                          # Fraction of total active kWh spent fishing
+  #mean(md$fishing_frac_of_active_kwh) # old version
   
-  ## Indirect Employment - NOT INCLUDING HERE
-  # frac_processing_f: Fraction of total harvest from the fleet that is processed domestically (single value per fleet)
-  # kappa: Factor scaling harvest to number of people involved in processing
-  # processing_wage: Average annual wage for a person employed in the processing sector
-  frac_processing = 0,
-  kappa = 0,
-  processing_wage = 0,
+  ## Costs/Direct Employment
+  frac_total_costs = (md$total_labor_cost + md$total_fuel_cost_high)/md$total_cost_high, # Fraction of total costs made up by fuel and labor
+  KW = md$tot_engine_power_kw,                                                  # Total engine power (kW)
+  SFC_g_kwh = md$avg_main_sfc_low,                                              # Average specific fuel consumption (g/kWh) - LOW
+  LF_fishing = 0.7,                                                             # Average loading factor when fishing
+  LF_cruising = 0.01,                                                           # Average loading factor when cruising
+  p_fuel_usd_mt = md$total_fuel_cost_low/md$total_fuel_consumption_low,         # Average price of fuel ($/mt) - LOW data
+  crew_size = md$avg_crew,                                                      # Average crew size (persons)
+  crew_wage_usd_person_day = md$total_labor_cost/(md$tot_active_days * md$avg_crew), # Average crew wage ($/person * active day)
+  
+  # ## Indirect Employment - NOT INCLUDING RIGHT NOW
+  # frac_processing = 0,                                                          # Fraction of harvest processed domestically
+  # kappa = 0,                                                                    # Factor scaling harvest to persons employed in processing sector
+  # processing_wage = 0,                                                          # Average annual processing wage ($/person * year)
   
   ## Food Provisioning
-  # frac_consumption_f: Fraction of total harvest from the fleet that is consumed domestically (single value per fleet)
-  # protein_content_f: Average protein content of fish harvested by the fleet that is consumed (single value per fleet) [g protein/mt catch]
-  # p_protein_t: Average price of protein consumed domestically (single value or timeseries) [$/g]
-  frac_consumption = sum(md$catch_hc_mt)/sum(md$catch_mt),
-  protein_content_g_mt = 0.18*1e6, # convert g protein/g fish to g protein/mt fish
-  p_protein_usd_g = 7/453.6, # High version for this one, conver $/lb to $/g
+  frac_consumption = md$catch_hc_mt / md$catch_mt,                              # Fraction of harvest for human consumption
+  protein_content_g_mt = 0.18 * 1e6, # convert g/g to g/mt                      # Average protein content of fish harvested (g protein/mt harvest)
+  p_protein_usd_g = 7 / 453.6, # convert $/lb to $/g                            # Average market price of protein consumed domestically ($/g) - HIGH
   
   ## Carbon
-  # cost_carbon_usd_mt: Social cost of carbon [$/mt]
-  # carbon_stored_mt: Total amount of carbon stored in the first meter of sediment in trawled pixels [mt?]
-  # depletion_factor: Average depletion factor for area trawled
-  # prop_resettle: Proportion that resettles
-  # prop_labile: Proportion that is labile
-  # deg_rate_constant: 
-  # penetration_depth_f: Average penetration depth of gear in the fleet [m - equivalent to the fraction of the first 1m penetrated]
-  # dist: Average distance traveled in one hour of fishing by vessels in the fleet [m/h]
-  # W_f: average width of gear for vessels in the fleet [m]
-  # A: area trawled in the fishery [km3]
-  cost_carbon_usd_mt = 51, # Low cost for this version
-  carbon_stored_mt = sum(md$tot_carbon),
-  depletion_factor = mean(md$avg_depletion_factor),
-  prop_resettle = mean(md$avg_depletion_factor),
-  prop_labile = mean(md$avg_p_labile), 
-  deg_rate_constant = mean(md$avg_k_decay),
-  penetration_depth_m = mean(md$avg_p_depth_m),
-  dist_m_h = (sum(md$tot_distance_fished_nm)/sum(md$tot_fishing_hours))*1852, # Average distance trawled in an hour of fishing (m)
-  W_m = mean(md$avg_gear_width_m),
-  A_m2 = sum(md$area_km2)*1e6 # convert km2 to m2
+  cost_carbon_usd_mt = 51,                                                      # Social cost of emitted carbon ($/mt) - LOW
+  carbon_stored_mt = md$tot_carbon,                                             # Carbon stored in first meter of sediment in fishing area (mt)
+  depletion_factor = md$avg_depletion_factor,                                   # Average historical depletion factor for fishing area
+  prop_labile = md$avg_p_labile,                                                # Average fraction of carbon that is labile in fishing area
+  deg_rate_constant = md$avg_k_decay,                                           # Average degradation rate constant for fishing area
+  penetration_depth_m = md$avg_p_depth_m,                                       # Average penetration depth of fishing gear (m)
+  dist_m_h = (md$tot_distance_fished_nm / md$tot_fishing_hours) * 1852,         # Average distance fished in one hour (m/h) - 1852 m in 1 nautical mile
+  W_m = mean(md$avg_gear_width_m),                                              # Average width of fishing gear (m)
+  A_km3 = sum(md$area_km3)                                                      # Total volume of fishing area (km3) - fishing area (km2) * 1 m
   
 )
 
