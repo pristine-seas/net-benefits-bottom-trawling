@@ -173,14 +173,19 @@ CarbonEmitted <- function(fuel_consumed_mt, emissions_factor = 3.17, c_to_co2_co
 ### Swept volume ratio [fleet-level calculation]
 SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, W_m, A_km3, penetration_depth_m){
   
-  # Distance swept (m)
-  dist_swept <- ((E_active_kwh/KW)*frac_fishing) * dist_m_h
+  # # Distance swept (m)
+  # area_swept <- ((E_active_kwh/KW)*frac_fishing) * dist_m_h * W_m
+  # 
+  # # Volume swept (km3)
+  # volume_swept <- (penetration_depth_m * area_swept)/1e9 # convert m3 to km3
+  # 
+  # # SVR (ratio)
+  # svr <- volume_swept/A_km3
   
-  # Volume swept (km3)
-  volume_swept <- (penetration_depth_m * W_m * dist_swept)/1e9 # convert m3 to km3
-  
-  # SVR (ratio)
-  svr <- volume_swept/A_km3
+  # This is the way it's written in our text and it returns a result equivalent to that which we calculate for the present
+  area_swept <- (((E_active_kwh/KW) * frac_fishing) * dist_m_h * W_m)/1e6
+  frac_area_swept <- area_swept / (A_km3)
+  svr <- frac_area_swept * penetration_depth_m # penetration depth in meters is the same as the penetration depth as a fraction of the first meter
   
   return(svr)
 }
@@ -188,7 +193,7 @@ SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, W_m, A_km3, penetratio
 # ------------------------------------------------------------------------------
 
 ### Carbon Disturbed [fleet-level]
-CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t = t, carbon_mt, depletion_factor, cost_carbon_usd_mt,
+CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t, carbon_mt, depletion_factor, cost_carbon_usd_mt,
                             co2_to_c_conversion = 0.2725, c_to_co2_conversion = 3.67, co2_mt_to_mol = 22722){
   
   # Fraction released 
@@ -215,19 +220,6 @@ CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_con
 }
 
 # ------------------------------------------------------------------------------
-
-# ### Total Carbon [fleet-level calculation]
-# # 
-# CarbonTotal <- function(CE, CD_f){
-#   
-#   # Stop execution if following conditions are not met:
-#   stopifnot(length(CE_f) == length(CD_f))
-#   
-#   # Get total value of carbon emitted and disturbed
-#   sigma <- CE_f + CD_f
-#   
-#   return(sigma)
-# }
 
 ### Discards [fleet-level calculation]
 Discards <- function(harvest_mt, frac_discarded, p_discards_usd_mt){

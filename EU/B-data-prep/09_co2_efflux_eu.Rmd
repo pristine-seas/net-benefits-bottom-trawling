@@ -187,7 +187,7 @@ estimateSVR <- function(sv, params){
 calculateCO2Flux <- function(svr, params, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67){
   
   # Fraction released 
-  frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay))
+  frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay*1))
   
   # Magnitude of released carbon
   c <- params$carbon * params$depletion_factor * frac_released

@@ -7,34 +7,33 @@ TradeoffPlot <- function(dat, var_conversion = 1e9,
                          x_lab = "Public benefit (billion US$)", y_lab = "Industry benefit (billion US$)", size_lab = "Effort relative to BAU", 
                          color_lab = "Net benefit (billion US$)", subtitle = "Low", save_path, width_in = 6, height_in = 6, show_best = T){
   
+  # Plot data
+  p_dat <- dat %>%
+    mutate_at(vars(any_of(c(x_var, y_var, color_var))), ~./var_conversion)
+  
   # Get current values
-  curr <- dat %>%
-    mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+  curr <- p_dat %>%
     dplyr::filter(get(size_var) == 1) %>%
     dplyr::select(x = any_of(x_var), y = any_of(y_var))
   
   if(show_best){ 
     # Get best values
-    best_x <- dat %>%
-      mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+    best_x <- p_dat %>%
       dplyr::filter(get(x_var) == max(get(x_var))) %>%
       dplyr::select(x = any_of(x_var), y = any_of(y_var))
   
-    best_y <- dat %>%
-      mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+    best_y <- p_dat %>%
       dplyr::filter(get(y_var) == max(get(y_var))) %>%
       dplyr::select(x = any_of(x_var), y = any_of(y_var))
   
-    best_color <- dat %>%
-      mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+    best_color <- p_dat %>%
       dplyr::filter(get(color_var) == max(get(color_var))) %>%
       dplyr::select(x = any_of(x_var), y = any_of(y_var))
   }
   
   # Plot
-  p <- dat %>%
-    dplyr::select(any_of(x_var, y_var, size_var, color_var)) %>%
-    mutate_at(vars(any_of(x_var, y_var, color_var)), ~./var_conversion) %>%
+  p <- p_dat %>%
+    dplyr::select(any_of(c(x_var, y_var, size_var, color_var))) %>%
     ggplot()+
     
     # 0 Lines
@@ -45,21 +44,21 @@ TradeoffPlot <- function(dat, var_conversion = 1e9,
     geom_point(aes_string(x = x_var, y = y_var, size = size_var, color = color_var))+  # All effort
     
     # BAU values
-    geom_hline(yintercept = curr$y, linetype = "dashed", color = "purple")+
-    geom_vline(xintercept = curr$x, linetype = "dashed", color = "purple")+ 
+    geom_hline(yintercept = curr$y, linetype = "dashed", color = "cyan4")+
+    geom_vline(xintercept = curr$x, linetype = "dashed", color = "cyan4")+ 
     
     # Theme
     theme_basic_html()+                                                          
     scale_x_continuous(limits = x_lim)+
     scale_y_continuous(limits = y_lim)+
-    scale_color_gradient2(limits = color_lim)+
-    
+    scale_color_gradient2(limits = color_lim, mid = "grey", low = "red", high = "blue")+
+
     # Labs
     labs(x = x_lab, 
          y = y_lab, 
-         size = size_lab, 
          color = color_lab,
-         subtitle = subtitle)
+         subtitle = subtitle)+
+    guides(size = "none")
   
   if(show_best){
     p <- p + 
@@ -96,6 +95,8 @@ ProjectionPlots <- function(dat,
                             global_var_labels = c("C emissions (fuel)", "C emissions (sediment)"),
                             net_vars = c("profits", "local_utility", "global_utility"),
                             net_var_labels = c("Fishing industry", "Society (local)", "Society (global)"),
+                            tot_var = c("utility"),
+                            tot_var_label = "Net benefit",
                             color_pal = c("darkorchid4", "aquamarine4", "yellow2"),
                             by_fleet = F # For multiple fleets, do you want plots faceted by fleet? 
                             ){
@@ -190,15 +191,44 @@ ProjectionPlots <- function(dat,
       facet_wrap(~parameter, ncol = 3, scales = "free_y")+
       guides(color = "none")
     
+    ### Overall net benefit
+    p_tot <- p_dat %>%
+      dplyr::filter(parameter %in% tot_var) %>%
+      mutate(parameter = factor(parameter, levels = tot_var, labels = tot_var_label, ordered = T)) %>%
+      ggplot()+
+      
+      # 0 Lines
+      geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
+      geom_vline(xintercept = 1, linetype = "dashed", color = "grey", size = 1)+
+      
+      # Values
+      geom_line(aes_string(x = x_var, y = "value", group = "parameter"), size = 1, color = "grey6")+
+      
+      # Theme
+      theme_basic_html()+
+      labs(x = "", y = y_lab)+
+      facet_wrap(~parameter, ncol = 1, scales = "free_y")
+    
     ### Combine and arrange
-    p_combined <- cowplot::plot_grid(p_net + theme(plot.background = element_rect(color = "black", size = 2)),
-                                     cowplot::plot_grid(p_fi,
-                                                        plot_grid(p_local, NULL, ncol = 1, rel_heights = c(4.1, 1)),
-                                                        plot_grid(p_global, NULL, ncol = 1, rel_heights = c(2.2, 3)),
-                                                        ncol = 3),
-                                     rel_heights = c(0.75,3),
-                                     nrow = 2, align = "hv")
-      #theme(plot.margin = unit(c(0.5,0.5,0.5,0.5), "cm"))
+    p_combined <- plot_grid(
+      # Top plot
+      plot_grid(NULL, p_tot, NULL, rel_widths = c(0.5,1,0.5), nrow = 1),
+        
+      # Second row
+      p_net, 
+      #+ theme(plot.background = element_rect(color = "black", size = 2)),
+      
+      # Third row
+      plot_grid(p_fi,
+                plot_grid(p_local, NULL, ncol = 1, rel_heights = c(4.1, 1)),
+                plot_grid(p_global, NULL, ncol = 1, rel_heights = c(2.2, 3)),
+                ncol = 3),
+      
+      # Overall
+      rel_heights = c(1,0.75,3.25), nrow = 3, align = "hv")+
+      annotate("segment", x = 0, xend = 1, y = 0.8, yend = 0.8, color = "#363c4c", size = 1) +
+      annotate("segment", x = 0, xend = 1, y = 0.65, yend = 0.65, color = "#363c4c", size = 1)
     
     p_out <- add_sub(p_combined, label = x_lab, y  = 0, vjust = 0, size = 8, fontfamily = "Arial Bold", color = "#363c4c")
 

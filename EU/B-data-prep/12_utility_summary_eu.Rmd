@@ -21,6 +21,9 @@ library(scales)
 # Load helper script
 source(here::here("common.R"))
 
+# Define plot directory
+plot_dir <- file.path(eu_project_dir, "figures", "03-main", "utility")
+
 # Load vessel list with all components (except sediment carbon)
 vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd.rds"))
 
@@ -154,12 +157,22 @@ industry_benefits_fleet %>%
 ```
 
 ```{r}
+industry_benefits_fleet_plot <- DotRangePlot(dat = industry_benefits_fleet, plot_year = 2021,
+                                             var_group = "flag", var_low = "profit_subs_low", var_high = "profit_subs_high", facet_lab = "Fishing industry",
+                                             y_conversion = 1e6, x_lab = "Flag state", y_lab = "Value (million US$)",
+                                             save_path = file.path(plot_dir, "fishing_industry_benefit_by_flag_2021.png"), 
+                                             width_in = 6, height_in = 4)
+industry_benefits_fleet_plot
+```
+
+```{r}
 # Summarize non-monetary values
 industry_benefits_fleet %>%
   dplyr::filter(year == 2021) %>%
   dplyr::select(year, flag, any_of(fi_metrics_keep)) %>%
   mutate_at(vars(any_of(fi_metrics_keep)), ~round(., 0))
 ```
+
 
 And then some by year... 
 
@@ -211,6 +224,19 @@ local_society_benefits_fleet %>%
   dplyr::filter(year == 2021) %>%
   dplyr::select(year, flag, any_of(ls_values_keep)) %>%
   mutate_at(vars(any_of(ls_values_keep)), ~round(./1e6, 2))
+```
+
+```{r}
+lb_plot_dat <- local_society_benefits_fleet %>%
+  mutate(value_low = (value_protein_low + employment_value) - (tot_subs_usd + discards_value_usd),
+         value_high = (value_protein_high + employment_value) - (tot_subs_usd + discards_value_usd))
+
+local_benefits_fleet_plot <- DotRangePlot(dat = lb_plot_dat, plot_year = 2021,
+                                          var_group = "flag", var_low = "value_low", var_high = "value_high",
+                                          y_conversion = 1e6, x_lab = "Flag state", y_lab = "Value (million US$)", facet_lab = "Society (local)",
+                                          width_in = 6, height_in = 4, color_low = "aquamarine1", color_high = "aquamarine4",
+                                          save_path = file.path(plot_dir, "local_society_benefit_by_flag_2021.png"))
+local_benefits_fleet_plot
 ```
 
 ```{r}
@@ -271,6 +297,19 @@ global_society_benefits_fleet %>%
   dplyr::filter(year == 2021) %>%
   dplyr::select(year, flag, any_of(gs_values_keep)) %>%
   mutate_at(vars(any_of(gs_values_keep)), ~round(./1e6, 2))
+```
+
+```{r}
+gb_plot_dat <- global_society_benefits_fleet %>%
+  mutate(value_low = -1*(c_value_high_infl + sed_c_value_high),
+         value_high = -1*(c_value_low + sed_c_value_low))
+
+global_benefits_fleet_plot <- DotRangePlot(dat = gb_plot_dat, plot_year = 2021,
+                                          var_group = "flag", var_low = "value_low", var_high = "value_high", facet_lab = "Society (global)",
+                                          y_conversion = 1e6, x_lab = "Flag state", y_lab = "Value (million US$)",
+                                          width_in = 6, height_in = 4, color_low = "yellow", color_high = "yellow3",
+                                          save_path = file.path(plot_dir, "global_society_benefit_by_flag_2021.png"))
+global_benefits_fleet_plot
 ```
 
 ```{r}
@@ -358,6 +397,8 @@ write_rds(all_benefits_fleet, file.path(eu_project_dir, "data", "02-processed", 
 ```
 
 ## Plots
+
+### Aggregate 
 
 In order to make our main results plots, we first need to do some wrangling of the data. Let's do that here. For now, let's do all of this using the fleet-year level data. 
 
@@ -522,26 +563,79 @@ year_benefits_plot <- cowplot::plot_grid(
   cowplot::get_legend(all_benefits_year_plot),
   ncol = 1, rel_heights = c(4,1))
 
-save_plots(year_benefits_plot, file.path(eu_project_dir, "figures", "03-main", "utility", "utility_combo_plot_2021.png"),
+save_plots(year_benefits_plot, file.path(plot_dir, "utility_combo_plot_2021.png"),
            width_in = 8.5,
            height_in = 5.5)
 
 year_benefits_plot
 ```
 
-<!-- <!-- ## Totals --> -->
+### By fleet
 
-<!-- ```{r} -->
-<!-- fleet_out %>% -->
-<!--   dplyr::filter(year == 2017) %>% -->
-<!--   dplyr::select(year, company, contains("utility")) %>% -->
-<!--   mutate_if(is.numeric, function(x) round(x/1e6, 1)) -->
-<!-- ``` -->
+```{r}
+agg_benefits_fleet_plot <- plot_grid(industry_benefits_fleet_plot, 
+                               local_benefits_fleet_plot + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
+                               global_benefits_fleet_plot + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
+                               ncol = 3, align = "hv")
 
-<!-- ```{r} -->
-<!-- fleet_out %>% -->
-<!--   dplyr::filter(year == 2017) %>% -->
-<!--   dplyr::select(year, company, contains("utility")) %>% -->
-<!--   group_by(year) %>% -->
-<!--   summarize_if(is.numeric, function(x) round(sum(x)/1e6, 1)) -->
-<!-- ``` -->
+save_plots(agg_benefits_fleet_plot,
+          file.path(plot_dir, "combo_benefit_by_fleet_2021.png"),
+          width_in = 6.5,
+          height_in = 7)
+
+agg_benefits_fleet_plot
+```
+Let's try another version where we rank the flag states in order of importance to each benefit (fishing industry, local society, global society, and net)... Not sure if this will work... 
+
+```{r}
+library(GGally)
+
+rank_dat <- all_benefits_fleet %>%
+  mutate(global_utility_low = global_utility_low*-1) %>%
+  dplyr::filter(year == 2021) %>%
+  ungroup() %>%
+  dplyr::select(industry_utility_low, local_utility_low, global_utility_low, net_utility_low, flag) %>%
+  mutate_at(vars(contains("utility")), ~./1e6)
+
+colnames(rank_dat)[1:4] <- c("Fishing industry", "Society (local)", "Society (global)", "Net")
+
+fleet_names <- unique(rank_dat$flag)
+```
+
+```{r}
+# Define color palette
+rank_col_pal <- rep("lightgrey", times = length(fleet_names))
+names(rank_col_pal) <- fleet_names
+
+# Now manually set a few that we're interested in... 
+rank_col_pal[which(names(rank_col_pal) == "FRA")] <- "orange"
+rank_col_pal[which(names(rank_col_pal) == "ITA")] <- "coral4"
+rank_col_pal[which(names(rank_col_pal) == "ISL")] <- "purple"
+rank_col_pal[which(names(rank_col_pal) == "NOR")] <- "blue"
+```
+
+```{r}
+# Make plot
+rank_plot <- ggparcoord(rank_dat,
+    columns = 1:4, groupColumn = 5,
+    showPoints = TRUE, 
+    title = "",
+    alphaLines = 0.3,
+    scale = "globalminmax"
+    ) + 
+  scale_color_manual(values = rank_col_pal)+  
+  theme_basic_html()+
+  labs(x = "", y = "Value (million US$)")+
+  guides(color = "none")+
+  geom_hline(yintercept = 0, size = 1, color = "grey")+
+  annotate("text", x = 4.1, y = rank_dat$Net[rank_dat$flag == "FRA"], label = "France", color = "orange", hjust = 0)+
+  annotate("text", x = 4.1, y = rank_dat$Net[rank_dat$flag == "ITA"], label = "Italy", color = "coral4", hjust = 0)+
+  annotate("text", x = 4.1, y = rank_dat$Net[rank_dat$flag == "ISL"], label = "Iceland", color = "purple", hjust = 0)+
+  annotate("text", x = 4.1, y = rank_dat$Net[rank_dat$flag == "NOR"], label = "Norway", color = "blue", hjust =0)
+
+save_plots(rank_plot,
+           file.path(plot_dir, "ranking_benefit_by_fleet_2021.png"), width_in = 6.5, height_in = 7)
+
+rank_plot
+```
+
