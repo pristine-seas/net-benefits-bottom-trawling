@@ -68,7 +68,7 @@ eu_fraction_total_costs <- eu_dat %>%
   dplyr::mutate(total_costs = fuel_cost + labor_costs + labor_unpaid_costs + other_non_variable_costs + other_variable_costs + quota_fishing_right_value + repair_maintenance_costs) %>% 
   dplyr::filter(total_costs > 0) %>% 
   dplyr::mutate(fraction_fuel_and_labor = (fuel_cost + labor_costs + labor_unpaid_costs) / total_costs) %>% 
-  select(flag, year, gear_code, length_class, vessels, fraction_fuel_and_labor)
+  dplyr::select(flag, year, gear_code, length_class, vessels, fraction_fuel_and_labor)
 
 eu_fraction_total_costs_yflg <- eu_fraction_total_costs %>% dplyr::select(-vessels)
 ```

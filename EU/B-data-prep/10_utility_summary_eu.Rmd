@@ -17,9 +17,13 @@ editor_options:
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific packages
 library(scales)
+library(GGally) # Rank plot
 
 # Load helper script
 source(here::here("common.R"))
+
+# Load plotting functions
+source(here::here("model-functions", "data_plotting_functions.R"))
 
 # Define plot directory
 plot_dir <- file.path(eu_project_dir, "figures", "03-main", "utility")
@@ -357,6 +361,8 @@ all_benefits_year <- characteristics_agg %>%
          net_utility_high = (profit_subs_high + employment_value + value_protein_high) - (discards_value_usd + tot_subs_usd + c_value_low + sed_c_value_low))
 ```
 
+Then at the fleet-year level. 
+
 ```{r}
 all_benefits_fleet <- characteristics_fleet %>%
   left_join(industry_benefits_fleet, by = c("year", "flag")) %>%
@@ -372,7 +378,16 @@ all_benefits_fleet <- characteristics_fleet %>%
          net_utility_high = (profit_subs_high + employment_value + value_protein_high) - (discards_value_usd + tot_subs_usd + c_value_low + sed_c_value_low))
 ```
 
-Total summaries just to check. Again, very close, we're off every so slightly because of the C calculation. 
+```{r}
+net_benefits_fleet_plot <- DotRangePlot(dat = all_benefits_fleet, plot_year = 2021,
+                                          var_group = "flag", var_low = "net_utility_low", var_high = "net_utility_high", facet_lab = "Net",
+                                          y_conversion = 1e6, x_lab = "Flag state", y_lab = "Value (million US$)",
+                                          width_in = 6, height_in = 4, color_low = "grey", color_high = "black",
+                                          save_path = file.path(plot_dir, "net_benefit_by_flag_2021.png"))
+net_benefits_fleet_plot
+```
+
+Let's compare the total utilities by year calculated from both versions just to check. They're very close, but we're off ever so slightly for the global and net values because of differences in the sediment C calculation. 
 
 ```{r}
 all_benefits_fleet %>%
@@ -453,11 +468,11 @@ all_benefits_year_plot <- year_plot_dat %>%
          median = ifelse(median == 0, low, median),
          low = ifelse(low == 0, median, low),
          high = ifelse(high == 0, median, high),
-         label_pos = case_when(variable_clean %in% variable_levels[c(10:11)] ~ high-2,
-                               variable_clean %in% variable_levels[c(2)] ~ high+1.5,
-                               variable_clean %in% variable_levels[c(3:5,9)] ~ high-1.5,
-                               variable_clean %in% variable_levels[c(1,6:7)] ~ high+1,
-                               variable_clean %in% variable_levels[c(8)] ~ high-1),
+         label_pos = case_when(variable_clean %in% variable_levels[c(10:11)] ~ high-3,
+                               variable_clean %in% variable_levels[c(2)] ~ high+2.5,
+                               variable_clean %in% variable_levels[c(3:5,9)] ~ high-2.5,
+                               variable_clean %in% variable_levels[c(1,6:7)] ~ high+2,
+                               variable_clean %in% variable_levels[c(8)] ~ high-2),
          category = factor(category, levels = category_levels, ordered = T),
          variable_clean = factor(variable_clean, levels = variable_levels, 
                                  labels = str_replace_all(variable_levels, " ", "\n"), ordered = T),
@@ -468,7 +483,7 @@ all_benefits_year_plot <- year_plot_dat %>%
   geom_text(aes(x = variable_clean, y = label_pos, label = full_label), size = 2)+
   geom_hline(yintercept = 0, size = 0.75)+
   theme_basic_html()+
-  scale_y_continuous(limits = c(-12, 12))+
+  scale_y_continuous(limits = c(-27, 10))+
   labs(x = "By benefit, cost, or externality", y = "Value (billion US$)", fill = "")+
   guides(color = "none")+
   theme(axis.text.x = element_blank(),
@@ -504,7 +519,7 @@ all_benefits_year_category_plot <- year_plot_dat %>%
   geom_text(aes(x = category, y = label_pos, label = full_label), size = 2)+
   geom_hline(yintercept = 0, size = 0.75)+
   theme_basic_html()+
-  scale_y_continuous(limits = c(-12, 12))+
+  scale_y_continuous(limits = c(-27, 10))+
   labs(x = "By beneficiary", y = "Value (billion US$)", fill = "")+
   guides(color = "none", fill = "none")+
   theme(axis.text.x = element_blank(),
@@ -531,7 +546,7 @@ all_benefits_year_net_plot <- net_plot_dat %>%
   mutate(label = ifelse(net_low < net_high, 
                         paste0(round(net_low, 1), " to ", round(net_high, 1)), 
                         paste0(round(net_high, 1), " to ", round(net_low, 1))),
-         label_pos = net_high+1.5,
+         label_pos = net_high+2.3,
          full_label = paste0("Net", "\n", label)) %>%
   ggplot()+
   #geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
@@ -539,7 +554,7 @@ all_benefits_year_net_plot <- net_plot_dat %>%
   geom_text(aes(x = 1, y = label_pos, label = full_label), size = 2)+
   geom_hline(yintercept = 0, size = 0.75)+
   theme_basic_html()+
-  scale_y_continuous(limits = c(-12, 12))+
+  scale_y_continuous(limits = c(-27, 10))+
   labs(x = "Net", y = "Value (billion US$)", fill = "")+
   guides(color = "none", fill = "none")+
   theme(axis.text.x = element_blank(),
@@ -572,11 +587,15 @@ year_benefits_plot
 
 ### By fleet
 
+Let's combine the four fleet-level dot plots we make earlier. 
+
 ```{r}
 agg_benefits_fleet_plot <- plot_grid(industry_benefits_fleet_plot, 
                                local_benefits_fleet_plot + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
                                global_benefits_fleet_plot + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
-                               ncol = 3, align = "hv")
+                               net_benefits_fleet_plot + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
+                               ncol = 4, align = "hv")+
+  annotate("segment", x = 0.775, xend = 0.775, y = 0, yend = 1, size = 1, color = "#363c4c")
 
 save_plots(agg_benefits_fleet_plot,
           file.path(plot_dir, "combo_benefit_by_fleet_2021.png"),
@@ -585,11 +604,9 @@ save_plots(agg_benefits_fleet_plot,
 
 agg_benefits_fleet_plot
 ```
-Let's try another version where we rank the flag states in order of importance to each benefit (fishing industry, local society, global society, and net)... Not sure if this will work... 
+Let's try another version where we rank the flag states in order of importance to each benefit (fishing industry, local society, global society, and net)...
 
 ```{r}
-library(GGally)
-
 rank_dat <- all_benefits_fleet %>%
   mutate(global_utility_low = global_utility_low*-1) %>%
   dplyr::filter(year == 2021) %>%
@@ -634,7 +651,7 @@ rank_plot <- ggparcoord(rank_dat,
   annotate("text", x = 4.1, y = rank_dat$Net[rank_dat$flag == "NOR"], label = "Norway", color = "blue", hjust =0)
 
 save_plots(rank_plot,
-           file.path(plot_dir, "ranking_benefit_by_fleet_2021.png"), width_in = 6.5, height_in = 7)
+           file.path(plot_dir, "ranking_benefit_by_fleet_2021.png"), width_in = 6.5, height_in = 6)
 
 rank_plot
 ```

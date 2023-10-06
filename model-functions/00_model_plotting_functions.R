@@ -5,7 +5,8 @@ TradeoffPlot <- function(dat, var_conversion = 1e9,
                          x_var = "global_utility", y_var = "industry_utility", size_var = "tot_effort_multiplier", color_var = "utility", 
                          x_lim = c(-2,0), y_lim = c(-4,1), size_lim = c(0,2), color_lim = c(-2,2), 
                          x_lab = "Public benefit (billion US$)", y_lab = "Industry benefit (billion US$)", size_lab = "Effort relative to BAU", 
-                         color_lab = "Net benefit (billion US$)", subtitle = "Low", save_path, width_in = 6, height_in = 6, show_best = T){
+                         color_lab = "Net benefit (billion US$)", subtitle = "Low", width_in = 6, height_in = 6, show_best = T,
+                         save_path){
   
   # Plot data
   p_dat <- dat %>%
@@ -63,9 +64,9 @@ TradeoffPlot <- function(dat, var_conversion = 1e9,
   if(show_best){
     p <- p + 
     # Optimal values (diamond is y best, triangle is x best, square is color best)
-    annotate("point", x = best_x$x, y = best_x$y, shape = 17, size = 4)+
-      annotate("point", x = best_y$x, y = best_y$y, shape = 18, size = 4)+
-      annotate("point", x = best_color$x, y = best_color$y, shape = 15, size = 4)
+    annotate("point", x = best_x$x, y = best_x$y, shape = 17, size = 4)+ # triangle
+      annotate("point", x = best_y$x, y = best_y$y, shape = 18, size = 4)+ # diamond
+      annotate("point", x = best_color$x, y = best_color$y, shape = 0, size = 4) # square
   }
   
   

@@ -22,60 +22,49 @@ GrowStock <- function(B, r, K, harvest_mt){
 
 # ------------------------------------------------------------------------------
 
-# ### Total Costs [fleet-level or vessel-level calculation] 
-# # Takes vessel-level or fleet-level fuel and labor costs, but returns are single value. 
-# # Lengths of provided fuel and labor costs must be the same (single value for fleet-level calculation or values for each vessel for vessel-level calculation)
-# total_costs <- function(FC, LC, frac_total_costs_f){
-#     
-#   # Stop execution if following conditions are not met: 
-#   stopifnot(length(FC) == length(LC)) # fuel and labor cost inputs must be the same length
-#             
-#   # Get single value of total costs for each fleet or vessel
-#   TC = (FC + LC)/frac_total_costs_f
-#   
-#   # Return
-#   return(TC)
-#     
-# }
-
-# ------------------------------------------------------------------------------
-
 ### Fuel Costs [fleet-level]
-FuelCosts <- function(KW, SFC_g_kwh, frac_fishing, E_active_kwh, LF_fishing = 0.6, LF_cruising = 0.0005, p_fuel_usd_mt){
+FuelCosts <- function(E_active_kwh, frac_fishing, p_fuel_usd_mt, KW, avg_KW, avg_KW_aux, SFC_g_kwh, SFC_aux_g_kwh = 217, 
+                      LF_fishing = 0.75, LF_cruising = 1, LF_fishing_aux = 0.5, LF_cruising_aux = 0.3){
   
-  # Calculate effective hours fishing
-  effective_h_fishing <- ((E_active_kwh/KW)*frac_fishing) * LF_fishing
+  # Calculate hours
+  h_fishing <- (E_active_kwh*frac_fishing)/KW
+  h_cruising <- (E_active_kwh*(1-frac_fishing))/KW
   
-  # Calculate effective hours cruising
-  effective_h_cruising <- ((E_active_kwh/KW)*(1-frac_fishing)) * LF_cruising
+  # Total amount of fuel consumed by the main engine (g)
+  fuel_consumed_g <- SFC_g_kwh * avg_KW * ((h_fishing*LF_fishing) + (h_cruising*LF_cruising))
   
-  # Total amount of fuel consumed (g)
-  fuel_consumed_g <- SFC_g_kwh * KW * (effective_h_cruising + effective_h_fishing)
+  # Total amount of fuel consumed by the aux engine (g)
+  fuel_consumed_g_aux <- SFC_aux_g_kwh * avg_KW_aux * ((h_fishing*LF_fishing_aux) + (h_cruising*LF_cruising_aux))
+
+  # Combine
+  fuel_consumed_mt_out <- (fuel_consumed_g + fuel_consumed_g_aux)/1e6
+  fuel_consumed_l_out <- fuel_consumed_mt_out * 1388.9 # 1 mt = 1388.9 litres
+  fuel_cost_out <- fuel_consumed_mt_out * (p_fuel_usd_mt*1.5)
   
-  # Total amount of fuel consumed (l)
-  fuel_consumed_l <- (fuel_consumed_g/1e6) * 1388.9 # 1 mt = 1388.9 litres
-  
-  # Calculate fuel costs for the whole fleet (price in $/mt)
-  fuel_cost = p_fuel_usd_mt * (fuel_consumed_g/1e6)
-  
-  return(list(fuel_consumed_l = fuel_consumed_l,
-              fuel_consumed_mt = (fuel_consumed_g/1e6),
-              fuel_cost_usd = fuel_cost))
+  return(list(fuel_consumed_l = fuel_consumed_l_out,
+              fuel_consumed_mt = fuel_consumed_mt_out,
+              fuel_cost_usd = fuel_cost_out))
 }
 
 # ------------------------------------------------------------------------------
 
 ### Labor Costs/Direct Employment Value [fleet-level]
-LaborCosts <- function(E_active_kwh, KW, crew_size, crew_wage_usd_person_day){
+LaborCosts <- function(E_active_kwh, KW, crew_wage_usd_h){
   
-  # Calculate labor utilized
-  direct_person_days <- ((E_active_kwh/(KW*24))) * crew_size
-  direct_fte <- direct_person_days/83 # Check on this calculation
-
-  # Calculate labor costs
-  labor_cost <- direct_person_days * crew_wage_usd_person_day
+  # V1 - wasn't yielding correct values
+  # direct_person_hours <- (E_active_kwh/KW)*crew_size
+  # 
+  # # Calculate labor utilized
+  # direct_person_days <- ((E_active_kwh/(KW*24))) * crew_size
+  # direct_fte <- direct_person_days/83 # Check on this calculation
+  # 
+  # # Calculate labor costs
+  # labor_cost <- direct_person_days * crew_wage_usd_person_day
   
-  return(list(direct_fte_crew = direct_fte,
+  # V2
+  labor_cost <- (E_active_kwh/KW) * crew_wage_usd_h
+  
+  return(list(direct_fte_crew = 0,
               labor_cost_usd = labor_cost))
 }
 
@@ -90,6 +79,7 @@ Profits <- function(q, E_active_kwh, frac_fishing, phi, total_costs, B, p_exvess
   harvest <- pmax(q * (E_active_kwh * frac_fishing) * (B * phi), 0)
   revenue <- p_exvessel_usd_mt * harvest
   
+  # Profits
   if(version == "1"){
     
     subsidies <- NA
@@ -171,8 +161,9 @@ CarbonEmitted <- function(fuel_consumed_mt, emissions_factor = 3.17, c_to_co2_co
 # ------------------------------------------------------------------------------
 
 ### Swept volume ratio [fleet-level calculation]
-SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, W_m, A_km3, penetration_depth_m){
+SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, dist_m_kwh, W_m, A_km3, A_km2, penetration_depth_m){
   
+  # This was V1 of the calculation, but it wasn't returning values on the correct order of magnitude
   # # Distance swept (m)
   # area_swept <- ((E_active_kwh/KW)*frac_fishing) * dist_m_h * W_m
   # 
@@ -182,9 +173,14 @@ SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, W_m, A_km3, penetratio
   # # SVR (ratio)
   # svr <- volume_swept/A_km3
   
-  # This is the way it's written in our text and it returns a result equivalent to that which we calculate for the present
-  area_swept <- (((E_active_kwh/KW) * frac_fishing) * dist_m_h * W_m)/1e6
-  frac_area_swept <- area_swept / (A_km3)
+  # This was the V2 calculation, also returning values a bit too low
+  # area_swept2 <- (((E_active_kwh/KW) * frac_fishing) * dist_m_h * W_m)/1e6
+  # frac_area_swept2 <- area_swept2 / (A_km3)
+  # svr2 <- frac_area_swept2 * penetration_depth_m
+  
+  # Turns out that since we calculate the fishing fraction from kwh that we should use that instead of hours and get the distance trawled per kwh
+  area_swept <- ((E_active_kwh * frac_fishing) * dist_m_kwh * W_m)/1e6
+  frac_area_swept <- area_swept / (A_km2)
   svr <- frac_area_swept * penetration_depth_m # penetration depth in meters is the same as the penetration depth as a fraction of the first meter
   
   return(svr)
@@ -212,7 +208,7 @@ CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_con
   c_mt = co2_mt * co2_to_c_conversion
   
   # Get C value
-  c_value <- c_mt * cost_carbon_usd_mt
+  c_value <- co2_mt * cost_carbon_usd_mt # Using CO2 here
 
   return(list(sed_co2_emitted_mt = co2_mt,
               sed_c_emitted_mt = c_mt,

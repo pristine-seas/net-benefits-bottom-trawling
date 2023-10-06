@@ -54,21 +54,20 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     
     ### 1. Costs/Profits -------------------------------------------------------
     # Fuel - Returns a list with 3 components ("fuel_consumed_l", "fuel_consumed_mt", "fuel_cost_usd")
-    FC <- FuelCosts(KW = fi$KW, 
-                    SFC_g_kwh = fi$SFC_g_kwh,
+    FC <- FuelCosts(E_active_kwh = effort,
                     frac_fishing = fi$frac_fishing,
-                    E_active_kwh = effort,
-                    #LF_fishing = fi$LF_fishing,
-                    #LF_cruising = fi$LF_cruising,
+                    KW = fi$KW,
+                    avg_KW = fi$avg_KW, 
+                    avg_KW_aux = fi$avg_KW_aux,
+                    SFC_g_kwh = fi$SFC_g_kwh,
                     p_fuel_usd_mt = fi$p_fuel_usd_mt)
     
     # Labor - Returns a list with 2 components ("direct_fte_crew", "labor_cost_usd")
     LC <- LaborCosts(E_active_kwh = effort,
                      KW = fi$KW,
-                     crew_size = fi$crew_size,
-                     crew_wage_usd_person_day = fi$crew_wage_usd_person_day)
+                     crew_wage_usd_h = fi$crew_wage_usd_h)
     
-    # Total costs - Single value
+    # Total costs - Single value per fleet
     TC <- (FC$fuel_cost_usd + LC$labor_cost_usd) / fi$frac_total_costs
 
     # Profits - Returns a list with 4 components ("harvest_mt", "revenue_usd", "subsidies_usd", "profits_usd")
@@ -79,8 +78,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
                        total_costs = TC,
                        B = B,
                        p_exvessel_usd_mt = fi$p_exvessel_usd_mt,
-                       bad_subs_usd_kwh = fi$bad_subs_usd_kwh,
-                       version = "2")
+                       bad_subs_usd_kwh = fi$bad_subs_usd_kwh)
     
     profits_value <- profits$profits_usd
     
@@ -123,8 +121,10 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
                frac_fishing = fi$frac_fishing,
                KW = fi$KW,
                dist_m_h = fi$dist_m_h,
+               dist_m_kwh = fi$dist_m_kwh,
                W_m = fi$W_m,
                A_km3 = fi$A_km3,
+               A_km2 = fi$A_km2,
                penetration_depth_m = fi$penetration_depth_m)
     
     # Value of carbon disturbed - Returns a list with 3 components ("sed_co2_emitted_mt", "sed_c_emitted_mt", "sed_c_value_usd")
