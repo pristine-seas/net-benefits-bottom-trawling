@@ -141,7 +141,7 @@ ProteinProvisioning <- function(harvest_mt, frac_consumption, protein_content_g_
 # ------------------------------------------------------------------------------
 
 ### Carbon Emitted [fleet-level calculation]
-CarbonEmitted <- function(fuel_consumed_mt, emissions_factor = 3.17, c_to_co2_conversion = 0.2725, cost_carbon_usd_mt #E_f_t, KW_f, FCR_f 
+CarbonEmitted <- function(fuel_consumed_mt, t, emissions_factor = 3.17, c_to_co2_conversion = 0.2725, cost_carbon_usd_mt #E_f_t, KW_f, FCR_f 
 ){
   
   # Get mt of CO2 emitted
@@ -151,7 +151,7 @@ CarbonEmitted <- function(fuel_consumed_mt, emissions_factor = 3.17, c_to_co2_co
   c_emitted_mt <- co2_emitted_mt * c_to_co2_conversion
   
   # Get total value of carbon emitted and disturbed
-  c_value_usd <-  c_emitted_mt * cost_carbon_usd_mt
+  c_value_usd <-  c_emitted_mt * (cost_carbon_usd_mt/((1+0.05)^t)) # Discount this
     
   return(list(fuel_co2_emitted_mt = co2_emitted_mt,
               fuel_c_emitted_mt = c_emitted_mt,
@@ -189,8 +189,7 @@ SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, dist_m_kwh, W_m, A_km3
 # ------------------------------------------------------------------------------
 
 ### Carbon Disturbed [fleet-level]
-CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t, carbon_mt, depletion_factor, cost_carbon_usd_mt,
-                            co2_to_c_conversion = 0.2725, c_to_co2_conversion = 3.67, co2_mt_to_mol = 22722){
+CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t, carbon_mt, depletion_factor, cost_carbon_usd_mt, bau_sed_co2_emitted = NA, co2_to_c_conversion = 0.2725, c_to_co2_conversion = 3.67, co2_mt_to_mol = 22722){
   
   # Fraction released 
   frac_released <- svr * prop_resettle * prop_labile * (1-exp(-deg_rate_constant*t))
@@ -208,11 +207,16 @@ CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_con
   c_mt = co2_mt * co2_to_c_conversion
   
   # Get C value
-  c_value <- co2_mt * cost_carbon_usd_mt # Using CO2 here
+  c_value <- co2_mt * (cost_carbon_usd_mt/((1+0.05)^t)) # Using CO2 here, discount social cost of carbon
+  
+  # Check to see if co2 emissions are less than BAU - if so, value the difference. 
+  co2_diff <- bau_sed_co2_emitted - co2_mt
+  c_credit_value <- ifelse(co2_diff > 0, co2_diff*cost_carbon_usd_mt, 0)
 
   return(list(sed_co2_emitted_mt = co2_mt,
               sed_c_emitted_mt = c_mt,
-              sed_c_value_usd = c_value))
+              sed_c_value_usd = c_value,
+              c_credit_value_usd = c_credit_value))
 }
 
 # ------------------------------------------------------------------------------

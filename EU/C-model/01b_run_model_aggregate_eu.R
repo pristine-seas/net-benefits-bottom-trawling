@@ -44,8 +44,8 @@ md <- model_data_raw %>%
          utility_high = (profits_high + direct_value + protein_value_high) - (discard_value + tot_subs + fuel_c_value_low + sed_c_value_low))
 
 # Test runs
-results_low <- RunModel(effort_multiplier = 1, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 20, return = "all")
-results_high <- RunModel(effort_multiplier = 1, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 20, return = "all")
+results_low <- RunModel(effort_multiplier = 1, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 30, return = "all")
+results_high <- RunModel(effort_multiplier = 1, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 30, return = "all")
 
 # Extract variables to compare from the model
 comp_vars <- c("fleet", "revenue", "bad_subs", "fuel_costs", "labor_costs", "total_costs", "direct_value", "protein_value", "discard_value", "tot_subs", "fuel_c_value", "sed_c_value", "profits", "local_utility", "global_utility", "utility")
@@ -107,12 +107,16 @@ save_plots(utility_comp_plot,
 # Step 3: Utility as a function of effort (equilibrium value) ------------------
 ### ----------------------------------------------------------------------------
 
+# Get BAU sed carbon emissions
+sed_co2_l_bau <- results_low$sed_co2_emitted
+sed_co2_h_bau <- results_high$sed_co2_emitted
+
 # Effort multiplier
 effort_mult <- seq(0.01, 2, by = 0.01)
 
 # Loop over effort multiplier
-rbe_l <- map_df(effort_mult, RunModel, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 30, return = "last")
-rbe_h <- map_df(effort_mult, RunModel, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 30, return = "last")
+rbe_l <- map_df(effort_mult, RunModel, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 30, return = "last", bau_sed_co2_emitted = sed_co2_l_bau)
+rbe_h <- map_df(effort_mult, RunModel, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 30, return = "last", bau_sed_co2_emitted = sed_co2_h_bau)
 
 # Plots -----
 # All variables
@@ -120,38 +124,38 @@ all_plots_low <- ProjectionPlots(dat = rbe_l,
                                  x_var = "tot_effort_multiplier", x_lab = "Effort relative to BAU",
                                  y_lab = "Value (billion US$)", y_conversion = 1e9,
                                  subtitle = "Low", width_in = 7.5, height_in = 8.5, 
-                                 save_path = file.path(fig_dir, "projection_plots_30_years_low.png"))
+                                 save_path = file.path(fig_dir, "projection_plots_30_years_low_dis.png"))
 
 all_plots_high <- ProjectionPlots(dat = rbe_h,
                                  x_var = "tot_effort_multiplier", x_lab = "Effort relative to BAU",
                                  y_lab = "Value (billion US$)", y_conversion = 1e9,
                                  subtitle = "High", width_in = 7.5, height_in = 8.5, 
-                                 save_path = file.path(fig_dir, "projection_plots_30_years_high.png"))
+                                 save_path = file.path(fig_dir, "projection_plots_30_years_high_dis.png"))
 
 
 ### Utility tradeoff (global vs. industry) ---
 # Low estimate
 y_lim_curr <- c(-5,2)
-color_lim_curr <- c(-85,10)
+color_lim_curr <- c(-20,10)
 
 utility_tradeoff_plot_g_v_i_low <- TradeoffPlot(dat = rbe_l, 
-                                          x_var = "global_utility", x_lim = c(-85,0), x_lab = "Cost to society globally (billion US$)", 
+                                          x_var = "global_utility", x_lim = c(-20,0), x_lab = "Cost to society globally (billion US$)", 
                                           y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                           size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
                                           color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)", 
                                           subtitle = "Low", width_in = 6, height_in = 5, show_best = T,
-                                          save_path = file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_low.png"))
+                                          save_path = file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_low_dis.png"))
 
 utility_tradeoff_plot_g_v_i_low
 
 # High estimate
 utility_tradeoff_plot_g_v_i_high <- TradeoffPlot(dat = rbe_h, 
-                                           x_var = "global_utility", x_lim = c(-25,0), x_lab = "Cost to society globally (billion US$)",
+                                           x_var = "global_utility", x_lim = c(-5,0), x_lab = "Cost to society globally (billion US$)",
                                            y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                            size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU", 
                                            color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)",
                                            subtitle = "High", width_in = 6, height_in = 5, show_best = T,
-                                           save_path = file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_high.png"))
+                                           save_path = file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_high_dis.png"))
 
 utility_tradeoff_plot_g_v_i_high
   
@@ -160,7 +164,7 @@ utility_tradeoff_g_v_i_plot <- cowplot::plot_grid(cowplot::plot_grid(utility_tra
                                                                utility_tradeoff_plot_g_v_i_high+theme(legend.position = "none"), ncol = 2),
                                            get_legend(utility_tradeoff_plot_g_v_i_low), ncol = 1, rel_heights = c(2,0.5))
   
-save_plots(utility_tradeoff_g_v_i_plot,file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_combo.png"), width_in = 8, height_in = 5)
+save_plots(utility_tradeoff_g_v_i_plot,file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_combo_dis.png"), width_in = 8, height_in = 5)
 
 utility_tradeoff_g_v_i_plot
 
@@ -172,18 +176,18 @@ utility_tradeoff_plot_l_v_i_low <- TradeoffPlot(dat = rbe_l,
                                                 size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
                                                 color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)", 
                                                 subtitle = "Low", width_in = 6, height_in = 5, show_best = T,
-                                                save_path = file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_low.png"))
+                                                save_path = file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_low_dis.png"))
 
 utility_tradeoff_plot_l_v_i_low
 
 # High estimate
 utility_tradeoff_plot_l_v_i_high <- TradeoffPlot(dat = rbe_h, 
-                                                 x_var = "local_utility", x_lim = c(0, 7), x_lab = "Benefit to society (billion US$)",
+                                                 x_var = "local_utility", x_lim = c(0, 6), x_lab = "Benefit to local society (billion US$)",
                                                  y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                                  size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU", 
                                                  color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)",
                                                  subtitle = "High", width_in = 6, height_in = 5, show_best = T,
-                                                 save_path = file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_high.png"))
+                                                 save_path = file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_high_dis.png"))
 
 utility_tradeoff_plot_l_v_i_high
 
@@ -192,9 +196,73 @@ utility_tradeoff_l_v_i_plot <- cowplot::plot_grid(cowplot::plot_grid(utility_tra
                                                                      utility_tradeoff_plot_l_v_i_high+theme(legend.position = "none"), ncol = 2),
                                                   get_legend(utility_tradeoff_plot_l_v_i_low), ncol = 1, rel_heights = c(2,0.5))
 
-save_plots(utility_tradeoff_l_v_i_plot, file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_combo.png"), width_in = 8, height_in = 5)
+save_plots(utility_tradeoff_l_v_i_plot, file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_combo_dis.png"), width_in = 8, height_in = 5)
 
 utility_tradeoff_l_v_i_plot
+
+### Utility tradeoff (society total vs. industry) ---
+# Low estimate
+utility_tradeoff_plot_s_v_i_low <- TradeoffPlot(dat = rbe_l, 
+                                                x_var = "society_utility", x_lim = c(-16,0), x_lab = "Benefit to society (billion US$)", 
+                                                y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
+                                                size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
+                                                color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)", 
+                                                subtitle = "Low", width_in = 6, height_in = 5, show_best = T,
+                                                save_path = file.path(fig_dir, "utility_tradeoff_plot_society_vs_industry_low_dis.png"))
+
+utility_tradeoff_plot_s_v_i_low
+
+# High estimate
+utility_tradeoff_plot_s_v_i_high <- TradeoffPlot(dat = rbe_h, 
+                                                 x_var = "society_utility", x_lim = c(-1, 3), x_lab = "Benefit to society (billion US$)",
+                                                 y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
+                                                 size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU", 
+                                                 color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)",
+                                                 subtitle = "High", width_in = 6, height_in = 5, show_best = T,
+                                                 save_path = file.path(fig_dir, "utility_tradeoff_plot_society_vs_industry_high_dis.png"))
+
+utility_tradeoff_plot_s_v_i_high
+
+# Combined
+utility_tradeoff_s_v_i_plot <- cowplot::plot_grid(cowplot::plot_grid(utility_tradeoff_plot_s_v_i_low+theme(legend.position = "none"), 
+                                                                     utility_tradeoff_plot_s_v_i_high+theme(legend.position = "none"), ncol = 2),
+                                                  get_legend(utility_tradeoff_plot_s_v_i_low), ncol = 1, rel_heights = c(2,0.5))
+
+save_plots(utility_tradeoff_s_v_i_plot, file.path(fig_dir, "utility_tradeoff_plot_society_vs_industry_combo_dis.png"), width_in = 8, height_in = 5)
+
+utility_tradeoff_s_v_i_plot
+
+### Utility tradeoff (society total vs. industry) --- WITH CREDITS
+# Low estimate
+utility_tradeoff_plot_s_v_i_low_credits <- TradeoffPlot(dat = rbe_l, 
+                                                x_var = "society_utility_credits", x_lim = c(-16,40), x_lab = "Benefit to society (billion US$)", 
+                                                y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
+                                                size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
+                                                color_var = "utility_credits", color_lim = c(-20,40), color_lab = "Net benefit (billion US$)", 
+                                                subtitle = "Low", width_in = 6, height_in = 5, show_best = T,
+                                                save_path = file.path(fig_dir, "utility_tradeoff_plot_society_vs_industry_low_dis_CREDITS.png"))
+
+utility_tradeoff_plot_s_v_i_low_credits
+
+# High estimate
+utility_tradeoff_plot_s_v_i_high_credits <- TradeoffPlot(dat = rbe_h, 
+                                                 x_var = "society_utility_credits", x_lim = c(-2,12), x_lab = "Benefit to society (billion US$)",
+                                                 y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
+                                                 size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU", 
+                                                 color_var = "utility_credits", color_lim = c(-20,40), color_lab = "Net benefit (billion US$)",
+                                                 subtitle = "High", width_in = 6, height_in = 5, show_best = T,
+                                                 save_path = file.path(fig_dir, "utility_tradeoff_plot_society_vs_industry_high_dis_CREDITS.png"))
+
+utility_tradeoff_plot_s_v_i_high_credits
+
+# Combined
+utility_tradeoff_s_v_i_plot_credits <- cowplot::plot_grid(cowplot::plot_grid(utility_tradeoff_plot_s_v_i_low_credits+theme(legend.position = "none"), 
+                                                                     utility_tradeoff_plot_s_v_i_high_credits+theme(legend.position = "none"), ncol = 2),
+                                                  get_legend(utility_tradeoff_plot_s_v_i_low_credits), ncol = 1, rel_heights = c(2,0.5))
+
+save_plots(utility_tradeoff_s_v_i_plot_credits, file.path(fig_dir, "utility_tradeoff_plot_society_vs_industry_combo_dis_CREDITS.png"), width_in = 8, height_in = 5)
+
+utility_tradeoff_s_v_i_plot_credits
 
 ### ----------------------------------------------------------------------------
 # Step 4: Utility as a function of effort (NPV, 3 year) ------------------------

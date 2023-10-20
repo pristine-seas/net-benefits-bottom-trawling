@@ -16,7 +16,7 @@ editor_options:
 
 # Introduction
 
-This script cleans and processes the reconstructed catch and landed value data from Sea Around Us (SAU). This data was provided to use directly by Louise Teh on 4/12/2023. It appears she just downloaded most of these files directly from the website so we can do the same if we need additional areas.
+This script cleans and processes the reconstructed catch and landed value data from Sea Around Us (SAU). A form of this data was provided to use directly by Louise Teh on 4/12/2023 (aggregated by EEZ area). We then downloaded a different form of the data directly from the SAU website (https://www.seaaroundus.org/) on 10/19/2023 (aggregated by fishing country). 
 
 This script also estimates subsidies, discards, and the fraction of landings going to human consumption by flag state. 
 
@@ -33,19 +33,19 @@ eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_ind
 
 # Data cleaning and processing
 
-## Catches
+## By EEZ
 
-Our data is currently spread across multiple files, each containing the catches for an EEZ area. We want to aggregate by flag state for all trawl catches across our European areas of interest. So we need to start by loading and combining all of our files.  
+**By EEZ:** Our data is currently spread across multiple files, each containing the catches for an EEZ area. We want to aggregate by flag state for all trawl catches across our European areas of interest. So we need to start by loading and combining all of our files.  
 
 ```{r, message=F, warning=F}
 # Get list of all catch files
-catch_files <- list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/2023_04_12_sau_catches"), pattern='.xlsx')
+catch_files <- list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"), pattern='.xlsx')
 
 # We want to keep the following:
 # - EU states: Belgium, Bulgaria, Croatia, Cyprus, Denmark, Estonia, Finland, France, Germany, Greece, Ireland, Italy, Latvia, Lithuania, Malta, Netherlands, Poland, Portugal, Romania, Slovenia, Spain, Sweden
 # - EU territories: Faeroe Isl., 
 # - UK + territories: Channel Islands, UK
-# - Other: Iceland, Norway, Svalbard (did they forget to include?)
+# - Other: Iceland, Norway, Svalbard
 
 # We originally requested some additional files in case we decide to expand our analysis. List those here: 
 extra_areas <- c("Albania SAUP.xlsx", "Georgia SAUP.xlsx", "Greenland SAUP.xlsx", "Montenegro SAUP.xlsx", "Russia Baltic Sea.xlsx", "Russia Black Sea SAUP.xlsx", "Turkey combined SAUP.xlsx", "Ukraine SAUP.xlsx")
@@ -53,35 +53,34 @@ extra_areas <- c("Albania SAUP.xlsx", "Georgia SAUP.xlsx", "Greenland SAUP.xlsx"
 # They also included some that we don't need: 
 bad_areas <- c("Belgium fishing entity.xlsx", "Russia Far East SAUP.xlsx", "Russia Kara Sea SAUP.xlsx", "Russia Laptev Chukchi SAUP.xlsx")
 
-# Manually remove some that we don't need - not sure why these were included from SAU
+# Remove the files we don't need
 catch_files_keep <- catch_files[!catch_files %in% c(extra_areas, bad_areas)]
 
 # We also need to manually add a few back in that are .csv files we had to add to the directory for areas SAU didn't send us. 
-catch_files_csv <-  list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/2023_04_12_sau_catches"), pattern='.csv')
+catch_files_csv <-  list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"), pattern='.csv')
 
 # And get our final list
 catch_files_keep <- c(catch_files_keep, catch_files_csv)
 ```
 
-Now load and process these files. 
+Let's quickly make a function to load and process our files
 
 ```{r}
-# Empty placeholder for landings
-catch <- NULL
-
-# Load all landings files
-for(i in 1:length(catch_files_keep)){
+LoadSAU <- function(file_name, file_dir, add_file_name = F){
   
-  print(catch_files_keep[i])
+  print(file_name)
+  
+  # Empty placeholder for landings
+  catch <- NULL
   
   # We have some files containing multiple areas - we need to load multiple sheets from those
-  if(grepl("combined", catch_files_keep[i])){
+  if(grepl("combined", file_name)){
     
-    a <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "SAU", "2023_04_12_sau_catches", catch_files_keep[i]),
+    a <- read_xlsx(file.path(file_dir, file_name),
                  sheet = 2) %>%
       clean_names()
     
-    b <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "SAU", "2023_04_12_sau_catches", catch_files_keep[i]),
+    b <- read_xlsx(file.path(file_dir, file_name),
                  sheet = 4) %>%
       clean_names()
     
@@ -90,9 +89,9 @@ for(i in 1:length(catch_files_keep)){
       bind_rows(b)
     
     # And Turkey has a third area
-    if(catch_files_keep[i] == "Turkey combined SAUP.xlsx"){
+    if(file_name == "Turkey combined SAUP.xlsx"){
       
-       c <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "SAU", "2023_04_12_sau_catches", catch_files_keep[i]),
+       c <- read_xlsx(file.path(file_dir, file_name),
                  sheet = 6) %>%
       clean_names()
        
@@ -100,33 +99,36 @@ for(i in 1:length(catch_files_keep)){
          bind_rows(c)
     }
     
-  # And now deal with the non combined ones
+  # And now our simpler, non-combined files
   }else{
     
-    # The Russian files don't have a pivot table on the first sheet
-    if(grepl("Russia", catch_files_keep[i])){
+    # All of our nice .csv files that only contain a single area
+    if(grepl(".csv", file_name)){
       
-      c <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "SAU", "2023_04_12_sau_catches", catch_files_keep[i]),
+    # c <- readr::read_csv(file.path(file_dir, file_name),
+    #               col_types = cols(.default = col_character(), area_name = col_character(), area_type = col_character(), year = col_integer(), scientific_name = col_character(), common_name = col_character(), functional_group = col_character(), commercial_group = col_character(), fishing_sector = col_character(), catch_type = col_character(), reporting_status = col_character(), gear_type = col_character(), end_use_type = col_character(), tonnes = col_double(), landed_value = col_double())) %>%
+    #   clean_names()
+      
+       c <- read.csv(file.path(file_dir, file_name)) %>%
+         clean_names()
+  
+      catch <- catch %>%
+        bind_rows(c)
+    
+    # The original Russian files don't have a pivot table on the first sheet
+    }else if(grepl("Russia", file_name)){
+      
+      c <- read_xlsx(file.path(file_dir, file_name),
                  sheet = 1) %>%
       clean_names()
   
       catch <- catch %>%
         bind_rows(c)
-      
-    
-    # And now deal with the .csv files that only contain a single area
-    }else if(grepl(".csv", catch_files_keep[i])){
-    
-    c <- read_csv(file.path(eu_project_dir, "data", "01-raw", "SAU", "2023_04_12_sau_catches", catch_files_keep[i])) %>%
-      clean_names()
-  
-      catch <- catch %>%
-        bind_rows(c)
-    
-    # Now get the rest  
+
+    # Everything else
     }else{
       
-      c <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "SAU", "2023_04_12_sau_catches", catch_files_keep[i]),
+      c <- read_xlsx(file.path(file_dir, file_name),
                  sheet = 2) %>%
       clean_names()
   
@@ -135,18 +137,35 @@ for(i in 1:length(catch_files_keep)){
       
     }
   }
+  
+  if(add_file_name){
+    catch <- catch %>%
+      mutate(file_name = file_name,
+             fishing_entity = trimws(str_replace(str_replace_all(str_replace(str_replace(file_name, "SAU FishingEntity", ""), "v50-1", ""), "[0-9]+", ""), ".csv", "")))
+    
+  }
+  
+  return(catch)
+  
 }
 ```
 
-First, we need to extract the data for the most years. Looks like our data goes through 2019, so let's keep entries for 2010-2019 for now. Let's also assign ISO codes to our fishing entities and areas so we can do some more filtering later, denote the gears that should be considered to be bottom trawl gears, and remove non-industrial fishing. 
+Now load and process these files. 
+
+```{r}
+# Load and process files
+catch <- map_df(catch_files_keep, LoadSAU, file_dir = paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"))
+```
+
+Let's start by extracting the data for the most years. The data goes through 2019, so let's keep data from 2010-2019. Let's also assign ISO codes to our fishing entities and EEZ codes to fishing areas so we can do some more filtering later, denote the gears that should be considered to be bottom trawl gears, and remove non-industrial fishing. 
 
 ```{r}
 # Define gear types that should be included in our analysis
 trawl_gears <- c("bottom trawl", "shrimp trawl", "beam trawl", "otter trawl", "dredge")
 
-# Filter
-catch_dat_out <- catch %>%
-  dplyr::filter(year >= 2010 & year <= 2019) %>%
+# Get fishing areas in our data and assign EEZ codes
+area_eez_matching <- catch %>%
+  distinct(area_name) %>%
   mutate(eez_id = case_when(area_name == "Belgium" ~ 3293,
                             area_name == "Bulgaria" ~ 5672,
                             area_name == "Channel Isl. (UK)" ~ 21788, # Note, this actually includes both 21788 and 21789 (Jersey)
@@ -178,7 +197,14 @@ catch_dat_out <- catch %>%
                             area_name %in% c("Sweden (West Coast)", "Sweden (Baltic)") ~ 5694,
                             area_name == "United Kingdom (UK)" ~ 5696,
                             area_name == "Jan Mayen Isl. (Norway)" ~ 8437,
-                            area_name == "Svalbard Isl. (Norway)" ~ 33181)) %>%
+                            area_name == "Svalbard Isl. (Norway)" ~ 33181)) 
+```
+
+```{r}
+# And some final wrangling 
+catch_dat_out <- catch %>%
+  dplyr::filter(year >= 2010 & year <= 2019) %>%
+  left_join(area_eez_matching, by = "area_name") %>%
   mutate(flag_iso3 = case_when(fishing_entity == "Channel Isl. (UK)" ~ "GGY",
                                fishing_entity == "Faeroe Isl. (Denmark)" ~ "FRO",
                                fishing_entity %in% c("South Cyprus", "North Cyprus") ~ "CYP",
@@ -186,29 +212,22 @@ catch_dat_out <- catch %>%
   mutate(is_bottom_trawl = ifelse(gear_type %in% trawl_gears, T, F)) %>%
   dplyr::filter(fishing_sector == "Industrial")
 ```
-Let's do some quick testing on this dataset before we export it to make sure that units are correct. 
+Let's do a quick test on this dataset before we export it to make sure that units are correct. 
 
 Azores: From the SAU website, the total value of industrial catches in the waters of the Azores in 2018 should have been 46.56 million and in 2019 should be 24.48 million US dollars (both in real 2010 value). These appear to be correct.
 
 ```{r}
 catch_dat_out %>%
-  dplyr::filter(eez_id == 8361) %>%
+  dplyr::filter(eez_id == 8361) %>% # Azores
   group_by(year) %>%
   summarize(value_mill = sum(landed_value, na.rm = T)/1e6) 
 ```
 
+### Adjust bottom trawl gears
 
+*Note (Sept 2023) - Added this to account for missing catches*
 
-```{r}
-# Save clean version of the data
-write_csv(catch_dat_out, file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_industrial_catches_area_of_interest_clean_2010_2019.csv"))
-```
-
-# Summarize by flag state
-
-## Extract data relevant to analysis
-
-We already specified the gears we believe to be most representative of those used by the vessels in our sample, but after further analysis, it appears that we're missing trawl catch data for some flag states that we have effort for. These are Finland, Latvia, and Poland. Let's see if there's a different gear type for these flags that we should include instead. For Finland and Latvia both, we have "unknown class" and "pelagic trawl" which could be relevant, and for Poland we have "unknown class", "mixed gear", "unknown by author", and "pelagic trawl". We don't want to include pelagic trawl, but let's include the catches from the unknown and mixed gear classes for this analysis for these flag states only. 
+We already specified the gears we believe to be applicable to the vessels in our sample, but after further analysis, it appears that we're missing trawl catch data for a couple of flag states that we have effort for. These are Finland, Latvia, and Poland. Let's see if there's a different gear type for these flags that we should include instead. 
 
 ```{r}
 catch_dat_out %>%
@@ -217,35 +236,150 @@ catch_dat_out %>%
   arrange(flag_iso3)
 ```
 
-Now we specify the data we want to keep in this analysis. 
+For Finland and Latvia both, we have "unknown class" and "pelagic trawl" which could be relevant, and for Poland we have "unknown class", "mixed gear", "unknown by author", and "pelagic trawl". We don't want to include pelagic trawlers in this analysis, but let's include the catches from the unknown and mixed gear classes for these flag states only. 
 
 ```{r}
-analysis_dat <- catch_dat_out %>%
+catch_dat_out <- catch_dat_out %>%
   mutate(is_bottom_trawl = case_when(flag_iso3 %in% c("FIN", "LVA") & gear_type == "unknown class" ~ T,
                                      flag_iso3 == "POL" & gear_type %in% c("unknown class", "mixed gear", "unknown by author") ~ T,
                                      is_bottom_trawl ~ T,
+                                     T ~ F))
+```
+
+### Save
+
+```{r}
+# Save clean version of the data
+write_csv(catch_dat_out, file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_industrial_catches_area_of_interest_clean_2010_2019.csv"))
+```
+
+## By Fishing Country
+
+**By Fishing Country:** In the course of the analysis, we realized that we probably should have been working with the files aggregated by fishing country instead of those by EEZ because we need flag-state industrial fishing totals across all areas (not just our study area) to estimate subsidies. So let's repeat the process above, but for our fishing country files. 
+
+```{r, message=F, warning=F}
+# Get list of all catch files
+catch_files_fc <- list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-flag"), pattern='.csv')
+
+# We want to keep the following:
+# - EU states: Belgium, Bulgaria, Croatia, Cyprus, Denmark, Estonia, Finland, France, Germany, Greece, Ireland, Italy, Latvia, Lithuania, Malta, Netherlands, Poland, Portugal, Romania, Slovenia, Spain, Sweden
+# - EU territories: Faeroe Isl., Azores, Madeira 
+# - UK + territories: Channel Islands, UK
+# - Other: Iceland, Norway, Svalbard
+
+# We added some additional files in case we decide to expand our analysis. List those here: 
+extra_areas_fc <- c("SAU FishingEntity 1 v50-1 Albania.csv", "SAU FishingEntity 71 v50-1 Greenland.csv", "SAU FishingEntity 194 v50-1 Montenegro.csv", "SAU FishingEntity 148 v50-1 Russia.csv", "SAU FishingEntity 178 v50-1 Turkey.csv")
+
+# Manually remove some that we don't need - not sure why these were included from SAU
+catch_files_keep_fc <- catch_files_fc[!catch_files_fc %in% c(extra_areas_fc)]
+```
+
+```{r}
+# Load and process files
+catch_fc <- map_df(catch_files_keep_fc, LoadSAU, file_dir = paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-flag/"), add_file_name = T)
+```
+
+```{r}
+# And some final wrangling 
+catch_dat_out_fc <- catch_fc %>%
+  dplyr::filter(year >= 2010 & year <= 2019) %>%
+  left_join(area_eez_matching, by = "area_name") %>%
+  mutate(flag_iso3 = case_when(fishing_entity == "Channel Isl" ~ "GGY",
+                               fishing_entity == "Faeroe Isl" ~ "FRO",
+                               fishing_entity %in% c("Cyprus South", "Cyprus North") ~ "CYP",
+                               fishing_entity %in% c("Azores", "Madeira") ~ "PRT", # Assign to Portugal
+                               T ~ countrycode(fishing_entity, "country.name", "iso3c"))) %>%
+  mutate(is_bottom_trawl = case_when(flag_iso3 %in% c("FIN", "LVA") & gear_type == "unknown class" ~ T,
+                                     flag_iso3 == "POL" & gear_type %in% c("unknown class", "mixed gear", "unknown by author") ~ T,
+                                     gear_type %in% trawl_gears ~ T,
                                      T ~ F)) %>%
+  dplyr::filter(fishing_sector == "Industrial")
+```
+
+```{r}
+# Save clean version of the data
+write_csv(catch_dat_out_fc, file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_industrial_catches_fishing_countries_of_interest_clean_2010_2019.csv"))
+```
+
+## QA/QC
+
+Now for QA/QC, let's summarize both data files by fishing entity for 2019 for our area of interest and see if tonnes and landed value match. 
+
+```{r}
+# First the EEZ data
+fc_tot_from_eez <- catch_dat_out %>%
+  dplyr::filter(year == 2018 & is_bottom_trawl) %>% 
+  group_by(flag_iso3) %>%
+  summarize(tonnes = sum(tonnes, na.rm = T),
+            landed_value = sum(landed_value, na.rm = T))
+
+# Next the fishing country data
+fc_tot_from_flag <- catch_dat_out_fc %>%
+  dplyr::filter(year == 2018 & is_bottom_trawl & !is.na(eez_id)) %>% 
+  group_by(flag_iso3) %>%
+  summarize(tonnes = sum(tonnes, na.rm = T),
+            landed_value = sum(landed_value, na.rm = T))
+
+# And join
+fc_compare <- fc_tot_from_eez %>%
+  left_join(fc_tot_from_flag, by = "flag_iso3") %>%
+  mutate(t_diff = round(tonnes.x - tonnes.y, 2),
+         l_diff = round(landed_value.x - landed_value.y, 2))
+```
+
+For most, they do... However, for Spain and Italy landed value differs between the two sources by a fair amount even though tonnage doesn't. I suspect this is a data issue that occurred when SAU created the fishing country tables? Let's see whether the values we have match those on the website for starters. The values do seem to match those on the website however... So it's not a parsing issue... 
+
+```{r}
+catch_dat_out_fc %>%
+  dplyr::filter(year == 2018) %>% 
+  group_by(flag_iso3) %>%
+  dplyr::filter(flag_iso3 %in% c("ESP", "ITA")) %>%
+  summarize(tonnes = sum(tonnes, na.rm = T),
+            landed_value = sum(landed_value, na.rm = T))
+```
+
+*Note (Oct 2023) - See if we can learn from SAU why the landed values don't match for Italy and Spain when calculated from the EEZ files vs. Fishing country files.*
+
+# Summarize by flag state
+
+## Extract data relevant to analysis
+
+We're going to work with the EEZ data since this is the original from SAU. Let's extract only the data pertaining to the EEZ areas (should have already been accounted for) and flag states in our analysis. 
+
+```{r}
+analysis_dat <- catch_dat_out %>%
   dplyr::filter(flag_iso3 %in% eez_index$iso3) %>%
   dplyr::filter(eez_id %in% eez_index$eez_id)
 ```
 
+Let's also get total industrial catches and landed value for each fishing country from the fishing country data files. 
+
+```{r}
+fc_totals <- catch_dat_out_fc %>%
+  dplyr::filter(catch_type == "Landings") %>%
+  dplyr::filter(flag_iso3 %in% eez_index$iso3) %>%
+  group_by(year, flag_iso3) %>%
+  summarize(industrial_catch = sum(tonnes, na.rm = T),
+            industrial_LV = sum(landed_value, na.rm = T)) %>%
+  ungroup()
+```
+
 ## Catch and landed value
 
-For this portion, we're only interested in retained catches within our area of interest by flag states on our vessel list. This is what we're going to use to allocate subsidies, so we just need totals by flag state. 
+For this portion, we're only interested in retained catches within our area of interest by flag states on our vessel list. We need totals by year and flag state. 
 
-We're also going to convert revenues into 2021 USD since they're currently all in 2010 USD per the Sea Around Us website. 
+We're also going to convert landed value to 2021 USD since they're currently all in 2010 USD according to the Sea Around Us website. 
 
 ```{r}
 summary_by_flag <- analysis_dat %>%
   dplyr::filter(catch_type == "Landings") %>%
   group_by(year, flag_iso3) %>%
   summarize(trawl_catch = sum(tonnes[is_bottom_trawl], na.rm = T),
-            industrial_catch = sum(tonnes, na.rm = T),
-            trawl_LV = sum(landed_value[is_bottom_trawl], na.rm = T),
-            industrial_LV = sum(landed_value, na.rm = T)) %>%
+            trawl_LV = sum(landed_value[is_bottom_trawl], na.rm = T)) %>%
   ungroup() %>%
-  mutate(frac_catch_trawl = round(trawl_catch/industrial_catch, 2),
-         frac_LV_trawl = round(trawl_LV/industrial_LV, 2)) %>%
+  left_join(fc_totals, by = c("year", "flag_iso3")) %>%
+  mutate(frac_catch_trawl = round(trawl_catch/industrial_catch, 4),
+         frac_LV_trawl = round(trawl_LV/industrial_LV, 4)) %>%
   dplyr::filter(year >= 2016) %>%
   mutate_at(vars(trawl_LV, industrial_LV), ~.*(rates$cpi[rates$year == 2021]/rates$cpi[rates$year == 2010]))
 
@@ -258,9 +392,7 @@ summary_flag_2019
 
 ## Subsidies
 
-Now, let's take total estimates of subsidies by flag state and estimate the portion supporting trawling in our study area. 
-
-**To-Do (Sept 2023) - Need to get total industrial catches by fishing entity across all areas (not just Europe), to actually estimate this correctly**
+Now, let's take total estimates of industrial subsidies by flag state and estimate the portion supporting trawling in our study area based on the fraction of total landed value coming from bottom trawlers in our study area.  
 
 ```{r}
 # Load subsidy data
@@ -276,7 +408,7 @@ subsidy_dat_out <- subsidy_dat %>%
   group_by(country, country_iso3) %>%
   summarize(total_subs = sum(constant_2018_usd, na.rm = T), 
             bad_subs = sum(constant_2018_usd[category == "Capacity-enhancing"], na.rm = T),
-            ssf_subs = sum(ssf_usd, na.rm = T)*1.014368,
+            ssf_subs = sum(ssf_usd, na.rm = T),
             ssf_bad_subs = sum(ssf_usd[category == "Capacity-enhancing"], na.rm = T)) %>%
   ungroup() %>%
   mutate(frac_total_subs_LSF = round(1-(ssf_subs/total_subs), 2),
@@ -285,7 +417,9 @@ subsidy_dat_out <- subsidy_dat %>%
   mutate_at(vars(frac_total_subs_LSF, frac_bad_subs_LSF), ~ifelse(is.nan(.), 0, .))
 ```
 
-First, we're going to extrapolate subsidies for all years (2016 - 2019) using the Consumer Price Index to change 2018 dollars to 2021 dollars. Note - they will still all be constant because we're working in 2021 USD for all years. 
+First, we're going to extrapolate subsidies for all years for which we have catch data (2016 - 2019) using the Consumer Price Index to change 2018 dollars to 2021 dollars. 
+
+*Note (Oct 2023) - Subsidies will still be constant across all years because we're working in 2021 USD for all years. We might want to consider changing this so the rate of subsidization remains constant, not the total magnitude of subsidies*
 
 ```{r}
 # Duplicate our subsidy estimates for all countries for all years, add CPI, and adjust prices
@@ -305,13 +439,21 @@ summary_by_flag_subs <- summary_by_flag %>%
          bad_subs_trawl = bad_subs*frac_bad_subs_LSF*frac_LV_trawl)
 ```
 
+Let's quickly look at the total magnitude of subsidies estimated to support bottom trawling in our area... 
+
+```{r}
+summary_by_flag_subs %>%
+  dplyr::filter(year == 2019) %>%
+  summarize_at(vars("total_subs_trawl", "bad_subs_trawl"), ~sum(., na.rm = T)/1e6)
+```
+
 ## Discards
 
 Now, let's add discards. SAU doesn't value discards, so we have to come up with a method to do so. Let's calculate the 25th percentile of prices for each species group by year from the SAU data. We'll only estimate prices from industrial landings from bottom trawlers, and then use these to "value" discards. We also need to convert this from 2010 to 2021 USD.  
 
 ```{r}
 sau_prices <- analysis_dat %>%
-  dplyr::filter(fishing_sector == "Industrial" & catch_type == "Landings" & is_bottom_trawl) %>%
+  dplyr::filter(catch_type == "Landings" & is_bottom_trawl) %>%
   mutate(price = landed_value/tonnes) %>%
   group_by(year, commercial_group) %>%
   summarize(price_25th = quantile(price)[2])
@@ -332,10 +474,9 @@ discards <- analysis_dat %>%
   mutate_at(vars(trawl_discards_value), ~.*(rates$cpi[rates$year == 2021]/rates$cpi[rates$year == 2010]))
 
 # Get 2019
-summary_discards_2019 <- discards %>%
-  dplyr::filter(year == 2019)
-
-summary_discards_2019
+discards %>%
+  dplyr::filter(year == 2019) %>%
+  summarize_at(vars(contains("trawl")), ~sum(., na.rm = T)/1e6)
 ```
 
 ## Fraction for human consumption
@@ -357,10 +498,8 @@ frac_human_consumption <- analysis_dat %>%
 frac_human_consumption$trawl_frac_hc[is.nan(frac_human_consumption$trawl_frac_hc)] <- 0
 
 # Get 2019
-summary_hc_2019 <- frac_human_consumption %>%
+frac_human_consumption %>%
   dplyr::filter(year == 2019)
-
-summary_hc_2019
 ```
 
 ## Combine and output
@@ -374,12 +513,12 @@ summary_out <- summary_by_flag_subs %>%
   mutate_if(is.numeric, ~ifelse(is.na(.), 0, .))
 
 write_csv(summary_out,
-          file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_SEPT2023.csv"))
+          file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_OCT2023.csv"))
 ```
 
-# Visualization
+# Visualizations
 
-## By flag state
+## Catches
 
 ```{r}
 # Total catches
@@ -393,7 +532,7 @@ total_catches_by_year <- summary_out %>%
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Bottom trawl landings (mt)")
+       y = "Bottom trawl landings\n(mt)")
 
 save_plots(total_catches_by_year,
            file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_catches_by_flag_2019.png"),
@@ -408,12 +547,12 @@ total_catches_by_year
 total_revs_by_year <- summary_out %>%
   dplyr::filter(year == 2019) %>%
   ggplot()+
-  geom_bar(aes(x = flag_iso3, y = trawl_LV), stat = "identity", fill = "midnightblue")+
+  geom_bar(aes(x = flag_iso3, y = trawl_LV/1e6), stat = "identity", fill = "midnightblue")+
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Landed value (2021 US$)")
+       y = "Value of bottom trawl landings\n(US$, millions)")
 
 save_plots(total_revs_by_year,
            file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_landed_value_by_flag_2019.png"),
@@ -422,6 +561,20 @@ save_plots(total_revs_by_year,
 
 total_revs_by_year
 ```
+
+```{r}
+catch_out <- cowplot::plot_grid(total_catches_by_year + theme(axis.title.x = element_blank(), axis.text.x = element_blank()), 
+                                total_revs_by_year, ncol = 1, align = "hv")
+
+save_plots(catch_out,
+           file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_catch_combo_plot_2019.png"),
+           width_in = 6,
+           height_in = 6.5)
+
+catch_out
+```
+
+## Discards
 
 ```{r}
 # Total discards
@@ -433,7 +586,7 @@ total_discards_by_year <- summary_out %>%
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Bottom trawl discards (mt)")
+       y = "Bottom trawl discards\n(mt)")
 
 save_plots(total_discards_by_year,
            file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_discards_by_flag_2019.png"),
@@ -447,12 +600,12 @@ total_discards_by_year
 total_discard_value_by_year <- summary_out %>%
   dplyr::filter(year == 2019) %>%
   ggplot()+
-  geom_bar(aes(x = flag_iso3, y = trawl_discards_value), stat = "identity", fill = "midnightblue")+
+  geom_bar(aes(x = flag_iso3, y = trawl_discards_value/1e6), stat = "identity", fill = "midnightblue")+
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Discard value (2021 US$)")
+       y = "Estimated value of bottom trawl discards\n(US$, millions)")
 
 save_plots(total_discard_value_by_year,
            file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_discard_value_by_flag_2019.png"),
@@ -462,6 +615,19 @@ save_plots(total_discard_value_by_year,
 total_discard_value_by_year
 ```
 
+```{r}
+discards_out <- cowplot::plot_grid(total_discards_by_year + theme(axis.title.x = element_blank(), axis.text.x = element_blank()), 
+                                  total_discard_value_by_year, ncol = 1, align = "hv")
+
+save_plots(discards_out,
+           file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_discard_combo_plot_2019.png"),
+           width_in = 6,
+           height_in = 6.5)
+
+discards_out
+```
+
+## Subsidies
 
 ```{r}
 # Total catches
@@ -474,7 +640,7 @@ total_subs_by_year <- summary_out %>%
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Subsidies (million 2021 US$)")
+       y = "Subsidies\n(2021 US$, millions)")
 
 save_plots(total_subs_by_year,
            file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_subsidies_by_flag_2018.png"),
@@ -486,7 +652,7 @@ total_subs_by_year
 
 ## By EEZ area
 
-Since we aren't going to try to match catches by EEZ area and flag state back to our vessel list, let's make a map of total catches and landed value by EEZ area for the SI. We have to go back to our cleaned catch data to do this though. 
+An earlier version of this analysis tried to match catches by EEZ area and flag state back to the vessels of interest, but we're no longer doing that. Nonetheless, it might still be helpful to map total bottom trawl catches and landed value by EEZ area for the SI. We have to go back to our cleaned catch data to do this though. 
 
 ```{r}
 catch_dat_keep <- analysis_dat %>%
@@ -523,7 +689,7 @@ catch_by_eez_map <- ggplot()+
   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
   theme_basic_map()+
   scale_fill_viridis_c(option = "magma")+
-  labs(fill = "Landings (million mt)")
+  labs(fill = "Bottom trawl landings\n(mt, millions)")
 
 save_maps(catch_by_eez_map, file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_catch_eez_map_2019.png"))
 
@@ -538,489 +704,10 @@ landed_value_by_eez_map <- ggplot()+
   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
   theme_basic_map()+
   scale_fill_viridis_c(option = "magma")+
-  labs(fill = "Landed value (million 2021 US$)")
+  labs(fill = "Value of bottom trawl landings\n(US$, millions)")
 
 save_maps(landed_value_by_eez_map, file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "SAU_landed_value_eez_map_2019.png"))
 
 landed_value_by_eez_map
 ```
-
-<!-- # Clean Catch Data -->
-
-<!-- ```{r clean-catch-data, message=F, warning=F} -->
-<!-- # Countries and iso3 codes for fishing flags in our sample -->
-<!-- iso3 <- eezs_europe %>%  -->
-<!--   dplyr::select(territory, iso3, eez_id) %>%  -->
-<!--   filter(iso3 != 'RUS') %>%  -->
-<!--   distinct() -->
-
-<!-- # Countries in catch data + iso3 codes -->
-<!-- country_lookup <- data.frame(fishing_entity = unique(catch$fishing_entity)) %>%  -->
-<!--   dplyr::mutate(fishing_entity = as.character(fishing_entity)) %>%  -->
-<!--   dplyr::mutate(fishing_entity_clean = case_when(fishing_entity == "Faeroe Isl. (Denmark)" ~ "Denmark", -->
-<!--                                                  fishing_entity =="Channel Isl. (UK)" ~ "United Kingdom", -->
-<!--                                                  fishing_entity == "South Cyprus" ~ "Cyprus", -->
-<!--                                                  TRUE ~ fishing_entity)) %>%  -->
-<!--   left_join(iso3, by = c("fishing_entity_clean" = "territory")) %>%  -->
-<!--   dplyr::select(-eez_id) %>%  -->
-<!--   dplyr::mutate(iso3 = case_when(fishing_entity_clean == "Albania" ~ "ALB", -->
-<!--                                  fishing_entity_clean == "Georgia" ~ "GEO", -->
-<!--                                  fishing_entity_clean == "Greenland" ~ "GRL", -->
-<!--                                  fishing_entity_clean == "Iceland" ~ "ISL", -->
-<!--                                  fishing_entity_clean == "Israel" ~ "ISR", -->
-<!--                                  fishing_entity_clean == "Russian Federation" ~ "RUS", -->
-<!--                                  fishing_entity_clean == "Turkey" ~ "TUR", -->
-<!--                                  fishing_entity_clean == "Ukraine" ~ "UKR", -->
-<!--                                  fishing_entity_clean == "Montenegro" ~ "MNE", -->
-<!--                                  TRUE ~ iso3)) %>%  -->
-<!--   distinct() -->
-
-<!-- # Clean up fishing Locations + eez_id  -->
-<!-- eez_lookup <- data.frame(fishing_eez = unique(catch$`EEZ name`)) %>%  -->
-<!--   dplyr::mutate(fishing_eez = as.character(fishing_eez)) %>%  -->
-<!--   dplyr::mutate(fishing_eez_clean = case_when(fishing_eez == "Faeroe Isl. (Denmark)" ~ "Faeroe", -->
-<!--                                               fishing_eez == "Germany (North Sea)" | fishing_eez == "Germany (Baltic Sea)" ~ "Germany", -->
-<!--                                               fishing_eez == "United Kingdom (UK)" | fishing_eez == "Channel Isl. (UK)" ~ "United Kingdom", -->
-<!--                                               fishing_eez == "Falkland Isl. (UK)" ~ "Falkland Islands", -->
-<!--                                               fishing_eez == "France (Atlantic Coast)" | fishing_eez == "Corsica (France)" | fishing_eez == "France (Mediterranean)" ~ "France", -->
-<!--                                               fishing_eez == "Denmark (North Sea)" | fishing_eez == "Denmark (Baltic Sea)" ~ "Denmark", -->
-<!--                                               fishing_eez == "Spain (Northwest)" | fishing_eez == "Spain (mainland, Med and Gulf of Cadiz)" | fishing_eez == "Balearic Islands (Spain)" ~ "Spain", -->
-<!--                                               fishing_eez == "Italy (mainland)" | fishing_eez == "Sicily (Italy)" | fishing_eez == "Sardinia (Italy)" ~ "Italy", -->
-<!--                                               fishing_eez == "Greenland (Denmark)" ~ "Greenland", -->
-<!--                                               fishing_eez == "Portugal (mainland)" ~ "Portugal", -->
-<!--                                               fishing_eez == "Madeira Isl. (Portugal)" ~ "Madeira", -->
-<!--                                               fishing_eez == "Russia (Baltic Sea)" | fishing_eez == "Russia (Barents Sea)" | fishing_eez == "Russia (Far East)" ~ "Russia", -->
-<!--                                               fishing_eez == "Svalbard Isl. (Norway)" ~ "Svalbard", -->
-<!--                                               fishing_eez == "Jan Mayen Isl. (Norway)" ~ "Jan Mayen", -->
-<!--                                               fishing_eez == "Sweden (Baltic)" | fishing_eez == "Sweden (West Coast)" ~ "Sweden", -->
-<!--                                               fishing_eez == "Canada (East Coast)" ~ "Canada", -->
-<!--                                               fishing_eez == "Cyprus (South)" ~ "Cyprus", -->
-<!--                                               fishing_eez == "Greece (without Crete)" | fishing_eez == "Crete (Greece)" ~ "Greece", -->
-<!--                                               fishing_eez == "USA (East Coast)" ~ "United States", -->
-<!--                                               fishing_eez == "Azores Isl. (Portugal)" ~ "Azores", -->
-<!--                                               fishing_eez == "St Paul & Amsterdam Isl. (France)" ~ "Amsterdam and Saint Paul Islands", -->
-<!--                                               fishing_eez == "South Georgia & Sandwich Isl. (UK)" ~ "South Georgia and the South Sandwich Islands", -->
-<!--                                               fishing_eez == "Morocco (Central)" | fishing_eez == "Morocco (Mediterranean)" | fishing_eez == "Morocco (South)" ~ "Morocco", -->
-<!--                                               fishing_eez == "Israel (Mediterranean)" ~ "Israel", -->
-<!--                                               fishing_eez == "Aruba (Netherlands)" ~ "Aruba", -->
-<!--                                               fishing_eez == "Turkey (Mediterranean Sea)" | fishing_eez == "Turkey (Black Sea)" | fishing_eez == "Turkey (Marmara Sea)" ~ "Turkey", -->
-<!--                                               fishing_eez == "Somalia" ~ "Federal Republic of Somalia", -->
-<!--                                               TRUE ~ fishing_eez)) %>%  -->
-<!--   distinct() %>%  -->
-<!--   left_join(iso3, by = c("fishing_eez_clean" = "territory")) -->
-
-<!-- # List of unmatched fishing locations - will need to find these in GFW  -->
-<!-- unmatched_locations <- eez_lookup %>%  -->
-<!--   dplyr::filter(is.na(iso3)) -->
-
-<!-- # Find EEZs and ISO3 in GFW -->
-<!-- sql_eezs <- "#StandardSQL -->
-
-<!--  SELECT -->
-<!--    eez_id, -->
-<!--    territory1 AS territory, -->
-<!--    territory1_iso3 AS iso3 -->
-<!--  FROM -->
-<!--    `world-fishing-827.gfw_research.eez_info` -->
-<!--  WHERE territory1 IN ('Albania', -->
-<!--  'Gambia', -->
-<!--  'Montenegro', -->
-<!--  'Greenland', -->
-<!--  'Iceland', -->
-<!--  'Russia', -->
-<!--  'Canada', -->
-<!--  'Falkland Islands', -->
-<!--  'Benin', -->
-<!--  'Equatorial Guinea', -->
-<!--  'French Guiana', -->
-<!--  'Guinea', -->
-<!--  'Libya', -->
-<!--  'Mauritania', -->
-<!--  'Namibia', -->
-<!--  'Guinea-Bissau', -->
-<!--  'Senegal', -->
-<!--  'Sierra Leone', -->
-<!--  'Tunisia', -->
-<!--  'Amsterdam and Saint Paul Islands', -->
-<!--  'Morocco', -->
-<!--  'Georgia', -->
-<!--  'Liberia', -->
-<!--  'Federal Republic of Somalia', -->
-<!--  'Togo', -->
-<!--  'Israel', -->
-<!--  'Angola', -->
-<!--  'Aruba', -->
-<!--  'Gabon', -->
-<!--  'United States', -->
-<!--  'Turkey', -->
-<!--  'Ukraine', -->
-<!--  'New Zealand', -->
-<!--  'South Georgia and the South Sandwich Islands')" -->
-
-<!-- # New EEZs -->
-<!-- new_eezs <- bq_project_query("emlab-gcp", -->
-<!--                              sql_eezs) %>%  -->
-<!--   bq_table_download(n_max = Inf) -->
-
-<!-- # Fill in the missing EEZs -->
-<!-- # Remove the 8 joint regime areas  -->
-<!-- eez_lookup_filled <- eez_lookup %>%  -->
-<!--   left_join(new_eezs, by = c("fishing_eez_clean" = "territory")) %>%  -->
-<!--   dplyr::mutate(iso3 = ifelse(is.na(iso3.x), iso3.y, iso3.x), -->
-<!--                 eez_id = ifelse(is.na(eez_id.x), eez_id.y, eez_id.x)) %>%  -->
-<!--   dplyr::select(fishing_eez, fishing_eez_clean, iso3, eez_id) %>%  -->
-<!--   distinct() %>%  -->
-<!--   dplyr::filter(eez_id != 48943 &  -->
-<!--                   eez_id != 48966 & -->
-<!--                   eez_id != 48976 &  -->
-<!--                   eez_id != 48967 &  -->
-<!--                   eez_id != 48975 & -->
-<!--                   eez_id != 48977 & -->
-<!--                   eez_id != 48964 & -->
-<!--                   eez_id != 48978) -->
-
-<!-- # Add iso3 for fishing nations and iso3 + eez id for fishing eezs -->
-<!-- catch_clean <- catch %>%  -->
-<!--   inner_join(country_lookup, by = "fishing_entity") %>%  -->
-<!--   dplyr::select(fishing_entity = fishing_entity_clean, fishing_entity_iso3 = iso3, eez_name = `EEZ name`, year, catch_sum, real_value) %>%  -->
-<!--   left_join(eez_lookup_filled, by = c("eez_name" = "fishing_eez")) %>%  -->
-<!--   dplyr::select(fishing_entity, fishing_entity_iso3, eez_name = fishing_eez_clean, eez_id, eez_iso3 = iso3, year, catch_sum, real_value) %>% -->
-<!--   distinct() %>%  -->
-<!--   # Aggregate by flag, year, eez id  -->
-<!--   group_by(fishing_entity, fishing_entity_iso3, eez_name, eez_id, eez_iso3, year) %>%  -->
-<!--   summarize(catch_sum = sum(catch_sum), -->
-<!--             real_value = sum(real_value)) -->
-
-
-<!-- # Save clean catch data  -->
-<!-- write_csv(catch_clean, file.path(emLab_project_dir, "data", "02_processed", "catch", "sau_catch_clean.csv")) -->
-<!-- ``` -->
-
-<!-- Now that we have a combined dataset of landings by flag state and country, we'll remove aggregate entries (to prevent double counting) and filter to only include data from 2016 - 2021.  -->
-
-<!-- ```{r} -->
-<!-- years_keep <- as.character(rev(seq(year_min, year_max, by = 1))) -->
-
-<!-- landings_edit <- landings %>% -->
-<!--   dplyr::filter(pres != "TOTAL") %>% # Remove aggregate entries -->
-<!--   dplyr::filter(dest_use != "TOTAL") %>% # Remove total entries -->
-<!--   dplyr::filter(!(natvessr %in% c("EU", "TOTAL"))) %>% # Remove aggregate entries -->
-<!--   dplyr::select(all_of(c(cols, years_keep))) # Only keep most recent years -->
-<!-- ``` -->
-
-<!-- Now we'll add information back in regarding species, presentation/preservation type, and destination.  -->
-
-<!-- ```{r} -->
-<!-- # Eurostat destination information -->
-<!-- dest_lookup <- tibble(dest_code = c("HCN", "IND", "WDN", "WST", "UNK", "ANF", "BAI"), -->
-<!--                       dest = c("Human consumption", "Industrial uses", "Withdrawn from market", "Waste", "Unknown", "Animal feed", "Bait")) -->
-<!-- ``` -->
-
-<!-- ```{r} -->
-<!-- landings_out <- landings_edit %>% -->
-<!--   rename(pres_code = pres, species_code = species, dest_code = dest_use, flag_code = natvessr) %>% -->
-<!--   left_join(pr_ps_lookup, by = "pres_code") %>% -->
-<!--   left_join(dest_lookup, by = "dest_code") %>% -->
-<!--   inner_join(species_lookup, by = "species_code") %>% # Only keep entries corresponding to a species code in our lookup file (remove aggregate codes) -->
-<!--   gather(year, value, 7:12) %>% -->
-<!--   dplyr::filter(!is.na(value)) %>% -->
-<!--   mutate(country = case_when(geo == "EL" ~ "Greece", # Add country name -->
-<!--                              geo == "UK" ~ "United Kingdom", -->
-<!--                              T ~ countrycode(geo, "iso2c", "country.name"))) %>% -->
-<!--   rename(country_code = geo) %>% -->
-<!--   mutate(flag = case_when(flag_code == "EL" ~ "Greece", # Add country name -->
-<!--                           flag_code == "UK" ~ "United Kingdom", -->
-<!--                           T ~ countrycode(flag_code, "iso2c", "country.name"))) %>% -->
-<!--   arrange(year) %>% -->
-<!--   dplyr::filter(flag_code != "EFTA") %>% # Remove aggregate -->
-<!--   dplyr::select(year, flag_code, flag, country_code, country, value, unit, dest_code, dest, pres_code, pres, pr_code, pr, ps_code, ps, species_code, sci_name, com_name, isscaap_grp_code, isscaap_grp, isscaap_div_code, isscaap_div, mcs_code, mcs, cg_code, cg) -->
-
-<!-- write_csv(landings_out, file.path(eu_project_dir, "data", "02-processed", "catches-landings", "eurostat_landings_clean_2016_2021.csv")) -->
-<!-- ``` -->
-
-<!-- ## Visualization -->
-
-<!-- Now that we have a clean data file, let's do some general visualization of our landings data so we can see what it looks like.  -->
-
-<!-- Total landings made in each EU Member state (+ Norway) by destination use.  -->
-
-<!-- ```{r} -->
-<!-- # Plot total landings by country and destination use -->
-<!-- landings_dest_by_country_2021 <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW") %>% -->
-<!--   dplyr::filter(year == 2021) %>% -->
-<!--   mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption", -->
-<!--                               dest == "Industrial uses" ~ "Industrial uses",  -->
-<!--                               T ~ "Other")) %>% -->
-<!--   dplyr::group_by(country_code, country, dest_cat) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ggplot()+ -->
-<!--   aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(dest_cat))+ -->
-<!--   geom_col() +  -->
-<!--   coord_flip() + -->
-<!--   theme_basic_html() + -->
-<!--   guides(fill = guide_legend(title = "Destination use", reverse = T))+ -->
-<!--   labs(y = "Total product weight (TPW, million mt)", x = "",  -->
-<!--        title = paste0("Total fisheries landings in EU Member States & Noway (2021, TPW): ",  -->
-<!--                       format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == 2021], na.rm = T), big.mark = ","), " mt"))+ -->
-<!--   scale_fill_brewer(type = "qual", palette =2) -->
-
-<!-- save_plots(landings_dest_by_country_2021, -->
-<!--            file.path(eu_project_dir, "figures", "01-exploratory", "eurostat_landings_by_dest_and_country_2021.png"), -->
-<!--            width_in = 7.5, height_in = 6.5) -->
-
-<!-- landings_dest_by_country_2021 -->
-<!-- ``` -->
-
-<!-- ```{r} -->
-<!-- # Plot total landings by country and destination use -->
-<!-- landings_dest_by_country_2020 <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW") %>% -->
-<!--   dplyr::filter(year == 2020) %>% -->
-<!--   mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption", -->
-<!--                               dest == "Industrial uses" ~ "Industrial uses",  -->
-<!--                               T ~ "Other")) %>% -->
-<!--   dplyr::group_by(country_code, country, dest_cat) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ggplot()+ -->
-<!--   aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(dest_cat))+ -->
-<!--   geom_col() +  -->
-<!--   coord_flip() + -->
-<!--   theme_basic_html() + -->
-<!--   guides(fill = guide_legend(title = "Destination use", reverse = T))+ -->
-<!--   labs(y = "Total product weight (TPW, million mt)", x = "",  -->
-<!--        title = paste0("Total fisheries landings in EU Member States & Noway (2020, TPW): ",  -->
-<!--                       format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == 2020], na.rm = T), big.mark = ","), " mt"))+ -->
-<!--   scale_fill_brewer(type = "qual", palette =2) -->
-
-<!-- save_plots(landings_dest_by_country_2020, -->
-<!--            file.path(eu_project_dir, "figures", "01-exploratory", "eurostat_landings_by_dest_and_country_2020.png"), -->
-<!--            width_in = 7.5, height_in = 6.5) -->
-
-<!-- landings_dest_by_country_2020 -->
-<!-- ``` -->
-
-<!-- Total landings of each species group by destination use.  -->
-
-<!-- ```{r} -->
-<!-- # Plot total landings by country and destination use -->
-<!-- landings_dest_by_isscaap_grp_2021 <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW") %>% -->
-<!--   dplyr::filter(year == 2021) %>% -->
-<!--   mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption", -->
-<!--                               dest == "Industrial uses" ~ "Industrial uses",  -->
-<!--                               T ~ "Other")) %>% -->
-<!--   dplyr::group_by(isscaap_grp, dest_cat) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ggplot()+ -->
-<!--   aes(x = fct_rev(isscaap_grp), y = value/1e6, fill = fct_rev(dest_cat))+ -->
-<!--   geom_col() +  -->
-<!--   coord_flip() + -->
-<!--   theme_basic_html() + -->
-<!--   guides(fill = guide_legend(title = "Destination use", reverse = T))+ -->
-<!--   labs(y = "Total product weight (TPW, million mt)", x = "",  -->
-<!--        title = paste0("Total fisheries landings in EU Member States & Noway (2021, TPW): ",  -->
-<!--                       format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == 2021], na.rm = T), big.mark = ","), " mt"))+ -->
-<!--   scale_fill_brewer(type = "qual", palette =2) -->
-
-<!-- save_plots(landings_dest_by_isscaap_grp_2021, -->
-<!--            file.path(eu_project_dir, "figures", "01-exploratory", "eurostat_landings_by_dest_and_isscaap_grp_2021.png"), -->
-<!--            width_in = 7.5, height_in = 7) -->
-
-<!-- landings_dest_by_isscaap_grp_2021 -->
-<!-- ``` -->
-
-<!-- Total landings made in each EU Member state (+ Norway) by destination use split up by ISSCAAP division.  -->
-
-<!-- ```{r} -->
-<!-- # Loop over plot years -->
-<!-- for(i in 1:length(plot_years)){ -->
-
-<!-- # Plot total landings by country and destination use for each ISSCAAP division -->
-<!-- landings_dest_by_country_and_isscaap_div <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW" & year == plot_years[i]) %>% -->
-<!--   mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption", -->
-<!--                               dest == "Industrial uses" ~ "Industrial uses",  -->
-<!--                               T ~ "Other")) %>% -->
-<!--   dplyr::group_by(country_code, country, dest_cat, isscaap_div) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ggplot()+ -->
-<!--   aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(dest_cat))+ -->
-<!--   geom_col() +  -->
-<!--   coord_flip() + -->
-<!--   theme_basic_html() + -->
-<!--   facet_wrap(~ isscaap_div, scales = "free_x", ncol = 2) + -->
-<!--   guides(fill = guide_legend(title = "Destination use", reverse = T))+ -->
-<!--   labs(y = "Total product weight (TPW, million mt)", x = "",  -->
-<!--        title = paste0("Total fisheries landings in EU Member States & Noway (", plot_years[i], ", TPW): ",  -->
-<!--                       format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == plot_years[i]], na.rm = T), big.mark = ","), " mt"))+ -->
-<!--   scale_fill_brewer(type = "qual", palette =2) -->
-
-<!-- save_plots(landings_dest_by_country_and_isscaap_div, -->
-<!--            file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_dest_country_and_isscaap_div_", plot_years[i], ".png")), -->
-<!--            width_in = 7.5, height_in = 9.5) -->
-
-<!-- landings_dest_by_country_and_isscaap_div -->
-
-<!-- } -->
-<!-- ``` -->
-
-<!-- Total landings made in each EU Member state (+ Norway) by ISSCAAP group.  -->
-
-<!-- ```{r} -->
-<!-- # Loop over plot years -->
-<!-- for(i in 1:length(plot_years)){ -->
-
-<!-- # Plot total landings by country ISSCAAP group -->
-<!-- landings_by_country_and_isscaap_grp <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW" & year == plot_years[i]) %>% -->
-<!--   group_by(isscaap_grp) %>% -->
-<!--   mutate(grp_value = sum(value, na.rm = T)) %>% -->
-<!--   ungroup() %>% -->
-<!--   mutate(grp_rank = dense_rank(desc(grp_value)), -->
-<!--          isscaap_grp_plot = case_when(grp_rank <=9 ~ isscaap_grp, -->
-<!--                                       T ~ "Other")) %>% -->
-<!--   dplyr::group_by(country_code, country, isscaap_grp_plot) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ungroup() %>% -->
-<!--   ggplot()+ -->
-<!--   aes(x = fct_rev(country), y = value/1e6, fill = fct_rev(isscaap_grp_plot))+ -->
-<!--   geom_col() +  -->
-<!--   coord_flip() + -->
-<!--   theme_basic_html() + -->
-<!--   guides(fill = guide_legend(title = "ISSCAAP Group", reverse = T, ncol = 2, byrow = T))+ -->
-<!--   labs(y = "Total product weight (TPW, million mt)", x = "",  -->
-<!--        title = paste0("Total fisheries landings in EU Member States & Noway (", plot_years[i], ", TPW): ",  -->
-<!--                       format(sum(landings_out$value[landings_out$unit == "TPW" & landings_out$year == plot_years[i]], na.rm = T), big.mark = ","), " mt"))+ -->
-<!--   scale_fill_brewer(type = "qual", palette = "Paired") -->
-
-<!-- save_plots(landings_by_country_and_isscaap_grp, -->
-<!--            file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_country_and_isscaap_grp_", plot_years[i], ".png")), -->
-<!--            width_in = 7.5, height_in = 9.5) -->
-
-<!-- landings_by_country_and_isscaap_grp -->
-<!-- } -->
-<!-- ``` -->
-
-<!-- Flow of landed products from flag state to the country in which they're landed to their ultimate destination use.  -->
-
-<!-- ```{r} -->
-<!-- # Loop over plot years -->
-<!-- for(i in 1:length(plot_years)){ -->
-
-<!-- # Plot flow diagram of total landings made by each flag state in each country -->
-<!-- links <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW" & year == plot_years[i]) %>% -->
-<!--   dplyr::group_by(flag, country) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ungroup() %>% -->
-<!--   rename(source = flag, target = country) -->
-<!-- links$source <- paste(links$source, " ", sep="") -->
-
-<!-- nodes <- data.frame(name=c(as.character(links$source), as.character(links$target)) %>% unique()) -->
-
-<!-- # With networkD3, connection must be provided using id, not using real name like in the links dataframe.. So we need to reformat it. -->
-<!-- links$IDsource=match(links$source, nodes$name)-1  -->
-<!-- links$IDtarget=match(links$target, nodes$name)-1 -->
-
-<!-- # Make plot -->
-<!-- sn <- sankeyNetwork(Links = links, Nodes = nodes, -->
-<!--               Source = "IDsource", Target = "IDtarget", -->
-<!--               Value = "value", NodeID = "name", -->
-<!--               sinksRight=FALSE, nodeWidth=40, fontSize=13, nodePadding=20, -->
-<!--               iterations = 60, -->
-<!--               units = "TPW (mt)") -->
-
-<!-- # Save -->
-<!-- saveNetwork(sn, file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_and_country_", plot_years[i], ".html"))) -->
-
-<!-- # And convert to a static PNG version -->
-<!-- webshot(file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_and_country_", plot_years[i], ".html")), -->
-<!--         file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_and_country_", plot_years[i], ".png")), vwidth = 1500, vheight = 1500) -->
-
-<!-- # Plot flow diagram of total landings made in each country that go toward each destination -->
-<!-- links2 <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW" & year == plot_years[i]) %>% -->
-<!--    mutate(dest_cat = case_when(dest == "Human consumption" ~ "Human consumption", -->
-<!--                               dest == "Industrial uses" ~ "Industrial uses",  -->
-<!--                               T ~ "Other")) %>% -->
-<!--   dplyr::group_by(country, dest_cat) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ungroup() %>% -->
-<!--   rename(source = country, target = dest_cat) -->
-
-<!-- # Join to previous df -->
-<!-- links_out <- links %>% -->
-<!--   dplyr::select(source, target, value) %>% -->
-<!--   bind_rows(links2) -->
-
-<!-- nodes2 <- tibble(name=c(as.character(links_out$source), as.character(links_out$target)) %>% unique()) %>% -->
-<!--   mutate(group = case_when(name == "Human consumption" ~ "group_1", -->
-<!--                            name == "Industrial uses" ~ "group_2", -->
-<!--                            name == "Other" ~ "group_3", -->
-<!--                            T ~ "group_4"), -->
-<!--          group = as.factor(group)) %>% -->
-<!--   as.data.frame() -->
-
-<!-- # With networkD3, connection must be provided using id, not using real name like in the links dataframe.. So we need to reformat it. -->
-<!-- links_out$IDsource=match(links_out$source, nodes2$name)-1  -->
-<!-- links_out$IDtarget=match(links_out$target, nodes2$name)-1 -->
-
-<!-- # Color scale -->
-<!-- # rev(RColorBrewer::brewer.pal(3, "Set2")) -->
-<!-- my_color <- 'd3.scaleOrdinal() .domain(["group_1", "group_2", "group_3", "group_4"]) .range(["#8DA0CB", "#FC8D62", "#66C2A5", "grey"])' -->
-
-<!-- # Make plot -->
-<!-- sn2 <- sankeyNetwork(Links = links_out, Nodes = nodes2, -->
-<!--               Source = "IDsource", Target = "IDtarget", -->
-<!--               Value = "value", NodeID = "name", -->
-<!--               sinksRight=F, nodeWidth=40, fontSize=13, nodePadding=20, -->
-<!--               iterations = 100, -->
-<!--               units = "TPW (mt)", -->
-<!--               NodeGroup="group", -->
-<!--               colourScale = my_color) -->
-
-<!-- # Save -->
-<!-- saveNetwork(sn2, file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_country_and_dest_", plot_years[i], ".html"))) -->
-
-<!-- # And convert to a static PNG version -->
-<!-- webshot(file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_country_and_dest_", plot_years[i], ".html")), -->
-<!--         file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_by_flag_country_and_dest_", plot_years[i], ".png")), vwidth = 2500, vheight = 1500) -->
-
-<!-- sn2 -->
-<!-- } -->
-<!-- ``` -->
-<!-- Lastly, let's calculate the fraction of total landings going towards human consumption by flag.  -->
-
-<!-- ```{r} -->
-<!-- # Loop over plot years -->
-<!-- for(i in 1:length(plot_years)){ -->
-
-<!-- frac_hc_by_flag <- landings_out %>% -->
-<!--   dplyr::filter(unit == "TPW" & year == plot_years[i]) %>% -->
-<!--   dplyr::group_by(flag, dest) %>% -->
-<!--   summarize(value = sum(value, na.rm = T)) %>% -->
-<!--   ungroup() %>% -->
-<!--   group_by(flag) %>% -->
-<!--   mutate(tot = sum(value, na.rm = T), -->
-<!--          hc_value = sum(value[dest == "Human consumption"], na.rm = T), -->
-<!--          other_value = sum(value[dest != "Human consumption"], na.rm = T)) %>% -->
-<!--   ungroup() %>% -->
-<!--   distinct(flag, hc_value, other_value, tot) %>% -->
-<!--   mutate(frac_hc = round(hc_value/tot, 4), -->
-<!--          frac_other = 1-frac_hc) %>% -->
-<!--   select(flag, frac_hc, frac_other) -->
-
-<!-- # Make table -->
-<!-- frac_hc_by_flag_tbl <- basic_table_html(frac_hc_by_flag, -->
-<!--                                         column_names = c("Flag state", "Fraction for human consumption", "Fraction for other uses"), -->
-<!--                                         fig_caption = paste0("Fraction of total landings by weight destined for different uses by flag state from Eurostat data (", plot_years[i], ")"), -->
-<!--                                         align = "c") -->
-
-<!-- save_table(frac_hc_by_flag_tbl, -->
-<!--            file.path(eu_project_dir, "figures", "01-exploratory", paste0(plot_years[i]), paste0("eurostat_landings_frac_for_use_by_flag_", plot_years[i], ".png"))) -->
-
-<!-- frac_hc_by_flag_tbl -->
-<!-- } -->
-<!-- ``` -->
 
