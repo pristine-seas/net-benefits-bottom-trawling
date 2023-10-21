@@ -1,0 +1,312 @@
+---
+title: "Protein prices"
+output: html_document
+date: "2023-09-22"
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+library(lubridate)
+library(readxl)
+
+# Load helper script
+source(here::here("common.R"))
+
+# Read in data
+poultry <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "poultry_prices_2010_2023_by_week.xlsx")) %>% clean_names()
+eggs <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "egg_prices_2010_2023_by_week.xlsx")) %>% clean_names()
+pork <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "pigmeat_prices_2020_2023_by_week.xlsx")) %>% clean_names()
+sheep <- read_xlsx(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "sheep_and_goat_meat_prices_2015_2023_by_week.xlsx")) %>% clean_names()
+```
+
+# Introduction
+
+Data is available from the European Commission's agricultural and rural development directorate on the market prices of representative products. Prices are available for both animal and plant-based products (https://agridata.ec.europa.eu/extensions/DataPortal/prices.html). 
+
+The following prices for animal-based products that might be relevant to this analysis are available: 
+- Poultry
+- Eggs
+- Pig meat
+- Sheep and goat meat
+
+The only available data for beef products is for entire cow carcasses. I think we can assume that beef isn't likely to be the cheapest available alternative to seafood (nor the most substitutable protein source), so we're going to skip this. 
+
+# Clean and wrangle data 
+
+Let's start by reading in the data files and doing some wrangling to get average prices for each protein source by country by year. 
+
+## Exchange rates
+
+Since all of these data are in actual EUR, we're going to need an exchange rate lookup table to convert to USD. 
+
+```{r}
+library(priceR)
+#Sys.setenv("EXCHANGERATEHOST_ACCESS_KEY"="aa55b410d62833f9d05c963f3e4a0256")
+
+# Retrieve EUR to USD exchange rates
+curr <- historical_exchange_rates("EUR", to = "USD",
+                          start_date = "2010-01-01", end_date = "2023-06-30")
+```
+
+Let's do some wrangling to get the average exchange rates by week that will match the weeks used by the EU. 
+
+```{r}
+weeks <- poultry %>% 
+  distinct(year, week, begin_date, end_date) %>%
+  dplyr::filter(week > 0 | year == 2010)
+
+curr_week <- curr %>%
+  rename(EUR_to_USD = 2) %>%
+  mutate(date = lubridate::as_date(date)) %>%
+  mutate(year = lubridate::year(date)) %>%
+  left_join(weeks %>% dplyr::select(-end_date), by = c("year", "date" = "begin_date")) %>%
+  left_join(weeks %>% dplyr::select(week, end_date), by = c(date = "end_date")) %>%
+  mutate(week = coalesce(week.x, week.y)) %>%
+  fill(week, .direction = "updown") %>%
+  dplyr::select(year, date, week, EUR_to_USD)
+
+# Save
+write_csv(curr_week, file.path(eu_project_dir, "data", "01-raw", "EUR_USD_exchange_rates_daily_2010_2023.csv"))
+```
+
+```{r}
+curr_week_avg <- curr_week %>%
+  group_by(year, week) %>%
+  summarize(EUR_to_USD = mean(EUR_to_USD, na.rm = T)) %>%
+  ungroup()
+```
+
+## Chicken 
+
+Starting with chicken... 
+
+```{r}
+poultry_year <- poultry %>% 
+  dplyr::filter(week > 0 | year == 2010) %>%
+  mutate(price_100kg = as.numeric(price_100kg)) %>%
+  left_join(curr_week_avg, by = c("year", "week")) %>%
+  mutate(price_100kg_usd = price_100kg*EUR_to_USD) %>%
+  group_by(year, member_state, product) %>%
+  summarize(eur_per_100g = mean(price_100kg, na.rm = T)/1e3,
+            usd_per_100g = mean(price_100kg_usd, na.rm = T)/1e3) %>%
+  arrange(member_state, product, year)
+
+unique(poultry_year$product)
+```
+
+Healthline reports on the average protein content of different chicken cuts (https://www.healthline.com/nutrition/protein-in-chicken#TOC_TITLE_HDR_7). They report the following values (per 100g):
+- Breast: 31 g protein per 100 g
+- Thigh: 26 g protein per 100 g
+- Drumstick: 28.3 g protein per 100g
+- Wing: 30.5 g protein per 100g
+
+Let's compare those values to those published by the USDA. The USDA (https://fdc.nal.usda.gov/index.html) reports the protein content of the following categories: 
+- "Chicken, broilers or fryers, drumstick, meat only, cooked, braised" to be 23.9 g per 100g
+- "Chicken, broiler or fryers, breast, skinless, boneless, meat only, cooked, braised" to be 32.1 g per 100g. 
+
+They're similar enough to suggest that we're in the right ballpark. Google's average protein content for "chicken" is 27 g per 100 g, which seems to be a reasonable estimate from all of the above.
+
+We've got three types of products in our data. We're going to assume protein content as follows: 
+- Breast fillet: 31 g protein per 100 g
+- Legs: 28.3 g protein per 100 g
+- Whole broiler (65%): 27 g protein per 100 g
+
+```{r}
+poultry_out <- poultry_year %>%
+  mutate(protein_per_100g = case_when(product == "Breast Fillet" ~ 31,
+                                      product == "Legs" ~ 28.3,
+                                      product == "Whole broiler (65%)" ~ 27)) %>%
+  mutate(eur_per_g_protein = eur_per_100g/protein_per_100g,
+         usd_per_g_protein = usd_per_100g/protein_per_100g) %>%
+  mutate(category = "Chicken")
+
+# Save
+write_csv(poultry_out, file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "poultry_protein_clean.csv"))
+```
+
+## Eggs 
+
+Next we have eggs. In our data, we have a number of different farming methods (Barn, Free, etc.). We're going to average prices across these. 
+
+```{r}
+eggs_year <- eggs %>% 
+  arrange(marketing_year, reference_period) %>%
+  dplyr::select(year = marketing_year, week = week_no, member_state, begin_date = reference_period, product = farming_method, price_100kg) %>%
+  dplyr::filter(week > 0 | year == 2010) %>%
+  left_join(curr_week_avg, by = c("year", "week")) %>%
+  mutate(price_100kg_usd = price_100kg*EUR_to_USD) %>%
+  group_by(year, member_state) %>%
+  summarize(eur_per_100g = mean(price_100kg, na.rm = T)/1e3,
+            usd_per_100g = mean(price_100kg_usd, na.rm = T)/1e3) %>%
+  arrange(member_state, year)
+```
+
+Healthline again reports the protein values for eggs (https://www.healthline.com/nutrition/protein-in-egg#TOC_TITLE_HDR_2):
+- small egg (38 grams): 4.79 grams of protein (12.6 g per 100 g)
+- medium egg (44 grams): 5.54 grams of protein (12.6 g per 100 g)
+- large egg (50 grams): 6.3 grams of protein
+- extra large egg (56 grams): 7.06 grams of protein
+- jumbo egg (63 grams): 7.94 grams of protein
+
+Converting these to grams of protein per 100 g of egg gives 12.6 g protein per 100 g of egg. 
+
+```{r}
+eggs_out <- eggs_year %>%
+  mutate(protein_per_100g = 12.6) %>%
+  mutate(eur_per_g_protein = eur_per_100g/protein_per_100g,
+         usd_per_g_protein = usd_per_100g/protein_per_100g) %>%
+  mutate(product = "Eggs",
+         category = "Eggs")
+
+# Save
+write_csv(eggs_out, file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "egg_protein_clean.csv"))
+```
+
+## Pork 
+
+Third is pork. We have three types of prices in this dataset: "selling price", "retail buying price", and "non-retail buying price". It looks like we don't have all price types for each week for each member. Additionally, most are very similar. We're going to first get the mean price across all price types by year, week, member state, and product type. 
+
+```{r}
+pork_year <- pork %>%
+  arrange(member_state, year, week, category, price_type) %>%
+  dplyr::filter(week > 0 | year == 2020) %>%
+  group_by(year, week, member_state, category) %>%
+  summarize(price_100kg = mean(price, na.rm = T)) %>%
+  ungroup() %>%
+  left_join(curr_week_avg, by = c("year", "week")) %>%
+  mutate(price_100kg_usd = price_100kg*EUR_to_USD) %>%
+  group_by(year, member_state, category) %>%
+  summarize(eur_per_100g = mean(price_100kg, na.rm = T)/1e3,
+            usd_per_100g = mean(price_100kg_usd, na.rm = T)/1e3) %>%
+  rename(product = category) %>%
+  arrange(member_state, product, year)
+
+unique(pork_year$product)
+```
+
+Healthline only reports the protein content of ground pork as 25.7g per 100 g (https://www.healthline.com/nutrition/foods/pork#nutrition):
+
+The USDA reports protein content for a few different types of pork products: 
+- "Pork, ground, raw": 17.8 g protein per 100 g
+- "Pork, cured, bacon, cooked, restaurant": 40.9 g protein per 100 g
+- "Ham, sliced, restaurant": 19.6 g protein per 100 g
+- "Pork, fresh, loin, tenderloin, separable lean and fat, raw": 20.6 g protein per 100 g [legacy]
+- "Pork, cured, bacon, unprepared": 13.7 g per 100 g [legacy]
+- "Pork, fresh, belly, raw": 9.35 g per 100 g [legacy]
+- "Pork, fresh, ground, cooked": 25.7 g per 100 g [legacy]
+- "Pork, fresh, shoulder, whole, separable lean and fat, raw: 17.2 g per 100g [legacy]
+- "Pork, fresh, loin, top loin (roasts), boneless, separable lean and fat, raw": 21.3 g per 100g [legacy]
+
+We've got five types of products in our data. We're going to assume protein content as follows: 
+- Belly: 9.35 g protein per 100 g
+- Ham: 19.6 g protein per 100 g
+- Loin: 21.3 g protein per 100 g
+- Minced Meat: 17.8 g protein per 100 g
+- Shoulder: 17.2 g protein per 100 g
+
+```{r}
+pork_out <- pork_year %>%
+  mutate(protein_per_100g = case_when(product == "Belly" ~ 9.35,
+                                      product == "Ham" ~ 19.6,
+                                      product == "Loin" ~ 21.3,
+                                      product == "Minced Meat" ~ 17.8,
+                                      product == "Shoulder" ~ 17.2)) %>%
+  mutate(eur_per_g_protein = eur_per_100g/protein_per_100g,
+         usd_per_g_protein = usd_per_100g/protein_per_100g) %>%
+  mutate(category = "Pork")
+
+# Save
+write_csv(pork_out, file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "pork_protein_clean.csv"))
+```
+
+## Lamb/Goat
+
+Finally, we have lamb and goat. We only appear to have two products in this dataset: "Heavy lamb" and "Light lamb". My understanding is that light lamb corresponds to younger animals which fetch a higher price. It appears that prices are generally only available for one or the other for each Member. So we're going to take the average across both types and just call it lamb. 
+
+```{r}
+sheep_year <- sheep %>%
+  dplyr::select(year = marketing_year, week = marketing_week, product = category, member_state, begin_date, end_date, price_100kg) %>%
+  dplyr::filter(week > 0 | year == 2015) %>%
+  mutate(year = as.numeric(year),
+         price_100kg = as.numeric(price_100kg)) %>%
+  left_join(curr_week_avg, by = c("year", "week")) %>%
+  mutate(price_100kg_usd = price_100kg*EUR_to_USD) %>%
+  group_by(year, member_state) %>%
+  summarize(eur_per_100g = mean(price_100kg, na.rm = T)/1e3,
+            usd_per_100g = mean(price_100kg_usd, na.rm = T)/1e3) %>%
+  arrange(member_state, year)
+```
+
+Healthline only reports the protein content of roasted lamb as 25.6g per 100 g (https://www.healthline.com/nutrition/foods/lamb#nutrition). Google suggests that the range may be between 21 g and 25 g depending on whether it's raw or cooked. 
+
+We're going to use a conservative estimate of 21 g protein per 100 g. 
+
+```{r}
+sheep_out <- sheep_year %>%
+  mutate(protein_per_100g = 21) %>%
+  mutate(eur_per_g_protein = eur_per_100g/protein_per_100g,
+         usd_per_g_protein = usd_per_100g/protein_per_100g) %>%
+  mutate(product = "Lamb",
+         category = "Sheep")
+
+# Save
+write_csv(sheep_out, file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "sheep_protein_clean.csv"))
+```
+
+# Combine 
+
+```{r}
+protein_out <- poultry_out %>%
+  bind_rows(eggs_out) %>%
+  bind_rows(pork_out) %>%
+  bind_rows(sheep_out)
+
+# Save
+write_csv(protein_out, file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "all_EU_protein_clean.csv"))
+```
+
+Let's also plot this. It does confirm our suspicions that chicken is the cheapest source of protein. 
+
+```{r}
+protein_plot_year <- protein_out %>%
+  # We have to do something a little weird because we only have chicken prices for the EU as a whole before 2017. 
+  dplyr::filter(ifelse(category != "Chicken" | year > 2016, member_state != "European Union", member_state %in% protein_out$member_state)) %>%
+  group_by(year, category) %>%
+  summarize(usd_per_g_protein = mean(usd_per_g_protein, na.rm = T)) %>%
+  ggplot()+
+  aes(x = year, y = usd_per_g_protein, color = category) %>%
+  geom_point()+
+  theme_basic_html()+
+  labs(x = "Year", y = "Protein price (US$ per g protein)")
+
+save_plots(protein_plot_year,
+           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "protein_price_by_year.png"),
+           width_in = 6,
+           height_in = 4)
+
+protein_plot_year
+```
+
+What about by country? 
+
+```{r}
+protein_plot_member_state <- protein_out %>%
+  dplyr::filter(year == 2021 & member_state != "European Union") %>%
+  group_by(member_state, category) %>%
+  summarize(usd_per_g_protein = mean(usd_per_g_protein, na.rm = T)) %>%
+  ggplot()+
+  aes(x = fct_rev(member_state), y = usd_per_g_protein, color = category) %>%
+  geom_point()+
+  theme_basic_html()+
+  labs(x = "", y = "Protein price (US$ per g protein)")+
+  coord_flip()
+
+save_plots(protein_plot_member_state,
+           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "protein_price_by_country_2021.png"),
+           width_in = 6,
+           height_in = 6)
+
+protein_plot_member_state
+```
+
+
