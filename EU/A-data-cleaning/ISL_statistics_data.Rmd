@@ -1,0 +1,106 @@
+---
+title: "Iceland fisheries data"
+output: html_document
+date: "2023-09-22"
+---
+
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+
+# Source helper script
+source(here::here("common.R"))
+
+# Read in raw EU ref file
+iceland_file_dir <- file.path(eu_project_dir, "data", "01-raw", "iceland")
+```
+
+# Introduction 
+
+There are a number of annual economic reports/datasets issued for the EU, Norway, and Iceland that contain useful information regarding the economics of fisheries that we can use to estimate labor wages and the fraction of total costs made up by fuel and labor. These data will also be useful to make comparisons with our other sources of information to explore. 
+
+# Iceland
+
+Statistics Iceland maintains a database of economic statistics (https://www.statice.is/publications/statistical-database/) from which we can extract a few useful pieces of information. This database is split into the following subdatabases (https://px.hagstofa.is/pxen/pxweb/en): Business sectors, Economy, Population and elections, Society, and Environment. 
+
+## Business Sectors Database
+
+Within the business sectors database, there is a "fisheries" category that contains the following subcategories: Financial accoutns of fisheries, catch, aquaculture, landings of foreign vessels, fishing vessels, export of marine products, and fish products/price indices. 
+
+Starting with the financial accounts of fisheries subcategory, we have the following potentially relevant tables (https://px.hagstofa.is/pxen/pxweb/en/Atvinnuvegir/Atvinnuvegir__sjavarutvegur__afkomasja/): 
+- *Operating accounts of fishing 1997-2021*
+- Operating accounts of fish processing 1997-2021
+- Aggregated balance sheet of fishing and fish processing 1997-2021
+- Net profit in fishing and fish processing 1997-2021
+- Operating accounts of fishing and fish processing 2008-2021
+- Operating accounts of coastal fishing 2009-2021
+- Operating accounts of boats (by GT class) 2017-2021
+
+For the catch subcategory, we have the following potentially relevant tables:
+- Catch by species, quota class and fishing gear, January 2010 - September 2023 (we downloaded yearly totals only)
+- Catch and value of catch by species and fishing area, January 2010 - July 2023 (we downloaded yearly totals only)
+- Catch and value of catch by species and type of landing, January 2010 - July 2023 (we downloaded yearly totals only)
+- Catch by fishing gear, species, and months 1982-2022 (we downloaded yearly totals only)
+
+For the fishing vessels subcategory, we have the following potentially relevant tables: 
+- Icelandic fishing vessels by region and vessel type 1999-2022
+- Decked vessels and trawlers 1999-2022 (gives breakdown by age and GT)
+
+We downloaded all of the above files just in case they're useful for comparisons later on, but I'm going to start by only cleaning up those in bold. 
+
+### Revenues/Costs
+
+Let's start by doing some wrangling on the revenue/cost data ("operating accounts"). 
+
+```{r}
+# Load 
+op_account_dat <- read_xlsx(file.path(iceland_file_dir, "SI_operating_accounts_of_fishing_1997_2021.xlsx"), sheet = 1, skip = 2) %>%
+  rename(year = 1, value = 2)
+
+# Fill missing values/misspelled values and convert to tidy form
+op_account_dat_clean <- op_account_dat %>%
+  clean_names() %>%
+  fill(year, .direction = "down") %>%
+  mutate(variable_num = str_extract(value, "[0-9]\\.[0-9]+"),
+         variable_name = trimws(str_replace(str_replace_all(value, "[0-9]+", ""), "\\.", ""))) %>%
+  mutate(variable = case_when(variable_name == "FishermensŽ shares" ~ "Fishermens shares",
+                              variable_name == "Packaging and freezing  ost" ~ "Packing and freezing cost",
+                              T ~ variable_name)) %>%
+  mutate(variable_num = case_when(variable_name == "Operating revenues" ~ "1",
+                                  variable_name == "Export products" ~ "1.1",
+                                  variable_name == "Operating expenses" ~ "2",
+                                  variable_name == "Share of capital, gross" ~ "3",
+                                  variable_name == "Share of capital as % of revenue" ~ "4",
+                                  variable_name == "Depreciation" ~ "5",
+                                  variable_name == "Interests and adjustments for inflation" ~ "6",
+                                  variable_name == "Net profit" ~ "7",
+                                  variable_name == "Net profit as a % of revenue" ~ "8",
+                                  variable_name == "Imputed cost of capital, %" ~ "9",
+                                  variable_name == "Net profit, after imputed cost of capital" ~ "10",
+                                  variable_name == "Net profit as a % of revenue aftter imputed cost of capital" ~ "11",
+                                  T ~ variable_num)) %>%
+  dplyr::filter(!is.na(value)) %>%
+  dplyr::select(-variable_name, -value) %>%
+  relocate(variable, .after = year) %>%
+  relocate(variable_num, .before = variable) %>%
+  gather(group, value, -c(1:3)) %>%
+  mutate(value = as.numeric(ifelse(value == ".", NA, value))) %>%
+  mutate(group = str_replace_all(group, "grt", "gt")) %>%
+  mutate(year = as.numeric(year))
+
+write_csv(op_account_dat_clean, file.path(eu_project_dir, "data", "02-processed", "costs", "isl_ref_all_1997_2022.csv"))
+```
+
+<!-- ## Economy Database -->
+
+<!-- Within the economy database, there is a "employment and labour productivity" category that contains the following subcategories: labour productivity, employment. From the later, we downloaded the following tables: -->
+<!-- - Number of employed persons, jobs and hours worked by economic activity 1991-2022 (last updated on July 9, 2023): only the number of employed persons for the following economic activity: A: 03 Fishing and aquaculture -->
+
+<!-- ```{r} -->
+<!-- persons <- read_xlsx(file.path(iceland_file_dir, "SI_operating_accounts_of_fishing_1997_2021.xlsx"), sheet = 1, skip = 2) %>% -->
+<!--   rename(year = 1, value = 2) -->
+<!-- ``` -->
+
+
+
+

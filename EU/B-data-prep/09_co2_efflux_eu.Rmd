@@ -29,31 +29,12 @@ bq_dataset <- "trawling_economics_europe"
 source(here::here("model-functions", "co2_efflux_functions.R"))
 
 # Rerun analyses? 
-rerun_aggregate <- F # Takes about 5-10 minutes to run
-rerun_fleet <- F # Takes about 3 hours to run
+rerun_aggregate <- T # Takes about 5-10 minutes to run
+rerun_fleet <- T # Takes about 3 hours to run
+
+# Aqueous to atmospheric conversion factor
+atmospheric_fraction <- 0.55
 ```
-
-<!-- # Vessels of interest -->
-
-<!-- Let's load our vessel list and see if any of our vessels of interest were included in the estimates for the global CO2 paper (Sala et al., 2021).  -->
-
-<!-- ```{r, eval = F} -->
-<!-- # Get vessels included  -->
-<!-- global_paper_ssvid <- read_csv(file = file.path(co2_paper_path, "data", "02_processed_data", "vessels_of_interest_v2.csv")) -->
-
-<!-- vessel_list_ssvid <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_profits_vessel_year_2021usd.rds")) -->
-
-<!-- # Only 1548 of our vessel-years were not included in the global paper -->
-<!-- ssvid_not_in_global <- vessel_list_ssvid %>%  -->
-<!--   distinct(ssvid, year, flag) %>%  -->
-<!--   anti_join(global_paper_ssvid %>% dplyr::select(ssvid) %>% mutate(ssvid = as.character(ssvid))) -->
-
-<!-- # Look at vessels by flag - the most are from GBR, DNK, SWE, FRA, DEU, ESP, and NOR -->
-<!-- ssvid_not_in_global %>% -->
-<!--   group_by(flag) %>% -->
-<!--   summarize(n=n_distinct(ssvid)) %>% -->
-<!--   arrange(desc(n)) -->
-<!-- ``` -->
 
 Let's start by getting our vessel years of interest. 
 
@@ -119,7 +100,8 @@ if(rerun_aggregate){
                                connection = bq_connection, 
                                params = model_params, 
                                crop_ext = model_ext, 
-                               bq_table = "gfw_binned_effort_by_ssvid") %>%
+                               bq_table = "gfw_binned_effort_by_ssvid",
+                               atmospheric_fraction = atmospheric_fraction) %>%
     arrange(year)
 
   results_out <- results_ais
@@ -163,10 +145,6 @@ if(rerun_fleet){
 }else{
   # Load
   results_fleet_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year.rds"))
-  
-  # Temporary fix in liue of rerunning entire fleet-level analysis for now. 
-  # results_fleet_out <- results_fleet_out %>% mutate_at(vars(contains("c_value")), ~.*3.67)
-  # write_rds(results_fleet_out, file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year.rds"))
 }
 ```
 
@@ -254,6 +232,28 @@ save_plots(fuel_emission_value_range_plot,
 
 fuel_emission_value_range_plot
 ```
+
+<!-- # Vessels of interest -->
+
+<!-- Let's load our vessel list and see if any of our vessels of interest were included in the estimates for the global CO2 paper (Sala et al., 2021).  -->
+
+<!-- ```{r, eval = F} -->
+<!-- # Get vessels included  -->
+<!-- global_paper_ssvid <- read_csv(file = file.path(co2_paper_path, "data", "02_processed_data", "vessels_of_interest_v2.csv")) -->
+
+<!-- vessel_list_ssvid <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_profits_vessel_year_2021usd.rds")) -->
+
+<!-- # Only 1548 of our vessel-years were not included in the global paper -->
+<!-- ssvid_not_in_global <- vessel_list_ssvid %>%  -->
+<!--   distinct(ssvid, year, flag) %>%  -->
+<!--   anti_join(global_paper_ssvid %>% dplyr::select(ssvid) %>% mutate(ssvid = as.character(ssvid))) -->
+
+<!-- # Look at vessels by flag - the most are from GBR, DNK, SWE, FRA, DEU, ESP, and NOR -->
+<!-- ssvid_not_in_global %>% -->
+<!--   group_by(flag) %>% -->
+<!--   summarize(n=n_distinct(ssvid)) %>% -->
+<!--   arrange(desc(n)) -->
+<!-- ``` -->
 
 <!-- ## Maps -->
 

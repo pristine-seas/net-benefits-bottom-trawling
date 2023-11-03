@@ -74,10 +74,10 @@ estimateSVR <- function(sv, params){
 }
 
 # Estimate CO2 flux from disturbed sediment
-calculateCO2Flux <- function(svr, params, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67){
+calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67){
   
   # Fraction released 
-  frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay*1))
+  frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay*1)) * atmospheric_fraction
   
   # Magnitude of released carbon
   c <- params$carbon * params$depletion_factor * frac_released
@@ -93,7 +93,7 @@ calculateCO2Flux <- function(svr, params, p_crd = 0.87, co2_mt_to_mol = 22722, c
 }
 
 # Function to run all of the calculations by fleet
-runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table, type = "ais", 
+runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table, atmospheric_fraction = 0.55, type = "ais", 
                           co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725, 
                           c_price_usd_mt_low = 51, c_price_usd_mt_high = 190){
   
@@ -105,7 +105,7 @@ runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table
   
   fleet_svr <- estimateSVR(sv = fleet_sv, params = fleet_params)
   
-  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params)
+  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction)
   
   # Start putting results together
   print("Creating results raster")

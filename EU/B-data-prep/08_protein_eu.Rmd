@@ -29,6 +29,9 @@ eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-
   mutate(flag = countrycode(flag_state, "country.name", "iso3c")) %>%
   dplyr::select(-flag_state) %>%
   rename(eu_frac_hc = frac_local)
+
+# Load protein prices
+protein_prices <- read_csv(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "all_EU_protein_clean.csv"))
 ```
 
 # Estimate catches for consumption
@@ -77,40 +80,79 @@ catch_for_consumption %>%
 
 # Apply protein content and value
 
-**To-Do (Sept 2023) - Need to incorporate better data here, potentially at the year and/or species level.**
-
 The average protein content of a few select species is as follows:
 - Shrimp: 22g protein/100g or 0.22g protein/g fish
 - Catfish: 19g protein/100g or 0.19g protein/g fish
 - Cod: 18g protein/100g or 0.18g protein/g fish
 - Haddock: 16.7g protein/100g or 0.167g protein/g fish
 
-Let's use an average of 18g protein/100g of catch. 
+Let's assume an average of 18g protein/100g of trawl catch. 
 
-We can also estimate the price of a gram of protein from a readily available food source in the country. Let's use chicken - 1lb of chicken filets costs an average of $4-7 in the EU. Chicken breast has 31 g of protein per 100 g or 0.31 g/g. 1 lb is equal to 453.6 grams, so our cost per gram of protein for chicken is equal to \$4-7/453.6. 
+We can then use the prices of other animal protein products from Europe to estimate the market price of a gram of readily available protein. We saw from the plot created in our data processing script that the average price of chicken-based protein is lower than that of other sources for nearly all EU countries (except for Austria where protein from pork was slightly cheaper). We're going to therefore use the average price of one gram of protein from chicken-based products to estimate the replacement value of our trawl catch for human consumption. 
 
 ```{r}
-protein_value <- catch_for_consumption %>%
-  mutate(value_protein_low = catch_hc_mt*(0.18*1e6)*((4/453.6)),
-         value_protein_high = catch_hc_mt*(0.18*1e6)*((7/453.6)))
+chicken_protein <- protein_prices %>%
+    group_by(year, member_state, category) %>%
+    summarize(usd_per_g_protein = mean(usd_per_g_protein, na.rm = T)) %>%
+    dplyr::filter(category == "Chicken")
 
-write_rds(protein_value, file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd.rds"))
+chicken_protein_eu <- chicken_protein %>%
+  dplyr::filter(member_state == "European Union") %>%
+  ungroup() %>%
+  dplyr::select(year, usd_per_g_protein)
+
+chicken_protein_flag <- chicken_protein %>%
+  dplyr::filter(member_state != "European Union") %>%
+  ungroup() %>%
+  mutate(flag = countrycode(member_state, "country.name", "iso3c")) %>%
+  dplyr::select(year, flag, usd_per_g_protein)
 ```
+
+Now apply to our vessel-level data. Wherever possible we're going to match by year and member state. Otherwise, just by year. 
+
+```{r}
+# Match protein prices and value catch for human consumption. 
+protein_value <- catch_for_consumption %>%
+  left_join(chicken_protein_flag, by = c("year", "flag")) %>%
+  left_join(chicken_protein_eu, by = c("year")) %>%
+  mutate(usd_per_g_protein = ifelse(is.na(usd_per_g_protein.x), usd_per_g_protein.y, usd_per_g_protein.x)) %>%
+  dplyr::select(-contains(".x"), -contains(".y")) %>%
+  mutate(value_protein = catch_hc_mt*(0.18*1e6)*usd_per_g_protein) 
+
+# Since our values for chicken-based protein were in nominal $ for each year, we need to update these to 2021 USD using the CPI. 
+protein_value_out <- protein_value %>%
+  left_join(rates, by = "year") %>% 
+  mutate(value_protein = value_protein*infl_rate) %>%
+  dplyr::select(-cpi, -infl_rate)
+
+# Save
+write_rds(protein_value_out, file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd.rds"))
+```
+
+<!-- Old simple method - We can also estimate the price of a gram of protein from a readily available food source in the country. Let's use chicken - 1lb of chicken filets costs an average of $4-7 in the EU. Chicken breast has 31 g of protein per 100 g or 0.31 g/g. 1 lb is equal to 453.6 grams, so our cost per gram of protein for chicken is equal to \$4-7/(453.6*0.31).  -->
+
+<!-- ```{r} -->
+<!-- protein_value <- catch_for_consumption %>% -->
+<!--   mutate(value_protein_low = catch_hc_mt*(0.18*1e6)*((4/(453.6*0.31))), -->
+<!--          value_protein_high = catch_hc_mt*(0.18*1e6)*((7/(453.6*0.31)))) -->
+
+<!-- write_rds(protein_value, file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd.rds")) -->
+<!-- ``` -->
 
 # Summarize
 
 ```{r}
-protein_value %>% 
+protein_value_out %>% 
   group_by(year) %>%
-  summarise_at(vars(contains("protein")), ~sum(., na.rm = T)/1e6)
+  summarise_at(vars(contains("value_protein")), ~sum(., na.rm = T)/1e6)
 ```
 ```{r}
-protein_value_plot <- protein_value %>% 
+protein_value_plot <- protein_value_out %>% 
   dplyr::filter(year == 2021) %>%
   group_by(year, flag) %>% 
   summarise_at(vars(contains("protein")), ~sum(., na.rm = T)/1e6) %>%
   ggplot()+
-  geom_errorbar(aes(x = flag, ymin = value_protein_low, ymax = value_protein_high), stat = "identity", color = "midnightblue")+
+  geom_bar(aes(x = flag, y = value_protein), stat = "identity", fill = "midnightblue")+
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+

@@ -1,5 +1,5 @@
 ---
-title: 'Profits - Gabon'
+title: 'Profits - Europe'
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -88,12 +88,6 @@ save_plots(profit_year_graph,
            height_in = 4)
 
 profit_year_graph
-```
-
-```{r}
-profits %>% 
-  group_by(year) %>%
-  summarize_at(vars(contains("profit")), ~sum(., na.rm = T)/1e6)
 ```
 
 ```{r}
