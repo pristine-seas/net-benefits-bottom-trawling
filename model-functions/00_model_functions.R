@@ -151,7 +151,7 @@ CarbonEmitted <- function(fuel_consumed_mt, t, emissions_factor = 3.17, c_to_co2
   c_emitted_mt <- co2_emitted_mt * c_to_co2_conversion
   
   # Get total value of carbon emitted and disturbed
-  c_value_usd <-  c_emitted_mt * (cost_carbon_usd_mt/((1+0.05)^t)) # Discount this
+  c_value_usd <-  c_emitted_mt * cost_carbon_usd_mt
     
   return(list(fuel_co2_emitted_mt = co2_emitted_mt,
               fuel_c_emitted_mt = c_emitted_mt,
@@ -189,13 +189,13 @@ SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, dist_m_kwh, W_m, A_km3
 # ------------------------------------------------------------------------------
 
 ### Carbon Disturbed [fleet-level]
-CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t, carbon_mt, depletion_factor, cost_carbon_usd_mt, bau_sed_co2_emitted = NA, co2_to_c_conversion = 0.2725, c_to_co2_conversion = 3.67, co2_mt_to_mol = 22722){
+CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t, carbon_mt, depletion_factor, cost_carbon_usd_mt, bau_sed_co2_emitted = NA, co2_to_c_conversion = 0.2725, c_to_co2_conversion = 3.67, co2_mt_to_mol = 22722, atmospheric_factor = 0.55){
   
   # Fraction released 
   frac_released <- svr * prop_resettle * prop_labile * (1-exp(-deg_rate_constant*t))
   
   # Magnitude of released carbon (mt? or other units?)
-  c <- carbon_mt * depletion_factor * frac_released
+  c <- carbon_mt * depletion_factor * frac_released * atmospheric_factor
   
   # Magnitude of released CO2 (mmol)
   co2_mmol <- c * co2_mt_to_mol * 1000 * c_to_co2_conversion # Turns units of C into mmol of CO2
@@ -207,7 +207,7 @@ CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_con
   c_mt = co2_mt * co2_to_c_conversion
   
   # Get C value
-  c_value <- co2_mt * (cost_carbon_usd_mt/((1+0.05)^t)) # Using CO2 here, discount social cost of carbon
+  c_value <- co2_mt * cost_carbon_usd_mt
   
   # Check to see if co2 emissions are less than BAU - if so, value the difference. 
   co2_diff <- bau_sed_co2_emitted - co2_mt

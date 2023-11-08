@@ -21,8 +21,11 @@ library(scales)
 # Load helper script
 source(here::here("common.R"))
 
+# Version
+version <- "_v2"
+
 # Load vessel list with protein
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_profits_vessel_year_2021usd.rds"))
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_profits_vessel_year_2021usd", version, ".rds")))
 
 # Load fraction of landings for human consumption from Eurostat
 eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "eu_fraction_human_consumption.csv")) %>%
@@ -126,7 +129,7 @@ protein_value_out <- protein_value %>%
   dplyr::select(-cpi, -infl_rate)
 
 # Save
-write_rds(protein_value_out, file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd.rds"))
+write_rds(protein_value_out, file.path(eu_project_dir, "data", "02-processed", "protein", paste0("gfw_protein_vessel_year_2021usd", version, ".rds")))
 ```
 
 <!-- Old simple method - We can also estimate the price of a gram of protein from a readily available food source in the country. Let's use chicken - 1lb of chicken filets costs an average of $4-7 in the EU. Chicken breast has 31 g of protein per 100 g or 0.31 g/g. 1 lb is equal to 453.6 grams, so our cost per gram of protein for chicken is equal to \$4-7/(453.6*0.31).  -->
@@ -160,7 +163,7 @@ protein_value_plot <- protein_value_out %>%
        y = "Protein value (million USD)")
 
 save_plots(protein_value_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "protein_value_by_flag_2021.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "protein", paste0("protein_value_by_flag_2021", version, ".png")),
            width_in = 6,
            height_in = 4)
 

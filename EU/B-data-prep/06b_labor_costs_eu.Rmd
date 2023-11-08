@@ -20,13 +20,16 @@ editor_options:
 # Source helper script
 source(here::here("common.R"))
 
+# Version (for original put "")
+version <- "_v2"
+
 # Read in EU and Norway labor cost data
 eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_by_segment_2016_2021.csv"))
 nor_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs","nor_ref_trawls_2016_2019.csv"))
 isl_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "isl_ref_all_1997_2022.csv"))
 
 # Vessel list
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs.rds")) 
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", paste0("gfw_vessel_list_with_char_effort_catch_rev_subs", version,".rds"))) 
 
 # Correction factor
 corr_fac <- 1
@@ -67,7 +70,7 @@ nor_labor_cost_usd <- nor_dat %>%
 
 ## Iceland
 
-*Note - Need to figure out the number of vessels these values apply to before we can apply them*
+*Note - Need to figure out the number of vessels these values apply to before we can apply them. Excluding for now.*
 
 <!-- ```{r} -->
 <!-- isl_labor_cost_clean <- isl_dat %>% -->
@@ -321,7 +324,7 @@ labor_cost_experiment_plot <- vessel_year_labor_costs_out %>%
   facet_wrap(~year)
 
 save_plots(labor_cost_experiment_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_using_different_methods_by_flag.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", paste0("labor_costs_using_different_methods_by_flag", version, ".png")),
            width_in = 6,
            height_in = 6)
 
@@ -345,7 +348,7 @@ labor_cost_experiment_plot_totals <- vessel_year_labor_costs_out %>%
        y = "Labor cost (million USD)")
 
 save_plots(labor_cost_experiment_plot_totals,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_using_different_methods_by_year.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", paste0("labor_costs_using_different_methods_by_year", version, ".png")),
            width_in = 6,
            height_in = 4)
 
@@ -382,7 +385,7 @@ vessel_year_labor_costs_final <- vessel_year_labor_costs_out %>%
 
 ```{r}
 # Save
-write_rds(vessel_year_labor_costs_final, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_labor_costs_vessel_year_2021usd.rds"))
+write_rds(vessel_year_labor_costs_final, file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_labor_costs_vessel_year_2021usd", version, ".rds")))
 ```
 
 # Summarize
@@ -413,7 +416,7 @@ labor_cost_plot <- vessel_year_labor_costs_final %>%
        y = "Labor cost (million USD)")
 
 save_plots(labor_cost_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_by_flag_2021.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", paste0("labor_costs_by_flag_2021", version, ".png")),
            width_in = 6,
            height_in = 4.5)
 
@@ -432,7 +435,7 @@ crew_size_distribution <- vessel_year_labor_costs_final %>%
 
 # Save
 save_plots(crew_size_distribution,
-           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "gfw_crew_size_distribution_2021.png"),
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_crew_size_distribution_2021", version, ".png")),
            width_in = 6,
            height_in = 4.5)
 
@@ -455,7 +458,7 @@ crew_fte_plot <- vessel_year_labor_costs_final %>%
        y = "Crew (thousand persons)")
 
 save_plots(crew_fte_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "crew_by_flag_2021.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", paste0("crew_by_flag_2021", version, ".png")),
            width_in = 6,
            height_in = 4)
 

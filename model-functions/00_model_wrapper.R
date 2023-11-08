@@ -2,10 +2,11 @@
 ### Decision making framework - Model wrapper
 ### ----------------------------------------------------------------------------
 
-RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50, return = "last", fleet_names = "ALL", bau_sed_co2_emitted = NA){
+RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year = 2021, end_year = 2050, return = "last", fleet_names = "ALL", bau_sed_co2_emitted = NA, scc = 51){
   
   ### Time 
-  time <- seq(1, n_years, by = 1)
+  time <- seq(start_year, end_year, by = 1)
+  n_years = length(time)
   
   ### Rename inputs for easier use
   fi <- fleet_input
@@ -13,6 +14,13 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
   f <- fleet_names
   n_f <- length(fleet_names)
   effort <- fi$E_active_kwh * effort_multiplier
+  
+  ### Deal with SCC
+  if(length(scc) == 1){
+    scc_out = rep(scc, times = length(time))
+  }else{
+    scc_out <- scc[which(names(scc) %in% time)]
+  }
   
   ### Set up output containers
   # Fishery profits
@@ -50,6 +58,9 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     
     # Get sed carbon emissions from BAU
     bau_sed_co2 = ifelse(length(bau_sed_co2_emitted) == length(time), bau_sed_co2_emitted[i], last(bau_sed_co2_emitted))
+    
+    # Get social cost of carbon
+    scc <- ifelse(length(scc_out) == length(time), scc_out[i], first(scc_out))
     
     # Make a row counter to more easily combine data for multiple fleets
     re <- i*n_f
@@ -117,7 +128,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
     ### 5. Carbon --------------------------------------------------------------
     # Carbon emitted - Returns a list with 3 components ("fuel_co2_emitted_mt", "fuel_c_emitted_mt", "fuel_c_value_usd")
     CE <- CarbonEmitted(fuel_consumed_mt = FC$fuel_consumed_mt,
-                        cost_carbon_usd_mt = fi$cost_carbon_usd_mt,
+                        cost_carbon_usd_mt = scc,
                         t = i)
     
     # Swept volume ratio - Returns a single fraction
@@ -138,7 +149,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, n_years = 50
                           t = i,
                           carbon_mt = fi$carbon_stored_mt,
                           depletion_factor = fi$depletion_factor,
-                          cost_carbon_usd_mt = fi$cost_carbon_usd_mt,
+                          cost_carbon_usd_mt = scc,
                           bau_sed_co2_emitted = bau_sed_co2)
     
     # Carbon totals

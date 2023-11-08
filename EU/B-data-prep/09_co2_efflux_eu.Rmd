@@ -8,13 +8,14 @@ output: html_document
 library(raster)
 library(terra)
 library(DBI)
-
-# Note - connections was actually removed from CRAN in 2021, so we should see if there's a better package out there
 #remotes::install_github("edgararuiz/connections") 
-library(connections)
+library(connections) # Note - connections was actually removed from CRAN in 2021, so we might want to switch eventually
 
 # Load helper script
 source(here::here("common.R"))
+
+# Version
+version <- "_v2"
 
 # Path to the CO2 paper repository
 co2_paper_path <- file.path(emLab_projects_dir, "trawling-co2")
@@ -95,23 +96,27 @@ First, estimate CO2 sediment efflux in aggregate for each year.
 ```{r}
 if(rerun_aggregate){
   
+  # Get the CO2 efflux results
   results_ais <- runFleetCalcs(fleet_name = "ALL", 
                                df = vessel_years_of_interest, 
                                connection = bq_connection, 
                                params = model_params, 
                                crop_ext = model_ext, 
-                               bq_table = "gfw_binned_effort_by_ssvid",
+                               bq_table = paste0("gfw_binned_effort_by_ssvid", version),
                                atmospheric_fraction = atmospheric_fraction) %>%
     arrange(year)
 
-  results_out <- results_ais
+  # Apply carbon values
+  results_out <- results_ais %>%
+    mutate(c_value_usd_low = co2_emissions_mt * 51, # Using CO2 to value
+           c_value_usd_high = co2_emissions_mt * 190)
 
   # Save
-  write_rds(results_out, file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_aggregate_by_year.rds"))
+  write_rds(results_out, file.path(eu_project_dir, "data", "02-processed", "emissions", paste0("gfw_sediment_emissions_aggregate_by_year", version, ".rds")))
 
 }else{
   # Load
-  results_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_aggregate_by_year.rds"))
+  results_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", paste0("gfw_sediment_emissions_aggregate_by_year", version, ".rds")))
 }
 ```
 
@@ -124,27 +129,41 @@ Next, let's estimate CO2 sediment efflux by fleet. For the European analysis, th
 ```{r}
 if(rerun_fleet){
   
-  results_out_ais <- NULL
-
-  for(i in 1:length(fleets)){
+  results_out_ais <- map_df(fleets, runFleetCalcs, 
+                            df = vessel_years_of_interest, 
+                            connection = bq_connection,
+                            params = model_params,
+                            crop_ext = model_ext,
+                            bq_table = paste0("gfw_binned_effort_by_ssvid", version))
   
-    print(fleets[i])
-    results_fleet_ais <- runFleetCalcs(fleet_name = fleets[i], df = vessel_years_of_interest, connection = bq_connection, params = model_params, crop_ext = model_ext, bq_table = "gfw_binned_effort_by_ssvid")
-  
-    results_out_ais <- results_out_ais %>%
-      bind_rows(results_fleet_ais)
-  
-  }
+  # results_out_ais <- NULL
+  # 
+  # for(i in 1:length(fleets)){
+  # 
+  #   print(fleets[i])
+  #   results_fleet_ais <- runFleetCalcs(fleet_name = fleets[i], 
+  #                                      df = vessel_years_of_interest, 
+  #                                      connection = bq_connection, 
+  #                                      params = model_params, 
+  #                                      crop_ext = model_ext, 
+  #                                      bq_table = paste0("gfw_binned_effort_by_ssvid", version))
+  # 
+  #   results_out_ais <- results_out_ais %>%
+  #     bind_rows(results_fleet_ais)
+  # 
+  # }
 
   results_fleet_out <- results_out_ais %>%
+    mutate(c_value_usd_low = co2_emissions_mt * 51, # Using CO2 to value
+           c_value_usd_high = co2_emissions_mt * 190) %>%
     arrange(year, fleet)
 
   # Save
-  write_rds(results_fleet_out, file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year.rds"))
+  write_rds(results_fleet_out, file.path(eu_project_dir, "data", "02-processed", "emissions", paste0("gfw_sediment_emissions_by_fleet_year", version, ".rds")))
   
 }else{
   # Load
-  results_fleet_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year.rds"))
+  results_fleet_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", paste0("gfw_sediment_emissions_by_fleet_year", version, ".rds")))
 }
 ```
 
@@ -179,7 +198,7 @@ emissions_plot_year <- results_out %>%
   theme_basic_html()
 
 save_plots(emissions_plot_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_efflux_by_year.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", paste0("co2_efflux_by_year", version, ".png")),
            width_in = 6,
            height_in = 4)
 
@@ -207,7 +226,7 @@ emissions_plot_fleet_year <- results_fleet_out %>%
   facet_wrap(~fleet, ncol = 4, scales = "free_y")
 
 save_plots(emissions_plot_fleet_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_efflux_by_fleet_year.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", paste0("co2_efflux_by_fleet_year", version, ".png")),
            width_in = 6,
            height_in = 6.5)
 
@@ -226,108 +245,10 @@ fuel_emission_value_range_plot <- results_fleet_out %>%
        y = "Value of C emissions from sediment (million USD)")
 
 save_plots(fuel_emission_value_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "sediment_emissions_value_by_flag_2021.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", paste0("sediment_emissions_value_by_flag_2021", version, ".png")),
            width_in = 6,
            height_in = 4)
 
 fuel_emission_value_range_plot
 ```
 
-<!-- # Vessels of interest -->
-
-<!-- Let's load our vessel list and see if any of our vessels of interest were included in the estimates for the global CO2 paper (Sala et al., 2021).  -->
-
-<!-- ```{r, eval = F} -->
-<!-- # Get vessels included  -->
-<!-- global_paper_ssvid <- read_csv(file = file.path(co2_paper_path, "data", "02_processed_data", "vessels_of_interest_v2.csv")) -->
-
-<!-- vessel_list_ssvid <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_profits_vessel_year_2021usd.rds")) -->
-
-<!-- # Only 1548 of our vessel-years were not included in the global paper -->
-<!-- ssvid_not_in_global <- vessel_list_ssvid %>%  -->
-<!--   distinct(ssvid, year, flag) %>%  -->
-<!--   anti_join(global_paper_ssvid %>% dplyr::select(ssvid) %>% mutate(ssvid = as.character(ssvid))) -->
-
-<!-- # Look at vessels by flag - the most are from GBR, DNK, SWE, FRA, DEU, ESP, and NOR -->
-<!-- ssvid_not_in_global %>% -->
-<!--   group_by(flag) %>% -->
-<!--   summarize(n=n_distinct(ssvid)) %>% -->
-<!--   arrange(desc(n)) -->
-<!-- ``` -->
-
-<!-- ## Maps -->
-
-<!-- To map CO2 efflux, we need to load in the full data which we automatically saved as part of the process above. For the European analysis, we're just going to do this for the aggregate, otherwise this would be quite a time consuming process at the 0.1 x 0.1 degree resolution.  -->
-
-<!-- ```{r} -->
-<!-- # Load data by fleet  -->
-<!-- files <- list.files(path = file.path(gabon_project_dir, "data", "02-processed", "emissions", "sediment-efflux"), pattern = "*.csv") -->
-<!-- files_keep <- files[grepl("ALL", files)] -->
-
-<!-- results_fleet_complete <- map_df(files_keep, function(x) read_csv(file = file.path(gabon_project_dir, "data", "02-processed", "emissions", "sediment-efflux", paste0(x)))) -->
-
-<!-- # combine -->
-<!-- results_fleet_year_spatial <- results_fleet_complete %>% -->
-<!--   group_by(year, fleet, lat, lon) %>% -->
-<!--   summarize(carbon = sum(carbon, na.rm = T), -->
-<!--             depletion_factor = mean(depletion_factor), -->
-<!--             p_labile = mean(p_labile, na.rm = T), -->
-<!--             k_decay = mean(k_decay, na.rm = T), -->
-<!--             mmol_co2 = sum(mmol_co2, na.rm = T)) %>% -->
-<!--   mutate(co2_emissions_mt = round(mmol_co2/(22722*1000)/0.277, 3), -->
-<!--          c_emissions_mt = co2_emissions_mt*(1/3.67), -->
-<!--          c_value_usd_low = c_emissions_mt*51, -->
-<!--          c_value_usd_high = c_emissions_mt*190) -->
-<!-- ``` -->
-
-<!-- ```{r} -->
-<!-- # Make a map of CO2 efflux by fleet -->
-<!-- binned_efflux_map_by_fleet <- results_fleet_year_spatial %>% -->
-<!--   ggplot()+ -->
-<!--   geom_raster(aes(x = lon, y = lat, fill = co2_emissions_mt/1e3))+ -->
-<!--   map_layer+ -->
-<!--   gabon_eez_layer+ -->
-<!--   facet_grid(cols = vars(year), rows = vars(fleet))+ -->
-<!--   scale_fill_gradientn(colors = colorRamps::matlab.like(10))+ -->
-<!--   theme_basic_map()+ -->
-<!--   coord_sf(xlim = c(7, 11), ylim = c(-6.1, 1))+ -->
-<!--   labs(title = "CO2 efflux from trawling in the Gabonese EEZ", -->
-<!--        subtitle = "0.01° resolution", -->
-<!--        x = "", -->
-<!--        y = "", -->
-<!--        fill = "CO2 efflux (thousand mt)")+ -->
-<!--   theme(axis.text = element_blank()) -->
-
-<!-- save_plots(binned_efflux_map_by_fleet, -->
-<!--            file.path(gabon_project_dir, "figures", "data-prep", "emissions", "co2_efflux_by_fleet_year_map.png"), -->
-<!--            width_in = 12, -->
-<!--            height_in = 12) -->
-
-<!-- binned_efflux_map_by_fleet -->
-<!-- ``` -->
-
-<!-- ```{r} -->
-<!-- # Make a map of CO2 efflux by fleet -->
-<!-- binned_value_map_by_fleet <- results_fleet_year_spatial %>% -->
-<!--   ggplot()+ -->
-<!--   geom_raster(aes(x = lon, y = lat, fill = c_value_usd_low/1e3))+ -->
-<!--   map_layer+ -->
-<!--   gabon_eez_layer+ -->
-<!--   facet_grid(cols = vars(year), rows = vars(fleet))+ -->
-<!--   scale_fill_gradientn(colors = colorRamps::matlab.like(10))+ -->
-<!--   theme_basic_map()+ -->
-<!--   coord_sf(xlim = c(7, 11), ylim = c(-6.1, 1))+ -->
-<!--   labs(title = "Carbon emitted from trawling in the Gabonese EEZ", -->
-<!--        subtitle = "0.01° resolution", -->
-<!--        x = "", -->
-<!--        y = "", -->
-<!--        fill = "Carbon value (thousand US$)")+ -->
-<!--   theme(axis.text = element_blank()) -->
-
-<!-- save_plots(binned_value_map_by_fleet, -->
-<!--            file.path(gabon_project_dir, "figures", "data-prep", "emissions", "c_value_by_fleet_year_map.png"), -->
-<!--            width_in = 12, -->
-<!--            height_in = 12) -->
-
-<!-- binned_value_map_by_fleet -->
-<!-- ``` -->

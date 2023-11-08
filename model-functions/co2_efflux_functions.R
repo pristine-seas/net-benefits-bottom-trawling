@@ -76,11 +76,11 @@ estimateSVR <- function(sv, params){
 # Estimate CO2 flux from disturbed sediment
 calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67){
   
-  # Fraction released 
-  frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay*1)) * atmospheric_fraction
+  # Fraction released from sediment
+  frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay*1))
   
-  # Magnitude of released carbon
-  c <- params$carbon * params$depletion_factor * frac_released
+  # Magnitude of carbon released into atmosphere
+  c <- params$carbon * params$depletion_factor * frac_released * atmospheric_fraction
   
   # Magnitude of released CO2 (mmol)
   co2 <- c * co2_mt_to_mol * 1e3 * c_to_co2_conversion # Turns units of C into mmol of CO2
@@ -94,8 +94,7 @@ calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0
 
 # Function to run all of the calculations by fleet
 runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table, atmospheric_fraction = 0.55, type = "ais", 
-                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725, 
-                          c_price_usd_mt_low = 51, c_price_usd_mt_high = 190){
+                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725){
   
   fleet_effort_df <- getFleetEffort(fleet_name = fleet_name, df = df, connection = connection, bq_table = bq_table, type = type)
   
@@ -165,9 +164,7 @@ runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table
               avg_svr = mean(svr, na.rm = T)) %>%
     mutate(co2_emissions_mt = round(mmol_co2/(co2_mt_to_mol*1000), 3),
            #round(mmol_co2/(22722*1000)/0.277, 3) - ERROR FROM EARLIER, KEEPING FOR REFERENCE,
-           c_emissions_mt = co2_emissions_mt * co2_to_c_conversion,
-           c_value_usd_low = co2_emissions_mt * c_price_usd_mt_low, # Using CO2 to value
-           c_value_usd_high = co2_emissions_mt * c_price_usd_mt_high) # Using CO2 to value
+           c_emissions_mt = co2_emissions_mt * co2_to_c_conversion) # Using CO2 to value
   
   return(fleet_summary_df)
 }

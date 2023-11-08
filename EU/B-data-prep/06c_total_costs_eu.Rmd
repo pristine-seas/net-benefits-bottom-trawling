@@ -20,12 +20,15 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
+# Version
+version <- "_v2"
+
 # Vessel list 
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs.rds")) 
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", paste0("gfw_vessel_list_with_char_effort_catch_rev_subs", version, ".rds"))) 
 
 # Read in fuel costs and labor costs 
-fuel_cost  <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_emissions_vessel_year_2021usd.rds"))
-labor_cost <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_labor_costs_vessel_year_2021usd.rds"))
+fuel_cost  <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_fuel_costs_emissions_vessel_year_2021usd", version, ".rds")))
+labor_cost <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_labor_costs_vessel_year_2021usd", version, ".rds")))
 
 # Load cost data
 eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_by_segment_2016_2021.csv"))
@@ -219,6 +222,8 @@ outlier_plot <- outliers %>%
   ggridges::geom_density_ridges(aes(x = fraction_fuel_and_labor, y = fct_rev(flag), group = flag), alpha = 0.7, fill = "midnightblue")+
   theme_basic_html()+
   labs(y = "Flag state", x = "Fraction of tot costs made up by fuel and labor")
+
+outlier_plot
 ```
 
 Let's go ahead and set any that are below 0.5 to 0.5... 
@@ -267,7 +272,7 @@ total_costs %>%
 
 ```{r}
 # Save
-write_rds(total_costs, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_total_costs_vessel_year_2021usd.rds"))
+write_rds(total_costs, file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_total_costs_vessel_year_2021usd", version, ".rds")))
 ```
 
 # Summarize
@@ -297,46 +302,9 @@ total_cost_range_plot <- total_costs %>%
        y = "Total vessel operating costs (million USD)")
 
 save_plots(total_cost_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "total_costs_by_flag_2021.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", paste0("total_costs_by_flag_2021", version, ".png")),
            width_in = 6,
            height_in = 4)
 
 total_cost_range_plot
 ```
-
-<!-- ```{r} -->
-<!-- # Summarize  -->
-<!-- cost_summary <- fuel_and_labor %>%  -->
-<!--   group_by(year) %>%  -->
-<!--   summarize(vessels = n(), -->
-<!--             thousand_active_days = sum(days)/1e3, -->
-<!--             #thousand_gap_days = sum(gap_days)/1000, -->
-<!--             avg_days_per_vessel = sum(days)/n(), -->
-<!--             mean_labor_cost_per_day = mean(labor_cost_per_day), -->
-<!--             #mean_labor_cost_per_day_rf = mean(labor_cost_per_day_rf), -->
-<!--             mean_fuel_cost_per_day_low = mean(fuel_cost_per_day_low), -->
-<!--             mean_fuel_cost_per_day_high = mean(fuel_cost_per_day_high), -->
-<!--             total_labor_cost_millions = sum(total_labor_cost)/1e6, -->
-<!--             #total_labor_cost_rf_millions = sum(total_labor_cost_rf)/1000000, -->
-<!--             total_fuel_cost_millions_low = sum(total_fuel_cost_low)/1e6, -->
-<!--             total_fuel_cost_millions_high = sum(total_fuel_cost_high)/1e6) %>%  -->
-<!--   dplyr::mutate(labor_low = mean_labor_cost_per_day, -->
-<!--                   #if_else(mean_labor_cost_per_day_ranked > mean_labor_cost_per_day_rf, mean_labor_cost_per_day_rf, mean_labor_cost_per_day_ranked), -->
-<!--                 labor_high = mean_labor_cost_per_day) %>% -->
-<!--                   #if_else(mean_labor_cost_per_day_ranked > mean_labor_cost_per_day_rf, mean_labor_cost_per_day_ranked, mean_labor_cost_per_day_rf)) %>%  -->
-<!--   dplyr::mutate(total_fuel_and_labor_costs_low_bound = total_fuel_cost_millions_low + labor_low, -->
-<!--                 total_fuel_and_labor_costs_high_bound = total_fuel_cost_millions_high + labor_high) %>%  -->
-<!--   dplyr::select(-labor_low, -labor_high) -->
-
-<!-- kable(cost_summary, -->
-<!--       col.names = c("Year", "Total Number of Vessels", "Active Days (thousands)", "Average Active Days per Vessel", -->
-<!--                     "Average Labor Cost per Day", "Average Fuel Cost per Day (low)",  -->
-<!--                     "Average Fuel Cost per Day (high)", "Total Labor Cost (millions USD)", -->
-<!--                     "Total Fuel Cost Low (millions USD)", "Total Fuel Cost High (millions USD)", "Total Fuel and Labor Cost (low)", "Total Fuel and Labor Cost (high)"), -->
-<!--       caption = "Fuel and Labor Costs by Year.", -->
-<!--       format = 'html') %>%  -->
-<!--   row_spec(0, bold = T) %>%  -->
-<!--   kable_styling(bootstrap_options = c("striped", "hover", "responsive"),  -->
-<!--                                 full_width = F) %>%  -->
-<!--   kable_classic_2()  -->
-<!-- ``` -->

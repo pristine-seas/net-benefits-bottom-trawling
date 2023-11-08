@@ -14,15 +14,37 @@ source(here::here("common.R"))
 sapply(list.files(here::here("model-functions"), pattern = "*.R", full.names = T), source)
 
 # Directory to save figures
-fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections")
+fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "v1")
 
 ### ----------------------------------------------------------------------------
-# Step 1: Load fleet inputs ----------------------------------------------------
+# Step 1: Load inputs ----------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_low_eu.Rdata"))
-load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_high_eu.Rdata"))
+load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_eu.Rdata"))
+# load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_low_eu.Rdata"))
+# load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_high_eu.Rdata"))
+
+# Load social cost of carbon timeseries
+social_cost_c_dat <- read_csv(file.path(eu_project_dir, "data", "01-raw", "SCC", "tsd_2021_annual_unrounded.csv")) %>%
+  mutate(percent_change = `3.0%_CO2` / lag(`3.0%_CO2`)) %>%
+  mutate(percent_change = ifelse(is.na(percent_change), 1, percent_change))
+
+scc_low <- social_cost_c_dat$`3.0%_CO2`
+names(scc_low) <- social_cost_c_dat$year
+
+# Estimate timeseries for higher data
+social_cost_c_est <- tibble(year = seq(2020, 2050), value = NA) %>% 
+  left_join(social_cost_c_dat %>% dplyr::select(year, percent_change), by = "year")
+
+social_cost_c_est$value[1] <- 190
+
+for(i in 2:nrow(social_cost_c_est)){
+  social_cost_c_est$value[i] <- social_cost_c_est$value[i-1]*social_cost_c_est$percent_change[i]
+}
+
+scc_high <- social_cost_c_est$value
+names(scc_high) <- social_cost_c_est$year
 
 ### ----------------------------------------------------------------------------
 # Step 2: Model test runs (present day) ----------------------------------------
@@ -35,17 +57,16 @@ model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "ut
 # For this run we used 2021 data only
 md <- model_data_raw %>%
   dplyr::filter(year == 2021) %>%
-  dplyr::select(year, revenue = rev_usd, bad_subs = bad_subs_usd, fuel_costs_low = total_fuel_cost_low, fuel_costs_high = total_fuel_cost_high, labor_costs = total_labor_cost, total_costs_low = total_cost_low, total_costs_high = total_cost_high, profits_low = profit_subs_low, profits_high = profit_subs_high, direct_value = employment_value, discard_value = discards_value_usd, tot_subs = tot_subs_usd, protein_value_low = value_protein_low, protein_value_high = value_protein_high, fuel_c_value_low = c_value_low, fuel_c_value_high = c_value_high_infl, sed_c_value_low, sed_c_value_high) %>%
-  mutate(local_utility_low = (direct_value + protein_value_low) - (discard_value + tot_subs),
-         local_utility_high = (direct_value + protein_value_high) - (discard_value + tot_subs),
+  dplyr::select(year, revenue = rev_usd, bad_subs = bad_subs_usd, fuel_costs = total_fuel_cost_low, labor_costs = total_labor_cost, total_costs = total_cost_low, profits = profit_subs_high, direct_value = employment_value, discard_value = discards_value_usd, tot_subs = tot_subs_usd, protein_value = value_protein, fuel_c_value_low = c_value_low, fuel_c_value_high = c_value_low_infl, sed_c_value_low, sed_c_value_high) %>%
+  mutate(local_utility = (direct_value + protein_value) - (discard_value + tot_subs),
          global_utility_low = -1*(fuel_c_value_high+sed_c_value_high),
          global_utility_high = -1*(fuel_c_value_low+sed_c_value_low),
-         utility_low = (profits_low + direct_value + protein_value_low) - (discard_value + tot_subs + fuel_c_value_high + sed_c_value_high),
-         utility_high = (profits_high + direct_value + protein_value_high) - (discard_value + tot_subs + fuel_c_value_low + sed_c_value_low))
+         utility_low = (profits + direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_high + sed_c_value_high),
+         utility_high = (profits + direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_low + sed_c_value_low))
 
 # Test runs
-results_low <- RunModel(effort_multiplier = 1, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 30, return = "all")
-results_high <- RunModel(effort_multiplier = 1, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 30, return = "all")
+results_low <- RunModel(effort_multiplier = 1, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2050, return = "all", scc = scc_high)
+results_high <- RunModel(effort_multiplier = 1, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2050, return = "all", scc = scc_low)
 
 # Extract variables to compare from the model
 comp_vars <- c("fleet", "revenue", "bad_subs", "fuel_costs", "labor_costs", "total_costs", "direct_value", "protein_value", "discard_value", "tot_subs", "fuel_c_value", "sed_c_value", "profits", "local_utility", "global_utility", "utility")
@@ -115,8 +136,8 @@ sed_co2_h_bau <- results_high$sed_co2_emitted
 effort_mult <- seq(0.01, 2, by = 0.01)
 
 # Loop over effort multiplier
-rbe_l <- map_df(effort_mult, RunModel, fleet_input = fleet_input_low, bio_input = bio_input, n_years = 30, return = "last", bau_sed_co2_emitted = sed_co2_l_bau)
-rbe_h <- map_df(effort_mult, RunModel, fleet_input = fleet_input_high, bio_input = bio_input, n_years = 30, return = "last", bau_sed_co2_emitted = sed_co2_h_bau)
+rbe_l <- map_df(effort_mult, RunModel, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2050, return = "last", bau_sed_co2_emitted = sed_co2_l_bau, scc = scc_high)
+rbe_h <- map_df(effort_mult, RunModel, fleet_input = fleet_input, bio_input = bio_input, start_year = 30, end_year = 2050, return = "last", bau_sed_co2_emitted = sed_co2_h_bau, scc = scc_low)
 
 # Plots -----
 # All variables
@@ -135,26 +156,26 @@ all_plots_high <- ProjectionPlots(dat = rbe_h,
 
 ### Utility tradeoff (global vs. industry) ---
 # Low estimate
-y_lim_curr <- c(-5,2)
-color_lim_curr <- c(-20,10)
+y_lim_curr <- c(-10,3)
+color_lim_curr <- c(-75,10)
 
 utility_tradeoff_plot_g_v_i_low <- TradeoffPlot(dat = rbe_l, 
-                                          x_var = "global_utility", x_lim = c(-20,0), x_lab = "Cost to society globally (billion US$)", 
+                                          x_var = "global_utility", x_lim = c(-77,0), x_lab = "Cost to society globally (billion US$)", 
                                           y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                           size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
                                           color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)", 
-                                          subtitle = "Low", width_in = 6, height_in = 5, show_best = T,
+                                          subtitle = "Low SCC", width_in = 6, height_in = 5, show_best = T,
                                           save_path = file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_low_dis.png"))
 
 utility_tradeoff_plot_g_v_i_low
 
 # High estimate
 utility_tradeoff_plot_g_v_i_high <- TradeoffPlot(dat = rbe_h, 
-                                           x_var = "global_utility", x_lim = c(-5,0), x_lab = "Cost to society globally (billion US$)",
+                                           x_var = "global_utility", x_lim = c(-12,0), x_lab = "Cost to society globally (billion US$)",
                                            y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                            size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU", 
                                            color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)",
-                                           subtitle = "High", width_in = 6, height_in = 5, show_best = T,
+                                           subtitle = "High SCC", width_in = 6, height_in = 5, show_best = T,
                                            save_path = file.path(fig_dir, "utility_tradeoff_plot_global_vs_industry_high_dis.png"))
 
 utility_tradeoff_plot_g_v_i_high
@@ -171,22 +192,22 @@ utility_tradeoff_g_v_i_plot
 ### Utility tradeoff (local vs. industry) ---
 # Low estimate
 utility_tradeoff_plot_l_v_i_low <- TradeoffPlot(dat = rbe_l, 
-                                                x_var = "local_utility", x_lim = c(0,3), x_lab = "Benefit to local society (billion US$)", 
+                                                x_var = "local_utility", x_lim = c(0,5), x_lab = "Benefit to local society (billion US$)", 
                                                 y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                                 size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
                                                 color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)", 
-                                                subtitle = "Low", width_in = 6, height_in = 5, show_best = T,
+                                                subtitle = "Low SCC", width_in = 6, height_in = 5, show_best = T,
                                                 save_path = file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_low_dis.png"))
 
 utility_tradeoff_plot_l_v_i_low
 
 # High estimate
 utility_tradeoff_plot_l_v_i_high <- TradeoffPlot(dat = rbe_h, 
-                                                 x_var = "local_utility", x_lim = c(0, 6), x_lab = "Benefit to local society (billion US$)",
+                                                 x_var = "local_utility", x_lim = c(0, 5), x_lab = "Benefit to local society (billion US$)",
                                                  y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                                  size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU", 
                                                  color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)",
-                                                 subtitle = "High", width_in = 6, height_in = 5, show_best = T,
+                                                 subtitle = "High SCC", width_in = 6, height_in = 5, show_best = T,
                                                  save_path = file.path(fig_dir, "utility_tradeoff_plot_local_vs_industry_high_dis.png"))
 
 utility_tradeoff_plot_l_v_i_high
@@ -203,18 +224,18 @@ utility_tradeoff_l_v_i_plot
 ### Utility tradeoff (society total vs. industry) ---
 # Low estimate
 utility_tradeoff_plot_s_v_i_low <- TradeoffPlot(dat = rbe_l, 
-                                                x_var = "society_utility", x_lim = c(-16,0), x_lab = "Benefit to society (billion US$)", 
+                                                x_var = "society_utility", x_lim = c(-70,0), x_lab = "Benefit to society (billion US$)", 
                                                 y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                                 size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
                                                 color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)", 
-                                                subtitle = "Low", width_in = 6, height_in = 5, show_best = T,
+                                                subtitle = "Low SCC", width_in = 6, height_in = 5, show_best = T,
                                                 save_path = file.path(fig_dir, "utility_tradeoff_plot_society_vs_industry_low_dis.png"))
 
 utility_tradeoff_plot_s_v_i_low
 
 # High estimate
 utility_tradeoff_plot_s_v_i_high <- TradeoffPlot(dat = rbe_h, 
-                                                 x_var = "society_utility", x_lim = c(-1, 3), x_lab = "Benefit to society (billion US$)",
+                                                 x_var = "society_utility", x_lim = c(-30, 3), x_lab = "Benefit to society (billion US$)",
                                                  y_var = "industry_utility", y_lim = y_lim_curr, y_lab = "Industry benefit (billion US$)", 
                                                  size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU", 
                                                  color_var = "utility", color_lim = color_lim_curr, color_lab = "Net benefit (billion US$)",

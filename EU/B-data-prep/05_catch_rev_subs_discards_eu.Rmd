@@ -27,11 +27,14 @@ library(purrr)
 # Load helper script
 source(here::here("common.R"))
 
+# Version (for original, set to "")
+version <- "_v2"
+
 # SAU catch data 
 catch <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_OCT2023.csv"))
 
 # Effort data
-total_effort <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year.rds"))
+total_effort <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", paste0("gfw_total_effort_ssvid_by_year", version, ".rds")))
 
 # Vessel list
 vessel_list <- read_csv(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_complete_vessel_characteristics_by_year.csv")) %>%
@@ -126,7 +129,7 @@ vessel_list_out <- vessel_list_effort %>%
 
 ```{r}
 # Save
-saveRDS(vessel_list_out, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs.rds"))
+saveRDS(vessel_list_out, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", paste0("gfw_vessel_list_with_char_effort_catch_rev_subs", version, ".rds")))
 ```
 
 # Summarize
@@ -146,7 +149,7 @@ rev_plot <- vessel_list_out %>%
   theme_basic_html() 
 
 save_plots(rev_plot,
-           file.path(plot_dir, "revenue_by_flag_gear_all_years.png"),
+           file.path(plot_dir, paste0("revenue_by_flag_gear_all_years", version, ".png")),
            width_in = 12,
            height_in = 8)
 
@@ -165,7 +168,7 @@ rev_2019_graph <- vessel_list_out %>%
   theme_basic_html() 
 
 save_plots(rev_2019_graph,
-           file.path(plot_dir, "revenue_by_flag_gear_2019.png"),
+           file.path(plot_dir, paste0("revenue_by_flag_gear_2019", version, ".png")),
            width_in = 6,
            height_in = 4)
 
@@ -185,7 +188,7 @@ rev_2021_graph <- vessel_list_out %>%
   theme_basic_html() 
 
 save_plots(rev_2021_graph,
-           file.path(plot_dir, "revenue_by_flag_gear_2021.png"),
+           file.path(plot_dir, paste0("revenue_by_flag_gear_2021", version, ".png")),
            width_in = 6,
            height_in = 4)
 
@@ -204,7 +207,7 @@ rev_tot_by_year <- vessel_list_out %>%
   theme_basic_html() 
 
 save_plots(rev_tot_by_year,
-           file.path(plot_dir, "revenue_by_year.png"),
+           file.path(plot_dir, paste0("revenue_by_year", version, ".png")),
            width_in = 6,
            height_in = 4)
 

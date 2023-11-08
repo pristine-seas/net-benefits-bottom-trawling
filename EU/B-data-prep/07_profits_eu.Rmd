@@ -20,8 +20,11 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
+# Version
+version <- "_v2"
+
 # Vessel list
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_total_costs_vessel_year_2021usd.rds"))
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_total_costs_vessel_year_2021usd", version, ".rds")))
 ```
 
 # Profits
@@ -54,7 +57,7 @@ profits <- vessel_list %>%
          profit_subs_low = (rev_usd + bad_subs_usd) - total_cost_high,
          profit_subs_high = (rev_usd + bad_subs_usd) - total_cost_low)
 
-write_rds(profits, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_profits_vessel_year_2021usd.rds"))
+write_rds(profits, file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_profits_vessel_year_2021usd", version, ".rds")))
 ```
 
 # Summarize
@@ -83,42 +86,9 @@ profit_year_graph <- profits %>%
 
 # Save
 save_plots(profit_year_graph,
-           file.path(eu_project_dir, "figures", "02-data-prep", "profits", "profits_by_year.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "profits", paste0("profits_by_year", version, ".png")),
            width_in = 6,
            height_in = 4)
 
 profit_year_graph
 ```
-
-```{r}
-# profits_table <- kable(profits_year %>%,
-#       col.names = c("Flag", "Year", "Total Costs", "Revenue", "Simple Profits"),
-#       caption = "Flag-year profit estimates with three different profit calculations 1) simple profits using just total cost and revenue; 2) profits including subsidies; and 3) profits including subsidies and carbon costs. All costs are in millions of 2018 US dollars.",
-#       format = 'html') %>% 
-#   row_spec(0, bold = T) %>% 
-#   kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
-#                                 full_width = F) %>% 
-#   kable_classic_2() 
-# 
-# profits_table
-```
-
-```{r profit-graph}
-# profit_graph_no_norway <- profits %>% 
-#   filter(flag != 'NOR') %>% 
-#   mutate(graph_fill = ifelse(profit_simp_mil < 0, 'negative', 'positive')) %>% 
-#   ggplot() + 
-#   geom_col(aes(x=flag, y=profit_simp_mil, fill = graph_fill)) + 
-#   scale_fill_manual(values = c('red', 'midnightblue')) + 
-#   scale_x_discrete(guide = guide_axis(angle = 90)) + 
-#   labs(x = 'Fishing Flag',
-#        y = 'Profits (million USD)',
-#        title = "Simple Profit Calculation (Revenue - Cost)") + 
-#   facet_wrap(~year) + 
-#   theme_basic_html() + 
-#   theme(legend.position = 'none')
-# 
-# profit_graph_no_norway
-```
-
-
