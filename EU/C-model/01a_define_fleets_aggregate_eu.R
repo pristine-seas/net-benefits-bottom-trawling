@@ -8,6 +8,9 @@
 # Source helper script
 source(here::here("common.R"))
 
+# Version
+version <- "_v2"
+
 # Step 1: Wrangle biological information ---------------------------------------
 # Let's use the upsides database for now, but we'll potentially this with more updated data from RAM 
 country_names <- countrycode::countrycode(c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3),
@@ -44,7 +47,7 @@ bio_input <- list(
 
 # Step 3: Wrangle fleet information --------------------------------------------
 # Load information by year - already aggregated across all flag states
-model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "all_utility_by_year.rds"))
+model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", paste0("all_utility_by_year", version, ".rds")))
 
 # For this run use 2021 data only
 md <- model_data_raw %>%
@@ -71,14 +74,14 @@ fleet_input <- list(
   frac_fishing = md$tot_fishing_kwh/md$tot_active_kwh,                          # Fraction of total active kWh spent fishing
   
   ## Costs/Direct Employment
-  frac_total_costs = (md$total_labor_cost + md$total_fuel_cost_low)/md$total_cost_low, # Fraction of total costs made up by fuel and labor
+  frac_total_costs = (md$labor_cost_usd + md$fuel_cost_usd)/md$total_cost_usd,  # Fraction of total costs made up by fuel and labor
   KW = md$tot_engine_power_kw,                                                  # Total fleetwide main engine power (kW)
   KW_aux = md$tot_aux_engine_power_kw,                                          # Total fleetwide auxiliary engine power (kW)
   avg_KW = md$avg_engine_power_kw,                                              # Average main engine power per vessel (kW)
   avg_KW_aux = md$avg_aux_engine_power_kw,                                      # Average auxiliary engine power (kW)
-  SFC_g_kwh = md$avg_main_sfc_low,                                                  # Average main specific fuel consumption (g/kWh) - LOW
-  p_fuel_usd_mt = md$total_fuel_cost_low/md$total_fuel_consumption_low,         # Average price of fuel ($/mt) - LOW 
-  crew_wage_usd_h = (md$total_labor_cost)/(md$tot_active_hours),                # Average crew wage ($/per active hour)
+  SFC_g_kwh = md$avg_main_sfc_low,                                              # Average main specific fuel consumption (g/kWh) - LOW
+  p_fuel_usd_mt = md$fuel_cost_usd/md$fuel_consumption_mt,                      # Average price of fuel ($/mt) - LOW 
+  crew_wage_usd_h = md$labor_cost_usd/md$tot_active_hours,                      # Average crew wage ($/per active hour)
   
   # ## Indirect Employment - NOT INCLUDING RIGHT NOW
   # frac_processing = 0,                                                          # Fraction of harvest processed domestically
@@ -88,10 +91,10 @@ fleet_input <- list(
   ## Food Provisioning
   frac_consumption = md$catch_hc_mt / md$catch_mt,                              # Fraction of harvest for human consumption
   protein_content_g_mt = 0.18 * 1e6, # convert g protein/g fish to g/mt         # Average protein content of fish harvested (g protein/mt harvest)
-  p_protein_usd_g = md$value_protein/(md$catch_hc_mt * 0.18 *1e6),              # Average market price of protein consumed domestically ($/g)
+  p_protein_usd_g = md$protein_value_usd/(md$catch_hc_mt * 0.18 *1e6),          # Average market price of protein consumed domestically ($/g)
   
   ## Carbon
-  cost_carbon_usd_mt = 190,                                                     # Social cost of emitted carbon ($/mt) - HIGH
+  #cost_carbon_usd_mt = 190,                                                     # Social cost of emitted carbon ($/mt) - HIGH
   carbon_stored_mt = md$tot_carbon,                                             # Carbon stored in first meter of sediment in fishing area (mt)
   depletion_factor = md$avg_depletion_factor,                                   # Average historical depletion factor for fishing area
   prop_labile = md$avg_p_labile,                                                # Average fraction of carbon that is labile in fishing area
@@ -110,7 +113,7 @@ fleet_input <- list(
 
 #Save outputs so we can read them in the next file
 save(bio_input, fleet_input,
-     file = file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_eu.Rdata")) 
+     file = file.path(eu_project_dir, "data", "02-processed", "model-inputs", paste0("aggregate_model_input_best_eu", version, ".Rdata"))) 
 
 
 # # OLD ----

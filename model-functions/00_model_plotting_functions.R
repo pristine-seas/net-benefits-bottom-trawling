@@ -79,6 +79,51 @@ TradeoffPlot <- function(dat, var_conversion = 1e9,
   return(p)
 }
 
+### Relative plot --------------------------------------------------------------
+# This plot creaets the tradeoff curves between different model outputs
+RelativePlot <- function(dat, 
+                         x_var = "effort", y_var = "percent_change", lty_var = "credits", 
+                         color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 1,
+                         x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
+                         subtitle = "Low SCC", width_in = 6, height_in = 8,
+                         save_path){
+  
+  # Plot data
+  p_dat <- dat 
+  
+  # Plot
+  p <- p_dat %>%
+    ggplot()+
+    
+    # 0 Lines
+    geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+   
+    geom_vline(xintercept = 1, linetype = "solid", color = "grey", size = 1)+
+    
+    # All values
+    geom_line(aes_string(x = x_var, y = y_var, color = color_var, lty = lty_var, group = group_var), size = 1)+ 
+    
+    # Theme + other
+    theme_basic_html()+
+    scale_y_continuous(labels = percent)+
+    scale_x_continuous(labels = percent)+
+    facet_wrap(as.formula(paste("~", facet_var)), ncol = n_col)+
+    
+    # Labs
+    labs(x = x_lab, 
+         y = y_lab,
+         lty = lty_lab,
+         subtitle = subtitle)+
+    guides(color = "none")
+  
+  # Save
+  save_plots(p,
+             save_path,
+             width_in = width_in,
+             height_in = height_in)
+  
+  return(p)
+}
+
 ### All function plots --------------------------------------------------------------
 # This function creates plots of the full set of functions in our model (e.g., costs, revenues, profits, etc.)
 

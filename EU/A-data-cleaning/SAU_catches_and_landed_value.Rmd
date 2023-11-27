@@ -340,9 +340,7 @@ catch_dat_out_fc %>%
 
 *Note (Oct 2023) - See if we can learn from SAU why the landed values don't match for Italy and Spain when calculated from the EEZ files vs. Fishing country files.*
 
-# Summarize by flag state
-
-## Extract data relevant to analysis
+# Extract data relevant to analysis
 
 We're going to work with the EEZ data since this is the original from SAU. Let's extract only the data pertaining to the EEZ areas (should have already been accounted for) and flag states in our analysis. 
 
@@ -363,6 +361,57 @@ fc_totals <- catch_dat_out_fc %>%
             industrial_LV = sum(landed_value, na.rm = T)) %>%
   ungroup()
 ```
+
+
+# Summarize by main species groups
+
+Before we start working with the data summarized at the flag state level, it would be helpful to have a couple of plots by species group. Let's do that now. 
+
+```{r}
+library(RColorBrewer)
+commercial_groups <- sort(unique(analysis_dat$commercial_group))
+commercial_group_pal <- brewer.pal(length(commercial_groups),"Paired")
+names(commercial_group_pal) <- commercial_groups
+
+species_group_plot <- analysis_dat %>%
+  dplyr::filter(year == 2019) %>%
+  group_by(commercial_group, catch_type) %>%
+  summarize(catch = sum(tonnes, na.rm = T)) %>%
+  ungroup() %>%
+  ggplot()+
+  geom_bar(aes(x = fct_reorder(commercial_group, catch), y = catch/1e6, fill = commercial_group, alpha = catch_type), stat = "identity")+
+  coord_flip()+
+  theme_basic_html()+
+  labs(y = "Catch (million mt)", x = "Commercial group")+
+  guides(alpha = "none", fill = "none")+
+  scale_fill_manual(values = commercial_group_pal)
+
+save_plots(species_group_plot, file_name = file.path(eu_project_dir, "figures", "01-exploratory", "SAU", "SAU_bottom_trawl_catches_by_commercial_group_2019.png"), width_in = 6, height_in = 5)
+
+species_group_plot
+```
+```{r}
+top_species_plot <- analysis_dat %>%
+  dplyr::filter(year == 2019) %>%
+  group_by(commercial_group, common_name) %>%
+  summarize(catch = sum(tonnes, na.rm = T)) %>%
+  ungroup() %>%
+  mutate(rank = dense_rank(desc(catch))) %>%
+  dplyr::filter(rank <= 20) %>%
+  ggplot()+
+  geom_bar(aes(x = fct_reorder(common_name, catch), y = catch/1e6, fill = commercial_group), stat = "identity")+
+  coord_flip()+
+  theme_basic_html()+
+  labs(y = "Catch (million mt)", x = "Species")+
+  guides(fill = "none")+
+  scale_fill_manual(values = commercial_group_pal)
+
+save_plots(top_species_plot, file_name = file.path(eu_project_dir, "figures", "01-exploratory", "SAU", "SAU_bottom_trawl_catches_by_species_top_15_2019.png"), width_in = 6, height_in = 5)
+
+top_species_plot
+```
+
+# Summarize by flag state
 
 ## Catch and landed value
 
