@@ -31,9 +31,14 @@ Create a table of EEZ information for all European states of interest that we wi
 
 *Note (3/27/23) - Added Iceland and UK territories (Guernsey and Jersey)*
 *Note (6/29/23) - Decided not to include Greenland, or the European EEZ areas of Albania, Montenegro, Turkey (Med + Black Sea), Georgia, Ukraine, and Russia (Baltic Sea, Barents Sea + Black Sea) for now*
+*Note (4/24/24) - Removed the Azores, Madeira, and the Canary Islands*
 
 ```{r query-geographic-boundaries}
 iso3_codes <- paste0("'", paste0(c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3), collapse = "','"), "'")
+areas_to_exclude <- paste0(c(8361, # Azores
+                             8363, # Madiera
+                             8364 # Canary Islands
+                             ), collapse = ",")
 
 sql_eez_index <- paste0("CREATE OR REPLACE TABLE
   trawling_economics_europe.eez_index AS
@@ -52,7 +57,8 @@ sql_eez_index <- paste0("CREATE OR REPLACE TABLE
     `world-fishing-827.gfw_research.eez_info`
   WHERE 
     territory1_iso3 IN (", iso3_codes, ")
-  AND eez_type != 'Disputed'
+  AND eez_type = '200NM'
+  AND eez_id NOT IN (", areas_to_exclude, ")
   ORDER BY territory1_iso3")
 
 eez_index <- bq_project_query(bq_project, 
@@ -65,7 +71,9 @@ write_rds(eez_index,
         file.path(eu_project_dir, "data", "02-processed", "eez_index.Rds"))
 ```
 
-## Map
+## Plot
+
+Let's make a map of our study area. This is currently **Fig. S1**. 
 
 ```{r}
 study_area <- eez_sf_moll %>%

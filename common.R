@@ -57,11 +57,13 @@ options(scipen = 20)
 
 ### Set data directories -------------------------------------------------------
 # Temp project directories until I fix the GD path issue on my computer - Kat
-gabon_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-gabon-trawl"
+ps_science_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE"
 
-eu_project_dir <-"/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE/projects/prj-EU-trawl"
+gabon_project_dir <- file.path(ps_science_dir, "projects", "prj-gabon-trawl")
+eu_project_dir <- file.path(ps_science_dir, "projects", "prj-EU-trawl")
+ps_data_dir <- file.path(ps_science_dir, "datasets")
 
-emLab_data_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/data"
+emLab_data_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/data-staged-for-deletion"
 
 emLab_projects_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/projects/current-projects"
 
@@ -92,7 +94,7 @@ world_moll <- world %>%
 map_layer_moll <- geom_sf(data = world_moll, aes(group = admin), color = "black", fill = "grey60", size = 0.1)
 
 # Get EEZ data (Marine Regions v11)
-eez_sf <- st_read(file.path(emLab_data_dir, "marine-regions-eez-v11", "World_EEZ_v11_20191118_gpkg", "eez_v11.gpkg")) %>%
+eez_sf <- st_read(file.path(ps_data_dir, "marine-regions", "eez_v11.gpkg")) %>%
   janitor::clean_names() %>%
   dplyr::select(mrgid,
                 eez_name = geoname,
