@@ -692,7 +692,7 @@ all_benefits_year_plot_v2 <- year_plot_dat_v2 %>%
   ggplot()+
   geom_bar(aes(x = variable_clean, y = median, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
   geom_errorbar(aes(x = variable_clean, ymin = low, ymax = high, color = category), size = 1, alpha = 1)+
-  geom_text(aes(x = variable_clean, y = label_pos, label = full_label), size = 2)+
+  geom_text(aes(x = variable_clean, y = label_pos, label = full_label), size = 2.5)+
   geom_hline(yintercept = 0, size = 0.75)+
   theme_basic_html()+
   scale_y_continuous(limits = c(-15.5, 10))+
@@ -730,7 +730,7 @@ all_benefits_year_category_plot_v2 <- year_plot_dat_v2 %>%
   ggplot()+
   geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
   geom_errorbar(aes(x = category, ymin = net_low, ymax = net_high, color = category), size = 1, alpha = 1)+
-  geom_text(aes(x = category, y = label_pos, label = full_label), size = 2)+
+  geom_text(aes(x = category, y = label_pos, label = full_label), size = 2.5)+
   geom_hline(yintercept = 0, size = 0.75)+
   theme_basic_html()+
   scale_y_continuous(limits = c(-15.5, 10))+
@@ -767,7 +767,7 @@ all_benefits_year_net_plot_v2 <- net_plot_dat_v2 %>%
   ggplot()+
   #geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
   geom_errorbar(aes(x = 1, ymin = net_low, ymax = net_high), size = 1, alpha = 1, color = "grey4")+
-  geom_text(aes(x = 1, y = label_pos, label = full_label), size = 2)+
+  geom_text(aes(x = 1, y = label_pos, label = full_label), size = 2.5)+
   geom_hline(yintercept = 0, size = 0.75)+
   theme_basic_html()+
   scale_y_continuous(limits = c(-15.5, 10))+
@@ -786,13 +786,13 @@ year_benefits_plot_v2 <- cowplot::plot_grid(
   cowplot::plot_grid(all_benefits_year_plot_v2 + theme(legend.position = "none"),
                      all_benefits_year_category_plot_v2 + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
                      all_benefits_year_net_plot_v2 + theme(axis.text.y = element_blank(), axis.title.y = element_blank()),
-                     nrow = 1, rel_widths = c(3,1.5,0.6), align = "hv"),
+                     nrow = 1, rel_widths = c(3.6,1,0.6), align = "hv"),
   cowplot::get_legend(all_benefits_year_plot_v2),
   ncol = 1, rel_heights = c(4,1))
 
 save_plots(year_benefits_plot_v2, file.path(plot_dir, "utility_combo_plot_2021_v2.png"),
            width_in = 8.5,
-           height_in = 5.5)
+           height_in = 5)
 
 year_benefits_plot_v2
 ```

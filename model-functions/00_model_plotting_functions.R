@@ -79,13 +79,94 @@ TradeoffPlot <- function(dat, var_conversion = 1e9,
   return(p)
 }
 
+# This plot creaets the tradeoff curves between different model outputs
+TradeoffPlotQuad <- function(dat, var_conversion = 1e9, vars_to_convert = c("global_utility", "industry_utility"), 
+                             x_var = "global_utility", y_var = "industry_utility", 
+                             size_var = "tot_effort_multiplier", color_var = "food_provided",
+                             x_lim = c(-2, 0), y_lim = c(-4, 1), size_lim = c(0, 2), color_lim = c(-2, 2),
+                             x_lab = "Public benefit (billion US$)", y_lab = "Industry benefit (billion US$)", size_lab = "Effort relative to BAU",
+                             color_lab = "Net benefit (billion US$)", subtitle = "Low", width_in = 6, height_in = 6, show_best = T,
+                             save_path){
+  
+  # Plot data
+  p_dat <- dat %>%
+    mutate_at(vars(any_of(c(x_var, y_var, color_var))), ~./var_conversion)
+  
+  # Get current values
+  curr <- p_dat %>%
+    dplyr::filter(get(size_var) == 1) %>%
+    dplyr::select(x = any_of(x_var), y = any_of(y_var))
+  
+  if(show_best){ 
+    # Get best values
+    best_x <- p_dat %>%
+      dplyr::filter(get(x_var) == max(get(x_var))) %>%
+      dplyr::select(x = any_of(x_var), y = any_of(y_var))
+    
+    best_y <- p_dat %>%
+      dplyr::filter(get(y_var) == max(get(y_var))) %>%
+      dplyr::select(x = any_of(x_var), y = any_of(y_var))
+    
+    best_color <- p_dat %>%
+      dplyr::filter(get(color_var) == max(get(color_var))) %>%
+      dplyr::select(x = any_of(x_var), y = any_of(y_var))
+  }
+  
+  # Plot
+  p <- p_dat %>%
+    dplyr::select(any_of(c(x_var, y_var, size_var, color_var))) %>%
+    ggplot()+
+    
+    # 0 Lines
+    geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+   
+    geom_vline(xintercept = 0, linetype = "solid", color = "grey", size = 1)+
+    
+    # All values
+    geom_point(aes_string(x = x_var, y = y_var, size = size_var, color = color_var))+  # All effort
+    
+    # BAU values
+    geom_hline(yintercept = curr$y, linetype = "dashed", color = "cyan4")+
+    geom_vline(xintercept = curr$x, linetype = "dashed", color = "cyan4")+ 
+    
+    # Theme
+    theme_basic_html()+                                                          
+    scale_x_continuous(limits = x_lim)+
+    scale_y_continuous(limits = y_lim)+
+    scale_color_gradient2(limits = color_lim, mid = "grey", low = "red", high = "blue")+
+    
+    # Labs
+    labs(x = x_lab, 
+         y = y_lab, 
+         color = color_lab,
+         subtitle = subtitle)+
+    guides(size = "none")
+  
+  if(show_best){
+    p <- p + 
+      # Optimal values (diamond is y best, triangle is x best, square is color best)
+      annotate("point", x = best_x$x, y = best_x$y, shape = 17, size = 4)+ # triangle
+      annotate("point", x = best_y$x, y = best_y$y, shape = 18, size = 4)+ # diamond
+      annotate("point", x = best_color$x, y = best_color$y, shape = 0, size = 4) # square
+  }
+  
+  
+  # Save
+  save_plots(p,
+             save_path,
+             width_in = width_in,
+             height_in = height_in)
+  
+  return(p)
+}
+
 ### Relative plot --------------------------------------------------------------
 # This plot creaets the tradeoff curves between different model outputs
 RelativePlot <- function(dat, 
-                         x_var = "effort", y_var = "percent_change", lty_var = "credits", 
-                         color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 1,
+                         x_var = "effort", y_var = "percent_change", lty_var = "credits", vline_intercept = 0,
+                         color_var = "panel", color_values = NA, group_var = "variable", facet_var = "panel", n_col = 1,
                          x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
-                         subtitle = "Low SCC", width_in = 6, height_in = 8,
+                         subtitle = "Low SCC", width_in = 6, height_in = 8, 
+                         box_green_xmax = NA, box_yellow_xmax = NA, box_orange_xmax = NA,
                          save_path){
   
   # Plot data
@@ -97,8 +178,28 @@ RelativePlot <- function(dat,
     
     # 0 Lines
     geom_hline(yintercept = 0, linetype = "solid", color = "grey", size = 1)+   
-    geom_vline(xintercept = 1, linetype = "solid", color = "grey", size = 1)+
+    geom_vline(xintercept = vline_intercept, linetype = "solid", color = "grey", size = 1)
+  
+  if(!is.na(box_orange_xmax)){
+    p <- p +
+      annotate('rect', xmin=0, xmax=box_orange_xmax, ymin=min(p_dat[y_var], na.rm = T), ymax=max(p_dat[y_var], na.rm = T), 
+               alpha=.2, fill='orange')
+  }
+  
+  if(!is.na(box_yellow_xmax)){
+    p <- p +
+      annotate('rect', xmin=0, xmax=box_yellow_xmax, ymin=min(p_dat[y_var], na.rm = T), ymax=max(p_dat[y_var], na.rm = T), 
+               alpha=.15, fill='yellow')
+  }
+  
+  if(!is.na(box_green_xmax)){
+    p <- p +
+      annotate('rect', xmin=0, xmax=box_green_xmax, ymin=min(p_dat[y_var], na.rm = T), ymax=max(p_dat[y_var], na.rm = T), 
+               alpha=.2, fill='lightgreen')
+  }   
     
+    p <- p + 
+      
     # All values
     geom_line(aes_string(x = x_var, y = y_var, color = color_var, lty = lty_var, group = group_var), size = 1)+ 
     
@@ -106,6 +207,7 @@ RelativePlot <- function(dat,
     theme_basic_html()+
     scale_y_continuous(labels = percent)+
     scale_x_continuous(labels = percent)+
+    scale_color_manual(values = color_values)+
     facet_wrap(as.formula(paste("~", facet_var)), ncol = n_col)+
     
     # Labs

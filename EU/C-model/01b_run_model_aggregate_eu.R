@@ -194,7 +194,7 @@ utility_tradeoff_plot_s_v_i_high <- TradeoffPlot(dat = rbe_h, var_conversion = 1
 utility_tradeoff_plot_s_v_i_high
 
 
-### Utility tradeoff (society total vs. industry) --- WITH CREDITS
+### Utility tradeoff (society total vs. industry) --- WITH CREDITS -------------
 # Low estimate
 x_lim_s_v_i_low_c <- c(floor(min(rbe_l$society_utility_credits))/1e9, max(ceiling(max(rbe_l$society_utility_credits))/1e9, 0))
 color_lim_s_v_i_low_c <- c(floor(min(rbe_l$utility_credits))/1e9, ceiling(max(rbe_l$utility_credits))/1e9)
@@ -230,7 +230,21 @@ utility_tradeoff_plot_s_v_i_high_credits <- TradeoffPlot(dat = rbe_h,
 
 utility_tradeoff_plot_s_v_i_high_credits
 
-### Utility as a function of effort ---
+# Low estimate (with food provisioning)
+utility_tradeoff_plot_s_v_i_low_credits <- TradeoffPlot(dat = rbe_l %>% dplyr::filter(effort <= 1), 
+                                                        x_var = "society_utility_credits", x_lim = x_lim_s_v_i_low_c, 
+                                                        x_lab = "Public utility (billion US$)", 
+                                                        y_var = "industry_utility", y_lim = y_lim_s_v_i_low, 
+                                                        y_lab = "Private utility (billion US$)", 
+                                                        size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
+                                                        color_var = "utility_credits", color_lim = color_lim_s_v_i_low_c, 
+                                                        color_lab = "Net utility (billion US$)", 
+                                                        subtitle = "Low SCC, w/credits", width_in = 6, height_in = 5, show_best = T,
+                                                        save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_low_CREDITS.png"))
+
+utility_tradeoff_plot_s_v_i_low_credits
+
+### Utility as a function of effort --------------------------------------------
 # Low SCC
 # Wrangle data
 rbe_l_rel <- rbe_l %>%
@@ -246,19 +260,34 @@ rbe_l_rel_bau <- rbe_l_rel %>%
 rbe_l_rel_out <- rbe_l_rel %>%
   left_join(rbe_l_rel_bau, by = c("variable")) %>%
   mutate(percent_change = ((value - value_bau)/abs(value_bau))) %>%
-  mutate(panel = case_when(variable == "industry_utility" ~ "Private utility",
-                           grepl("society", variable) ~ "Public utility",
-                           variable %in% c("utility", "utility_credits") ~ "Total utility")) %>%
+  mutate(panel = case_when(variable == "industry_utility" ~ "Private",
+                           grepl("society", variable) ~ "Public",
+                           variable %in% c("utility", "utility_credits") ~ "Net")) %>%
   dplyr::filter(!is.na(panel)) %>%
-  mutate(credits = ifelse(grepl("credits", variable), "Yes", "No"))
+  mutate(credits = ifelse(grepl("credits", variable), "Yes", "No")) %>%
+  mutate(panel = factor(panel, levels = c("Private", "Public", "Net"), ordered = T)) %>%
+  mutate(effort_red = 1-effort)
 
 # Plot
 percent_change_in_utility_low <- RelativePlot(dat = rbe_l_rel_out,
                                               x_var = "effort", y_var = "percent_change", lty_var = "credits", 
-                                              color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+                                              color_var = "panel", color_values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"), group_var = "variable", facet_var = "panel", n_col = 3,
                                               x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
                                               subtitle = "Low SCC", width_in = 10, height_in = 4.5,
                                               save_path = file.path(fig_dir, "utility_as_a_function_of_effort_low.png"))
+
+percent_change_in_utility_low
+
+# Now do the same but only for values where effort less than current
+percent_change_in_utility_low_v2 <- RelativePlot(dat = rbe_l_rel_out %>% dplyr::filter(effort <= 1),
+                                              x_var = "effort_red", y_var = "percent_change", lty_var = "credits", 
+                                              color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+                                              x_lab = "Reduction in effort", color_values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"),
+                                              y_lab = "Percent change in utility", lty_lab = "Carbon credits?",
+                                              subtitle = "Low Social Cost of Carbon", width_in = 10, height_in = 4.5,
+                                              save_path = file.path(fig_dir, "utility_as_a_function_of_effort_low_v2.png"))
+
+percent_change_in_utility_low_v2
 
 # High SCC
 # Wrangle data
@@ -275,181 +304,262 @@ rbe_h_rel_bau <- rbe_h_rel %>%
 rbe_h_rel_out <- rbe_h_rel %>%
   left_join(rbe_h_rel_bau, by = c("variable")) %>%
   mutate(percent_change = ((value - value_bau)/abs(value_bau))) %>%
-  mutate(panel = case_when(variable == "industry_utility" ~ "Private utility",
-                           grepl("society", variable) ~ "Public utility",
-                           variable %in% c("utility", "utility_credits") ~ "Total utility")) %>%
+  mutate(panel = case_when(variable == "industry_utility" ~ "Private",
+                           grepl("society", variable) ~ "Public",
+                           variable %in% c("utility", "utility_credits") ~ "Net")) %>%
   dplyr::filter(!is.na(panel)) %>%
-  mutate(credits = ifelse(grepl("credits", variable), "Yes", "No"))
+  mutate(credits = ifelse(grepl("credits", variable), "Yes", "No")) %>%
+  mutate(panel = factor(panel, levels = c("Private", "Public", "Net"), ordered = T)) %>%
+  mutate(effort_red = 1-effort)
 
 # Plot
 percent_change_in_utility_high <- RelativePlot(dat = rbe_h_rel_out,
                                               x_var = "effort", y_var = "percent_change", lty_var = "credits", 
-                                              color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+                                              color_var = "panel", color_values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"), group_var = "variable", facet_var = "panel", n_col = 3,
                                               x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
                                               subtitle = "High SCC", width_in = 10, height_in = 4.5,
                                               save_path = file.path(fig_dir, "utility_as_a_function_of_effort_high.png"))
 
-### ----------------------------------------------------------------------------
-# Step 4: Utility as a function of effort (NPV, 10 year) ------------------------
-### ----------------------------------------------------------------------------
+percent_change_in_utility_high
 
-# Loop over effort multiplier
-rbe_l_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2030, return = "npv", bau_sed_co2_emitted = sed_co2_l_bau, scc = scc_low)
-rbe_h_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2030, return = "npv", bau_sed_co2_emitted = sed_co2_h_bau, scc = scc_high)
+# Now do the same but only for values where effort less than current
+percent_change_in_utility_high_v2 <- RelativePlot(dat = rbe_h_rel_out %>% dplyr::filter(effort <= 1),
+                                                 x_var = "effort_red", y_var = "percent_change", lty_var = "credits", 
+                                                 color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+                                                 x_lab = "Reduction in effort", color_values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"),
+                                                 y_lab = "Percent change in utility", lty_lab = "Carbon credits?",
+                                                 subtitle = "High Social Cost of Carbon", width_in = 10, height_in = 4.5,
+                                                 save_path = file.path(fig_dir, "utility_as_a_function_of_effort_high_v2.png"))
 
-### Plots ----------------------------------------------------------------------
+percent_change_in_utility_high_v2
 
-### Utility tradeoff (society total vs. industry) ---
-# Low estimate
-x_lim_s_v_i_low_npv <- c(floor(min(rbe_l_npv$society_utility))/1e9, max(ceiling(max(rbe_l_npv$society_utility))/1e9, 0))
-y_lim_s_v_i_low_npv <- c(min(floor(min(rbe_l_npv$industry_utility))/1e9, 0), ceiling(max(rbe_l_npv$industry_utility))/1e9)
-color_lim_s_v_i_low <- c(floor(min(rbe_l_npv$utility))/1e9, ceiling(max(rbe_l_npv$utility))/1e9)
+### Utility as a function of effort (with food provisioning) -------------------
 
-utility_tradeoff_plot_s_v_i_low_npv <- TradeoffPlot(dat = rbe_l_npv, var_conversion = 1e9,
-                                                    x_var = "society_utility", x_lim = x_lim_s_v_i_low_npv,
-                                                    x_lab = "Public utility (billion US$)",
-                                                    y_var = "industry_utility", y_lim = y_lim_s_v_i_low_npv,
-                                                    y_lab = "Private utility (billion US$)",
-                                                    size_var = "tot_effort_multiplier", size_lim = c(0, 2),
-                                                    size_lab = "Effort relative to BAU",
-                                                    color_var = "utility", color_lim = color_lim_s_v_i_low,
-                                                    color_lab = "Net utility (billion US$)",
-                                                    subtitle = "Low SCC (10 year NPV)", width_in = 6, height_in = 5, show_best = T,
-                                                    save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_low_npv.png"))
+current_food <- results_low %>%
+  dplyr::filter(t == 1) %>%
+  pull(food_provided)
 
-utility_tradeoff_plot_s_v_i_low_npv
-
-# High estimate
-x_lim_s_v_i_high_npv <- c(floor(min(rbe_h_npv$society_utility))/1e9, max(ceiling(max(rbe_h_npv$society_utility))/1e9, 0))
-y_lim_s_v_i_high_npv <- c(min(floor(min(rbe_h_npv$industry_utility))/1e9, 0), ceiling(max(rbe_h_npv$industry_utility))/1e9)
-color_lim_s_v_i_high <- c(floor(min(rbe_h_npv$utility))/1e9, ceiling(max(rbe_h_npv$utility))/1e9)
-
-utility_tradeoff_plot_s_v_i_high_npv <- TradeoffPlot(dat = rbe_h_npv, var_conversion = 1e9,
-                                                 x_var = "society_utility", x_lim = x_lim_s_v_i_high_npv, 
-                                                 x_lab = "Public utility (billion US$)",
-                                                 y_var = "industry_utility", y_lim = y_lim_s_v_i_high_npv, 
-                                                 y_lab = "Private utility (billion US$)", 
-                                                 size_var = "tot_effort_multiplier", size_lim = c(0,2), 
-                                                 size_lab = "Effort relative to BAU", 
-                                                 color_var = "utility", color_lim = color_lim_s_v_i_high, 
-                                                 color_lab = "Net utility (billion US$)",
-                                                 subtitle = "High SCC (10 year NPV)", width_in = 6, height_in = 5, show_best = T,
-                                                 save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_high_npv.png"))
-
-utility_tradeoff_plot_s_v_i_high_npv
-
-
-### Utility tradeoff (society total vs. industry) --- WITH CREDITS
-# Low estimate
-x_lim_s_v_i_low_c_npv <- c(floor(min(rbe_l_npv$society_utility_credits))/1e9, max(ceiling(max(rbe_l_npv$society_utility_credits))/1e9, 0))
-color_lim_s_v_i_low_c_npv <- c(floor(min(rbe_l_npv$utility_credits))/1e9, ceiling(max(rbe_l_npv$utility_credits))/1e9)
-
-utility_tradeoff_plot_s_v_i_low_credits_npv <- TradeoffPlot(dat = rbe_l_npv, 
-                                                        x_var = "society_utility_credits", x_lim = x_lim_s_v_i_low_c_npv, 
-                                                        x_lab = "Public utility (billion US$)", 
-                                                        y_var = "industry_utility", y_lim = y_lim_s_v_i_low_npv, 
-                                                        y_lab = "Private utility (billion US$)", 
-                                                        size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
-                                                        color_var = "utility_credits", color_lim = color_lim_s_v_i_low_c_npv, 
-                                                        color_lab = "Net utility (billion US$)", 
-                                                        subtitle = "Low SCC (10 year NPV), w/credits", 
-                                                        width_in = 6, height_in = 5, show_best = T,
-                                                        save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_low_npv_CREDITS.png"))
-
-utility_tradeoff_plot_s_v_i_low_credits
-
-# High estimate
-x_lim_s_v_i_high_c_npv <- c(floor(min(rbe_h_npv$society_utility_credits))/1e9, max(ceiling(max(rbe_h_npv$society_utility_credits))/1e9, 0))
-color_lim_s_v_i_high_c_npv <- c(floor(min(rbe_h_npv$utility_credits))/1e9, ceiling(max(rbe_h_npv$utility_credits))/1e9)
-
-utility_tradeoff_plot_s_v_i_high_credits_npv <- TradeoffPlot(dat = rbe_h_npv, 
-                                                         x_var = "society_utility_credits", x_lim = x_lim_s_v_i_high_c_npv, 
-                                                         x_lab = "Benefit to society (billion US$)",
-                                                         y_var = "industry_utility", y_lim = y_lim_s_v_i_high_npv, 
-                                                         y_lab = "Industry benefit (billion US$)", 
-                                                         size_var = "tot_effort_multiplier", size_lim = c(0,2), 
-                                                         size_lab = "Effort relative to BAU", 
-                                                         color_var = "utility_credits", color_lim = color_lim_s_v_i_high_c_npv, 
-                                                         color_lab = "Net benefit (billion US$)",
-                                                         subtitle = "High SCC (10 year NPV), w/credits", width_in = 6, height_in = 5, show_best = T,
-                                                         save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_high_npv_CREDITS.png"))
-
-utility_tradeoff_plot_s_v_i_high_credits_npv
-
-### Utility as a function of effort ---
 # Low SCC
-# Wrangle data
-rbe_l_rel_npv <- rbe_l_npv %>%
-  dplyr::select(effort = tot_effort_multiplier, contains("utility")) %>%
-  gather(variable, value, -effort)
+rbe_l_food <- rbe_l %>%
+  dplyr::select(effort = tot_effort_multiplier, food_provided) %>%
+  dplyr::filter(effort <= 1) %>%
+  mutate(effort_red = 1-effort)
 
-# Table of BAU values
-rbe_l_rel_bau_npv <- rbe_l_rel_npv %>%
-  dplyr::filter(effort == 1) %>%
-  dplyr::select(variable, value_bau = value)
+max_effort_food_pos <- rbe_l_food %>%
+  dplyr::filter(food_provided >= current_food) %>%
+  dplyr::filter(effort_red == max(effort_red)) %>%
+  pull(effort_red)
 
-# Join back and calculate relative values
-rbe_l_rel_out_npv <- rbe_l_rel_npv %>%
-  left_join(rbe_l_rel_bau_npv, by = c("variable")) %>%
-  mutate(percent_change = ((value - value_bau)/abs(value_bau))) %>%
-  mutate(panel = case_when(variable == "industry_utility" ~ "Private utility",
-                           grepl("society", variable) ~ "Public utility",
-                           variable %in% c("utility", "utility_credits") ~ "Total utility")) %>%
-  dplyr::filter(!is.na(panel)) %>%
-  mutate(credits = ifelse(grepl("credits", variable), "Yes", "No"))
+max_effort_food_10percent <- rbe_l_food %>%
+  dplyr::filter(food_provided >= current_food*0.9) %>%
+  dplyr::filter(effort_red == max(effort_red)) %>%
+  pull(effort_red)
 
-# Plot
-percent_change_in_utility_low_npv <- RelativePlot(dat = rbe_l_rel_out_npv,
-                                              x_var = "effort", y_var = "percent_change", lty_var = "credits", 
-                                              color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
-                                              x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
-                                              subtitle = "Low SCC (10 year NPV)", width_in = 10, height_in = 4.5,
-                                              save_path = file.path(fig_dir, "utility_as_a_function_of_effort_low_npv.png"))
+max_effort_food_20percent <- rbe_l_food %>%
+  dplyr::filter(food_provided >= current_food*0.8) %>%
+  dplyr::filter(effort_red == max(effort_red)) %>%
+  pull(effort_red)
+
+# Plot 
+percent_change_in_utility_low_food <- RelativePlot(dat = rbe_l_rel_out %>% dplyr::filter(effort <= 1),
+                                                 x_var = "effort_red", y_var = "percent_change", lty_var = "credits", 
+                                                 color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+                                                 x_lab = "Reduction in effort", color_values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"),
+                                                 y_lab = "Percent change in utility", lty_lab = "Carbon credits?",
+                                                 subtitle = "Low Social Cost of Carbon", width_in = 10, height_in = 4.5,
+                                                 save_path = file.path(fig_dir, "utility_as_a_function_of_effort_low_food.png"),
+                                                 box_green_xmax = max_effort_food_pos, 
+                                                 box_yellow_xmax = max_effort_food_10percent, 
+                                                 box_orange_xmax = max_effort_food_20percent)
+
+percent_change_in_utility_low_food
 
 # High SCC
-# Wrangle data
-rbe_h_rel_npv <- rbe_h_npv %>%
-  dplyr::select(effort = tot_effort_multiplier, contains("utility")) %>%
-  gather(variable, value, -effort)
+current_food_h <- results_high %>%
+  dplyr::filter(t == 1) %>%
+  pull(food_provided)
 
-# Table of BAU values
-rbe_h_rel_bau_npv <- rbe_h_rel_npv %>%
-  dplyr::filter(effort == 1) %>%
-  dplyr::select(variable, value_bau = value)
+rbe_h_food <- rbe_h %>%
+  dplyr::select(effort = tot_effort_multiplier, food_provided) %>%
+  dplyr::filter(effort <= 1) %>%
+  mutate(effort_red = 1-effort)
 
-# Join back and calculate relative values
-rbe_h_rel_out_npv <- rbe_h_rel_npv %>%
-  left_join(rbe_h_rel_bau_npv, by = c("variable")) %>%
-  mutate(percent_change = ((value - value_bau)/abs(value_bau))) %>%
-  mutate(panel = case_when(variable == "industry_utility" ~ "Private utility",
-                           grepl("society", variable) ~ "Public utility",
-                           variable %in% c("utility", "utility_credits") ~ "Total utility")) %>%
-  dplyr::filter(!is.na(panel)) %>%
-  mutate(credits = ifelse(grepl("credits", variable), "Yes", "No"))
+max_effort_food_pos_h <- rbe_h_food %>%
+  dplyr::filter(food_provided >= current_food_h) %>%
+  dplyr::filter(effort_red == max(effort_red)) %>%
+  pull(effort_red)
 
-# Plot
-percent_change_in_utility_high_npv <- RelativePlot(dat = rbe_h_rel_out_npv,
-                                               x_var = "effort", y_var = "percent_change", lty_var = "credits", 
-                                               color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
-                                               x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
-                                               subtitle = "High SCC", width_in = 10, height_in = 4.5,
-                                               save_path = file.path(fig_dir, "utility_as_a_function_of_effort_high_npv.png"))
+max_effort_food_10percent_h <- rbe_h_food %>%
+  dplyr::filter(food_provided >= current_food_h*0.9) %>%
+  dplyr::filter(effort_red == max(effort_red)) %>%
+  pull(effort_red)
 
+max_effort_food_20percent_h <- rbe_h_food %>%
+  dplyr::filter(food_provided >= current_food_h*0.8) %>%
+  dplyr::filter(effort_red == max(effort_red)) %>%
+  pull(effort_red)
 
+# Plot 
+percent_change_in_utility_high_food <- RelativePlot(dat = rbe_h_rel_out %>% dplyr::filter(effort <= 1),
+                                                   x_var = "effort_red", y_var = "percent_change", lty_var = "credits", 
+                                                   color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+                                                   x_lab = "Reduction in effort", color_values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"),
+                                                   y_lab = "Percent change in utility", lty_lab = "Carbon credits?",
+                                                   subtitle = "High Social Cost of Carbon", width_in = 10, height_in = 4.5,
+                                                   save_path = file.path(fig_dir, "utility_as_a_function_of_effort_high_food.png"),
+                                                   box_green_xmax = max_effort_food_pos_h, 
+                                                   box_yellow_xmax = max_effort_food_10percent_h, 
+                                                   box_orange_xmax = max_effort_food_20percent_h)
 
-
-
-
-
-
-
-
-
-
+percent_change_in_utility_high_food
 
 
-
-
+# ### ----------------------------------------------------------------------------
+# # Step 4: Utility as a function of effort (NPV, 10 year) ------------------------
+# ### ----------------------------------------------------------------------------
+# 
+# # Loop over effort multiplier
+# rbe_l_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2030, return = "npv", bau_sed_co2_emitted = sed_co2_l_bau, scc = scc_low)
+# rbe_h_npv <- map_df(effort_mult, RunModel, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2030, return = "npv", bau_sed_co2_emitted = sed_co2_h_bau, scc = scc_high)
+# 
+# ### Plots ----------------------------------------------------------------------
+# 
+# ### Utility tradeoff (society total vs. industry) ---
+# # Low estimate
+# x_lim_s_v_i_low_npv <- c(floor(min(rbe_l_npv$society_utility))/1e9, max(ceiling(max(rbe_l_npv$society_utility))/1e9, 0))
+# y_lim_s_v_i_low_npv <- c(min(floor(min(rbe_l_npv$industry_utility))/1e9, 0), ceiling(max(rbe_l_npv$industry_utility))/1e9)
+# color_lim_s_v_i_low <- c(floor(min(rbe_l_npv$utility))/1e9, ceiling(max(rbe_l_npv$utility))/1e9)
+# 
+# utility_tradeoff_plot_s_v_i_low_npv <- TradeoffPlot(dat = rbe_l_npv, var_conversion = 1e9,
+#                                                     x_var = "society_utility", x_lim = x_lim_s_v_i_low_npv,
+#                                                     x_lab = "Public utility (billion US$)",
+#                                                     y_var = "industry_utility", y_lim = y_lim_s_v_i_low_npv,
+#                                                     y_lab = "Private utility (billion US$)",
+#                                                     size_var = "tot_effort_multiplier", size_lim = c(0, 2),
+#                                                     size_lab = "Effort relative to BAU",
+#                                                     color_var = "utility", color_lim = color_lim_s_v_i_low,
+#                                                     color_lab = "Net utility (billion US$)",
+#                                                     subtitle = "Low SCC (10 year NPV)", width_in = 6, height_in = 5, show_best = T,
+#                                                     save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_low_npv.png"))
+# 
+# utility_tradeoff_plot_s_v_i_low_npv
+# 
+# # High estimate
+# x_lim_s_v_i_high_npv <- c(floor(min(rbe_h_npv$society_utility))/1e9, max(ceiling(max(rbe_h_npv$society_utility))/1e9, 0))
+# y_lim_s_v_i_high_npv <- c(min(floor(min(rbe_h_npv$industry_utility))/1e9, 0), ceiling(max(rbe_h_npv$industry_utility))/1e9)
+# color_lim_s_v_i_high <- c(floor(min(rbe_h_npv$utility))/1e9, ceiling(max(rbe_h_npv$utility))/1e9)
+# 
+# utility_tradeoff_plot_s_v_i_high_npv <- TradeoffPlot(dat = rbe_h_npv, var_conversion = 1e9,
+#                                                  x_var = "society_utility", x_lim = x_lim_s_v_i_high_npv, 
+#                                                  x_lab = "Public utility (billion US$)",
+#                                                  y_var = "industry_utility", y_lim = y_lim_s_v_i_high_npv, 
+#                                                  y_lab = "Private utility (billion US$)", 
+#                                                  size_var = "tot_effort_multiplier", size_lim = c(0,2), 
+#                                                  size_lab = "Effort relative to BAU", 
+#                                                  color_var = "utility", color_lim = color_lim_s_v_i_high, 
+#                                                  color_lab = "Net utility (billion US$)",
+#                                                  subtitle = "High SCC (10 year NPV)", width_in = 6, height_in = 5, show_best = T,
+#                                                  save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_high_npv.png"))
+# 
+# utility_tradeoff_plot_s_v_i_high_npv
+# 
+# 
+# ### Utility tradeoff (society total vs. industry) --- WITH CREDITS
+# # Low estimate
+# x_lim_s_v_i_low_c_npv <- c(floor(min(rbe_l_npv$society_utility_credits))/1e9, max(ceiling(max(rbe_l_npv$society_utility_credits))/1e9, 0))
+# color_lim_s_v_i_low_c_npv <- c(floor(min(rbe_l_npv$utility_credits))/1e9, ceiling(max(rbe_l_npv$utility_credits))/1e9)
+# 
+# utility_tradeoff_plot_s_v_i_low_credits_npv <- TradeoffPlot(dat = rbe_l_npv, 
+#                                                         x_var = "society_utility_credits", x_lim = x_lim_s_v_i_low_c_npv, 
+#                                                         x_lab = "Public utility (billion US$)", 
+#                                                         y_var = "industry_utility", y_lim = y_lim_s_v_i_low_npv, 
+#                                                         y_lab = "Private utility (billion US$)", 
+#                                                         size_var = "tot_effort_multiplier", size_lim = c(0,2), size_lab = "Effort relative to BAU",
+#                                                         color_var = "utility_credits", color_lim = color_lim_s_v_i_low_c_npv, 
+#                                                         color_lab = "Net utility (billion US$)", 
+#                                                         subtitle = "Low SCC (10 year NPV), w/credits", 
+#                                                         width_in = 6, height_in = 5, show_best = T,
+#                                                         save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_low_npv_CREDITS.png"))
+# 
+# utility_tradeoff_plot_s_v_i_low_credits
+# 
+# # High estimate
+# x_lim_s_v_i_high_c_npv <- c(floor(min(rbe_h_npv$society_utility_credits))/1e9, max(ceiling(max(rbe_h_npv$society_utility_credits))/1e9, 0))
+# color_lim_s_v_i_high_c_npv <- c(floor(min(rbe_h_npv$utility_credits))/1e9, ceiling(max(rbe_h_npv$utility_credits))/1e9)
+# 
+# utility_tradeoff_plot_s_v_i_high_credits_npv <- TradeoffPlot(dat = rbe_h_npv, 
+#                                                          x_var = "society_utility_credits", x_lim = x_lim_s_v_i_high_c_npv, 
+#                                                          x_lab = "Benefit to society (billion US$)",
+#                                                          y_var = "industry_utility", y_lim = y_lim_s_v_i_high_npv, 
+#                                                          y_lab = "Industry benefit (billion US$)", 
+#                                                          size_var = "tot_effort_multiplier", size_lim = c(0,2), 
+#                                                          size_lab = "Effort relative to BAU", 
+#                                                          color_var = "utility_credits", color_lim = color_lim_s_v_i_high_c_npv, 
+#                                                          color_lab = "Net benefit (billion US$)",
+#                                                          subtitle = "High SCC (10 year NPV), w/credits", width_in = 6, height_in = 5, show_best = T,
+#                                                          save_path = file.path(fig_dir, "utility_tradeoff_plot_public_vs_private_high_npv_CREDITS.png"))
+# 
+# utility_tradeoff_plot_s_v_i_high_credits_npv
+# 
+# ### Utility as a function of effort ---
+# # Low SCC
+# # Wrangle data
+# rbe_l_rel_npv <- rbe_l_npv %>%
+#   dplyr::select(effort = tot_effort_multiplier, contains("utility")) %>%
+#   gather(variable, value, -effort)
+# 
+# # Table of BAU values
+# rbe_l_rel_bau_npv <- rbe_l_rel_npv %>%
+#   dplyr::filter(effort == 1) %>%
+#   dplyr::select(variable, value_bau = value)
+# 
+# # Join back and calculate relative values
+# rbe_l_rel_out_npv <- rbe_l_rel_npv %>%
+#   left_join(rbe_l_rel_bau_npv, by = c("variable")) %>%
+#   mutate(percent_change = ((value - value_bau)/abs(value_bau))) %>%
+#   mutate(panel = case_when(variable == "industry_utility" ~ "Private utility",
+#                            grepl("society", variable) ~ "Public utility",
+#                            variable %in% c("utility", "utility_credits") ~ "Total utility")) %>%
+#   dplyr::filter(!is.na(panel)) %>%
+#   mutate(credits = ifelse(grepl("credits", variable), "Yes", "No"))
+# 
+# # Plot
+# percent_change_in_utility_low_npv <- RelativePlot(dat = rbe_l_rel_out_npv,
+#                                               x_var = "effort", y_var = "percent_change", lty_var = "credits", 
+#                                               color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+#                                               x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
+#                                               subtitle = "Low SCC (10 year NPV)", width_in = 10, height_in = 4.5,
+#                                               save_path = file.path(fig_dir, "utility_as_a_function_of_effort_low_npv.png"))
+# 
+# # High SCC
+# # Wrangle data
+# rbe_h_rel_npv <- rbe_h_npv %>%
+#   dplyr::select(effort = tot_effort_multiplier, contains("utility")) %>%
+#   gather(variable, value, -effort)
+# 
+# # Table of BAU values
+# rbe_h_rel_bau_npv <- rbe_h_rel_npv %>%
+#   dplyr::filter(effort == 1) %>%
+#   dplyr::select(variable, value_bau = value)
+# 
+# # Join back and calculate relative values
+# rbe_h_rel_out_npv <- rbe_h_rel_npv %>%
+#   left_join(rbe_h_rel_bau_npv, by = c("variable")) %>%
+#   mutate(percent_change = ((value - value_bau)/abs(value_bau))) %>%
+#   mutate(panel = case_when(variable == "industry_utility" ~ "Private utility",
+#                            grepl("society", variable) ~ "Public utility",
+#                            variable %in% c("utility", "utility_credits") ~ "Total utility")) %>%
+#   dplyr::filter(!is.na(panel)) %>%
+#   mutate(credits = ifelse(grepl("credits", variable), "Yes", "No"))
+# 
+# # Plot
+# percent_change_in_utility_high_npv <- RelativePlot(dat = rbe_h_rel_out_npv,
+#                                                x_var = "effort", y_var = "percent_change", lty_var = "credits", 
+#                                                color_var = "panel", group_var = "variable", facet_var = "panel", n_col = 3,
+#                                                x_lab = "Effort relative to BAU", y_lab = "Percent change", lty_lab = "Credits?",
+#                                                subtitle = "High SCC", width_in = 10, height_in = 4.5,
+#                                                save_path = file.path(fig_dir, "utility_as_a_function_of_effort_high_npv.png"))
+# 
 ### ----------------------------------------------------------------------------
 
 # # Low estimate
