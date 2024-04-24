@@ -41,7 +41,7 @@ areas_to_exclude <- paste0(c(8361, # Azores
                              ), collapse = ",")
 
 sql_eez_index <- paste0("CREATE OR REPLACE TABLE
-  trawling_economics_europe.eez_index AS
+  trawling_economics_europe_paper.eez_index AS
 
   # Select EEZ info for EU countries + Norway + UK + Iceland
   # Joint areas are included if both countries are on the list

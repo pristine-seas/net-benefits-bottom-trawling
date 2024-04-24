@@ -1,0 +1,515 @@
+---
+title: "Vessel list (prelim) - AIS data"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Load script specific packages
+
+# Source helper script
+source(here::here("common.R"))
+
+# Reruen SQL
+rerun_sql <- T
+```
+
+# Identify vessels of interest from AIS
+
+For the EU, we don't have access to VMS data so we will rely entirely on AIS data identify our vessels of interest. Let's start by identifying all trawlers flagged to our European states of interest (EU Member States + Iceland + Norway + UK) from 2016-2021.
+
+*Note (4/24/24) - Limiting vessels of interest to only include those that appear on a relevant official vessel registry.*
+
+```{r}
+if(rerun_sql){
+  
+sql_registry <- "WITH
+
+  registries AS(
+    SELECT DISTINCT
+      year,
+      registry
+    FROM (
+      SELECT
+        ssvid,
+        year,
+        reg AS registry
+        FROM 
+          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101` wf CROSS JOIN
+          UNNEST(registry_info.registries_listed) as reg
+      )
+    WHERE year > 2015 AND year < 2022
+  )
+
+  #########################
+
+  SELECT * FROM registries"
+
+registries <- bq_project_query(bq_project, 
+                               query = sql_registry,
+                               use_legacy_sql = FALSE,
+                               allowLargeResults = TRUE) %>%
+  bq_table_download(n_max = Inf)
+
+sort(unique(registries$registry))
+}
+```
+
+```{r}
+# Identify those we want to keep
+#"ESP", "ESP2", "ESP3", "EU", "FRO", "ISL", "ISL2", "ISL3", "NOR", "NOR2"
+```
+
+## Method #1 - GFW Best Fishing List 
+
+This is the method we initially used to identify vessels of interest by removing transmissions from known bad mmsi numbers, things likely to be gear, only including vessels designated as "trawlers" or "dredges", and matching to GFW's best fishing list.  
+
+```{r}
+if(rerun_sql){
+  
+sql_trawlers <- "CREATE OR REPLACE TABLE
+trawling_economics_europe_paper.gfw_vessel_list_raw_v1 AS
+
+WITH
+
+  #########################
+  # List of known bad mmsi numbers
+  bad_mmsi AS (
+      SELECT
+        ssvid
+      FROM
+        `world-fishing-827.gfw_research.bad_mmsi`
+      CROSS JOIN
+      UNNEST(ssvid) AS ssvid
+  ),
+
+  #########################
+  # List of mmsi numbers matching the registries we want to keep by year
+  good_mmsi_by_registry AS(
+    SELECT DISTINCT
+      *
+    FROM (
+      SELECT
+        ssvid,
+        year,
+        reg AS registry
+        FROM 
+          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101` wf CROSS JOIN
+          UNNEST(registry_info.registries_listed) as reg
+      )
+    WHERE registry IN ('ESP', 'ESP2', 'ESP3', 'EU', 'FRO', 'ISL', 'ISL2', 'ISL3', 'NOR', 'NOR2')
+    AND year > 2015 AND year < 2022
+  ),
+
+  #########################
+  # List of mmsi numbers that might be gear and not vessels
+  possible_gear AS (
+      SELECT 
+        DISTINCT ssvid,
+      FROM 
+        `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101`  
+      WHERE  
+        on_fishing_list_best 
+        AND year > 2015 AND year < 2022
+        AND (REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, r'(.*)([\\s]+[0-9]+%)$')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, '[0-9].[0-9]V')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, r'[0-9]*\\ [0-9]V')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, '(.*)[@]+([0-9]+V[0-9]?)$')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'BOUY')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'BUOY')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NET MARK')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NETMARK')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, '^[0-9]*-[0-9]*$')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NET FISHING')
+        OR REGEXP_CONTAINS(ais_identity.shipname_mostcommon.value, 'NETFISHING'))
+  ),
+
+  #########################
+  # Preliminary List of trawlers
+  trawlers AS(
+      SELECT 
+        *
+      FROM (
+        SELECT
+          ssvid,
+          year,
+          registry_info.best_known_shipname AS shipname,
+          registry_info.best_known_imo AS imo,
+          registry_info.best_known_callsign AS callsign,
+          best.best_flag AS flag,
+          best.best_vessel_class AS vessel_class,
+          best.best_length_m AS length_m,
+          best.best_engine_power_kw AS engine_kw,
+          best.best_tonnage_gt AS tonnage_gt,
+          activity.active_hours AS active_hours,
+          activity.fishing_hours AS fishing_hours,
+          activity.avg_depth_fishing_m AS avg_fishing_depth,
+          eez.value as eez_value,
+          eez.hours as eez_hours,
+          eez.fishing_hours as eez_fishing_hours
+        FROM 
+          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101` wf CROSS JOIN
+          UNNEST(activity.eez) as eez
+        WHERE  
+          on_fishing_list_best
+          AND best.best_vessel_class IN ('trawlers', 'dredge_fishing')
+          AND year > 2015 AND year < 2022
+          AND CAST(ssvid AS int64) NOT IN (
+                  SELECT
+                    ssvid
+                  FROM
+                    bad_mmsi)
+          AND ssvid NOT IN (
+                  SELECT
+                    ssvid
+                  FROM
+                    possible_gear)
+          AND best.best_flag IN (
+                  SELECT
+                    iso3
+                  FROM
+                    `emlab-gcp.trawling_economics_europe_paper.eez_index`)
+          AND CAST(eez.value As int64) IN (
+                  SELECT
+                    eez_id
+                  FROM
+                    `emlab-gcp.trawling_economics_europe_paper.eez_index`)
+      )
+      
+  ),
+
+  # Now filter non GBR flagged trawlers to only those on the registries
+  trawlers_keep AS(
+      SELECT 
+        *
+      FROM
+        trawlers
+      WHERE
+        flag = 'GBR'
+        OR  
+        ssvid IN (
+          SELECT DISTINCT
+            ssvid
+          FROM
+            good_mmsi_by_registry)
+  )
+
+  #########################
+
+  SELECT * FROM trawlers_keep"
+
+trawlers_v1 <- bq_project_query(bq_project, 
+                             query = sql_trawlers,
+                             use_legacy_sql = FALSE,
+                             allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+# Save to project folder
+write_rds(trawlers_v1, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_by_eez_2016_2021_v1.rds"))
+
+}else{
+trawlers_v1 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_by_eez_2016_2021_v1.rds"))
+}
+```
+
+Next, we want to get distinct vessel-years as the above table includes a separate row for each EEZ area in which a vessel has fished in a given year. 
+
+```{r}
+if(rerun_sql){
+  
+vy_sql <- "CREATE OR REPLACE TABLE
+trawling_economics_europe_paper.gfw_vessel_year_list_raw_v1 AS 
+
+SELECT DISTINCT
+  ssvid,
+  year,
+  shipname,
+  imo,
+  callsign,
+  flag,
+  vessel_class,
+  length_m,
+  engine_kw,
+  tonnage_gt,
+  avg_fishing_depth
+FROM
+  `emlab-gcp.trawling_economics_europe_paper.gfw_vessel_list_raw_v1`"
+
+trawler_vessel_years_v1 <- bq_project_query(bq_project, 
+                             query = vy_sql,
+                             use_legacy_sql = FALSE,
+                             allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+# Save to project folder
+write_rds(trawler_vessel_years_v1, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2016_2021_v1.rds"))
+
+}else{
+trawler_vessel_years_v1 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2016_2021_v1.rds"))
+}
+```
+## Method #2 - Vessels Included in GFW's New Trawler Model
+
+In September 2023, GFW shared with us that they have been working on a new model to better predicts fishing effort for trawlers. We can generate a table of trawling events from this new data and limit our search to vessels fishing in our study area that have any bottom fishing activity recorded by this new model We're still going to require that those vessels be on GFW's list of best fishing vessels, but we won't filter by vessel type. 
+
+```{r}
+# First generate a table of bottom trawling events from this new model - exclude midwater and other events
+if(rerun_sql){
+sql_bt_events <- "CREATE OR REPLACE TABLE
+trawling_economics_europe_paper.gfw_bottom_trawl_events_2016_2021 AS
+
+WITH
+
+relevant_trawler_events AS (
+  SELECT  
+    *,
+    extract(YEAR from start_time) as start_year,
+    extract(YEAR from end_time) as end_year
+  FROM `world-fishing-827.prj_trawler_model.trawler_m2_events_v20230814_`
+  WHERE label = 'bottom_trawling'
+)
+SELECT
+*
+FROM relevant_trawler_events
+WHERE start_year > 2015 
+AND end_year < 2022"
+
+bq_project_query(bq_project,
+                 sql_bt_events,
+                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+}
+```
+```{r}
+if(rerun_sql){
+  
+sql_trawlers_v2 <- "CREATE OR REPLACE TABLE
+trawling_economics_europe_paper.gfw_vessel_list_raw_v2 AS
+
+WITH
+
+   #########################
+  # List of mmsi numbers included in trawling model where there was bottom trawling activity estimated between 2016-2021
+  
+  good_mmsi AS (
+      SELECT
+        CAST(id as int64) as ssvid
+      FROM
+        `trawling_economics_europe_paper.gfw_bottom_trawl_events_2016_2021`
+  ),
+
+  #########################
+  # List of mmsi numbers matching the registries we want to keep by year
+  good_mmsi_by_registry AS(
+    SELECT DISTINCT
+      *
+    FROM (
+      SELECT
+        ssvid,
+        year,
+        reg AS registry
+        FROM 
+          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101` wf CROSS JOIN
+          UNNEST(registry_info.registries_listed) as reg
+      )
+    WHERE registry IN ('ESP', 'ESP2', 'ESP3', 'EU', 'FRO', 'ISL', 'ISL2', 'ISL3', 'NOR', 'NOR2')
+    AND year > 2015 AND year < 2022
+  ),
+  
+  #########################
+  # Preliminary list of trawlers
+  trawlers AS(
+      SELECT 
+        *
+      FROM (
+        SELECT
+          ssvid,
+          year,
+          registry_info.best_known_shipname AS shipname,
+          registry_info.best_known_imo AS imo,
+          registry_info.best_known_callsign AS callsign,
+          best.best_flag AS flag,
+          best.best_vessel_class AS vessel_class,
+          best.best_length_m AS length_m,
+          best.best_engine_power_kw AS engine_kw,
+          best.best_tonnage_gt AS tonnage_gt,
+          activity.active_hours AS active_hours,
+          activity.fishing_hours AS fishing_hours,
+          activity.avg_depth_fishing_m AS avg_fishing_depth,
+          eez.value as eez_value,
+          eez.hours as eez_hours,
+          eez.fishing_hours as eez_fishing_hours
+        FROM 
+          `world-fishing-827.gfw_research.vi_ssvid_byyear_v20230101` wf CROSS JOIN
+          UNNEST(activity.eez) as eez
+        WHERE  
+          on_fishing_list_best
+          AND year > 2015 AND year < 2022
+          AND CAST(ssvid AS int64) IN (
+                  SELECT
+                    ssvid
+                  FROM
+                    good_mmsi)
+          AND best.best_flag IN (
+                  SELECT
+                    iso3
+                  FROM
+                    `emlab-gcp.trawling_economics_europe_paper.eez_index`)
+          AND CAST(eez.value As int64) IN (
+                  SELECT
+                    eez_id
+                  FROM
+                    `emlab-gcp.trawling_economics_europe_paper.eez_index`)
+      )
+      
+  ),
+
+  # Now filter non GBR flagged trawlers to only those on the registries
+  trawlers_keep AS(
+      SELECT 
+        *
+      FROM
+        trawlers
+      WHERE
+        flag = 'GBR'
+        OR  
+        ssvid IN (
+          SELECT DISTINCT
+            ssvid
+          FROM
+            good_mmsi_by_registry)
+  )
+
+  #########################
+
+  SELECT * FROM trawlers_keep"
+
+trawlers_v2 <- bq_project_query(bq_project, 
+                             query = sql_trawlers_v2,
+                             use_legacy_sql = FALSE,
+                             allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+# Save to project folder
+write_rds(trawlers_v2, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_by_eez_2016_2021_v2.rds"))
+
+}else{
+trawlers_v2 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_by_eez_2016_2021_v2.rds"))
+}
+```
+Let's again get distinct vessel-years as the above table includes a separate row for each EEZ area in which a vessel has fished in a given year. 
+
+```{r}
+if(rerun_sql){
+  
+vy_sql_v2 <- "CREATE OR REPLACE TABLE
+trawling_economics_europe_paper.gfw_vessel_year_list_raw_v2 AS 
+
+SELECT DISTINCT
+  ssvid,
+  year,
+  shipname,
+  imo,
+  callsign,
+  flag,
+  vessel_class,
+  length_m,
+  engine_kw,
+  tonnage_gt,
+  avg_fishing_depth
+FROM
+  `emlab-gcp.trawling_economics_europe_paper.gfw_vessel_list_raw_v2`"
+
+trawler_vessel_years_v2 <- bq_project_query(bq_project, 
+                             query = vy_sql_v2,
+                             use_legacy_sql = FALSE,
+                             allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+# Save to project folder
+write_rds(trawler_vessel_years_v2, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2016_2021_v2.rds"))
+
+}else{
+trawler_vessel_years_v2 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_2016_2021_v2.rds"))
+}
+```
+### Compare
+
+How do these two methods of identifying potential vessels of interest compare? 
+
+```{r}
+# Vessel-year-eez entries: 60,469
+nrow(trawlers_v1)
+```
+
+```{r}
+# Vessel-year-eez entries: 57,750
+nrow(trawlers_v2)
+```
+
+Let's summarize vessel-years by EEZ area from the two approaches to making a vessel list. They're not significantly different. 
+
+```{r}
+trawlers_v1 %>%
+  group_by(eez_value, year) %>%
+  summarize(v1_vessels = n_distinct(ssvid)) %>%
+  left_join(
+    trawlers_v2 %>%
+      group_by(eez_value, year) %>%
+      summarize(v2_vessels = n_distinct(ssvid)),
+    by = c("eez_value", "year")
+  )
+```
+
+```{r}
+trawlers_v1 %>%
+  group_by(eez_value) %>%
+  summarize(v1_vessels = n_distinct(ssvid)) %>%
+  left_join(
+    trawlers_v2 %>%
+      group_by(eez_value) %>%
+      summarize(v2_vessels = n_distinct(ssvid)),
+    by = c("eez_value")
+  ) %>%
+  ggplot()+
+  geom_point(aes(x = v1_vessels, y = v2_vessels))+
+  geom_abline(slope = 1)+
+  theme_basic_html()
+```
+
+
+And now let's look across all EEZ areas. How many vessel years?
+
+```{r}
+# vessel-years: 32,283
+nrow(trawler_vessel_years_v1)
+```
+
+```{r}
+# vessel-years: 30,369
+nrow(trawler_vessel_years_v2)
+```
+
+What about vessels? 
+
+```{r}
+# vessels: 6,417 
+length(unique(trawler_vessel_years_v1$ssvid))
+```
+
+```{r}
+# vessels: 5,930
+length(unique(trawler_vessel_years_v2$ssvid))
+```
+
+So we're looking at approximately 500 fewer vessels if we limit the sample to those for which the new trawling model predicts effort. Let's go ahead and move forward with this more conservative vessel list for the paper. 
+
