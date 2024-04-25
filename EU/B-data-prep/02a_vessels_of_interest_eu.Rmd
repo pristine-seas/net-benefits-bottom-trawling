@@ -1,5 +1,5 @@
 ---
-title: "Vessel list (prelim) - AIS data"
+title: "Vessels of interest - AIS data"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -21,7 +21,7 @@ editor_options:
 source(here::here("common.R"))
 
 # Reruen SQL
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Identify vessels of interest from AIS

@@ -1,5 +1,5 @@
 ---
-title: "Vessel list (final) - AIS data"
+title: "Vessel list (initial)"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -21,14 +21,14 @@ editor_options:
 source(here::here("common.R"))
 
 # Reruen SQL
-rerun_sql <- T
+rerun_sql <- F
 ```
-
-*Note (4/24/24) - Moving ahead with the preliminary vessel list that limits vessels to those included in the new trawling model.*
 
 # Refine gear types 
 
-In order to finalize our vessel list  next step is to again filter out mid-water trawlers by looking at characteristics of the vessels that have been matched to official registries from which we get more specificity about gear types. 
+In order to create an initial vessel list, the next step is to filter out mid-water trawlers by looking at characteristics of the vessels that have been matched to official registries from which we get more specificity about gear types. 
+
+*Note (4/24/24) - Moving ahead with vessels of interest being limited to vessels represented in the new GFW trawling model.*
 
 ```{r}
 if(rerun_sql){
@@ -358,6 +358,7 @@ nrow(initial_vessel_list)
 # vessels: 5,435
 length(unique(initial_vessel_list$ssvid))
 ```
+
 # Finalize vessel list 
 
 ```{r finalize-vessel-list}
@@ -433,3 +434,4 @@ write_csv(vessels_by_flag_and_gear, file.path(eu_project_dir, "figures", "02-dat
 
 vessels_by_flag_and_gear
 ```
+
