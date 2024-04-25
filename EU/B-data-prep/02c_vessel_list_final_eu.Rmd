@@ -29,7 +29,7 @@ library(vip)
 source(here::here("common.R"))
 
 # Rerun sql? 
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Extract initial vessel characteristics 

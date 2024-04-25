@@ -29,9 +29,6 @@ new_vessel_list <- F
 # Rerun other sql? 
 rerun_sql <- T
 
-# Figure directory
-fig_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "effort/")
-
 # Plot helpers
 # Bounding box. 
 sa_ll <- st_bbox(europe_eez_sf)
@@ -40,15 +37,15 @@ sa <- st_bbox(europe_eez_sf_moll)
 
 # Get AIS positions
 
-Generate a table of AIS positions for all vessel-years where vessels are moving and the position has an nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. This query is 10+ TB, takes about 6 minutes, and costs ~ $20 to run. **TRY NOT TO RERUN THIS UNLESS IT'S ABSOLUTELY NECESSARY.**   
+Generate a table of AIS positions for all vessel-years where vessels are moving and the position has an nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. This query is 10+ TB, takes about 6 minutes, and costs ~ $20 to run. **TRY NOT TO RERUN UNLESS ABSOLUTELY NECESSARY.** This includes all positions for those vessel-years, not just the ones that fall within our study area.   
 
-*Note - Last rerun on September 21, 2023 for vessel list of 6,680 vessels and 32,063 vessel-years between 2016-2021*
+*Note (4/24/24) - Last rerun on April 24 for vessel list of 5,435 vessels and 28,030 vessel-years between 2016-2021*
 
-```{r sql-ais-positions, eval=F}
+```{r eval=F}
 if(new_vessel_list){
   
 sql_ais_positions <- "CREATE OR REPLACE TABLE
-trawling_economics_europe.gfw_ais_positions_2016_2021 AS
+trawling_economics_europe_paper.gfw_ais_positions_2016_2021_original_v2 AS
 
 WITH 
 
@@ -60,7 +57,7 @@ WITH
       ssvid,
       year
     FROM 
-      `emlab-gcp.trawling_economics_europe.ais_complete_vessel_characteristics_by_year`
+      `emlab-gcp.trawling_economics_europe_paper.ais_complete_vessel_characteristics_by_year_v2`
   ),
 
   #########################
@@ -123,14 +120,13 @@ bq_project_query(bq_project,
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 }
 ```
-
-This next query is a new addition as of October 2023 and adds the output of GFW's new trawler model to the relevant positions so that we can instead use this to calculate effort. 
+This next query is a new addition as of October 2023 and adds the output of GFW's new trawler model to the relevant AIS positions so that we have another metric by which to calculate effort. This query takes about 10 minutes to run. 
 
 ```{r}
-if(rerun_sql & version == "v2"){
+if(rerun_sql){
   
 sql_trawl_positions <- 'CREATE OR REPLACE TABLE
-trawling_economics_europe.gfw_ais_positions_2016_2021_trawl AS
+trawling_economics_europe_paper.gfw_ais_positions_2016_2021_trawl_v2 AS
 
 WITH 
 
@@ -141,7 +137,7 @@ WITH
     SELECT 
       *
     FROM 
-      `trawling_economics_europe.gfw_ais_positions_2016_2021`
+      `trawling_economics_europe_paper.gfw_ais_positions_2016_2021_original_v2`
   ),
 
   #########################
@@ -177,18 +173,55 @@ bq_project_query(bq_project,
   
 }
 ```
-
-# Binned Effort
-
-Next, we want to summarize effort for each vessel-year by 0.01 x 0.01 degree bin and EEZ id. 
-
-*Note - this returns results for all EEZ areas (including high seas) fished by our vessels of interest*
+And finally, for ease later on, let's filter our table of positions so that we only include those within our study area. 
 
 ```{r}
 if(rerun_sql){
   
-sql_effort <- "CREATE OR REPLACE TABLE
-trawling_economics_europe.gfw_binned_effort_by_ssvid AS
+sql_trawl_study_positions <- 'CREATE OR REPLACE TABLE
+trawling_economics_europe_paper.gfw_ais_positions_2016_2021_trawl_study_area_v2 AS
+
+WITH 
+
+  #########################
+  # Positions in study area
+  positions AS (
+      SELECT
+        *
+      FROM  
+        `emlab-gcp.trawling_economics_europe_paper.gfw_ais_positions_2016_2021_trawl_v2`
+      LEFT JOIN 
+      UNNEST(regions.eez) AS eez_id
+      WHERE 
+        CAST(eez_id As int64) IN (
+          SELECT
+            eez_id
+          FROM
+            `emlab-gcp.trawling_economics_europe_paper.eez_index`)
+  )
+
+  #########################
+  
+  SELECT * FROM positions'
+
+bq_project_query(bq_project,
+                 sql_trawl_study_positions,
+                 use_legacy_sql = FALSE, allowLargeResults = TRUE)
+  
+}
+```
+
+# Binned Effort
+
+Next, we want to summarize effort for each vessel-year by 0.01 x 0.01 degree bin and EEZ id. This only pins effort from positions that fall within our study area. 
+
+We'll do this both using the original method of estimating fishing positions using trawler characteristics and GFW fishing scores and using the fishing events identified in the trawler model. 
+
+```{r}
+if(rerun_sql){
+  
+sql_effort_original <- "CREATE OR REPLACE TABLE
+trawling_economics_europe_paper.gfw_binned_effort_by_ssvid_v2 AS
 
 WITH 
 
@@ -203,7 +236,7 @@ WITH
       gear_width_m,
       engine_power_kw
     FROM 
-      `emlab-gcp.trawling_economics_europe.ais_complete_vessel_characteristics_by_year`
+      `emlab-gcp.trawling_economics_europe_paper.ais_complete_vessel_characteristics_by_year_v2`
   ),
 
   #########################
@@ -228,118 +261,17 @@ WITH
       THEN hours 
       WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
       THEN hours 
-      WHEN gear_group = 'HD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
-      THEN hours
       ELSE 0
       END 
-      AS fishing_hours
-    FROM  
-      `emlab-gcp.trawling_economics_europe.gfw_ais_positions_2016_2021`
-    LEFT JOIN 
-    UNNEST(regions.eez) AS eez_id
-    JOIN 
-      vessels
-    USING(ssvid, year)
-  ),
-
-  #########################
-  # Bin fishing hours at 
-  # 0.01 x 0.01 degrees 
-
-  fishing_hours_binned AS (
-    SELECT 
-      ssvid,
-      year,
-      eez_id,
-      lat_bin,
-      lon_bin,
-      gear_group,
-      gear_width_m,
-      engine_power_kw,
-      ROUND(sum(hours), 2) AS hours,
-      ROUND(SUM(fishing_hours), 2) AS fishing_hours,
-      ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fished_nm
-    FROM 
-      calc_fishing_hours
-    GROUP BY 1,2,3,4,5,6,7,8
-  ),
-
-  #########################
-  # Calculate effort and area swept 
-  
-  effort_binned AS (
-    SELECT 
-      ssvid,
-      year,
-      eez_id,
-      lat_bin,
-      lon_bin,
-      hours,
-      fishing_hours,
-      ROUND(fishing_hours * engine_power_kw, 2) AS fishing_effort_kwh,
-      distance_fished_nm,
-      ROUND(gear_width_m * distance_fished_nm * 1852, 2) AS swept_area_m2
-    FROM 
-      fishing_hours_binned
-  )
-  
-  #########################
-  
-  SELECT * FROM effort_binned"
-
-# Run query
-bq_project_query(bq_project,
-                 sql_effort)
-}
-```
-
-```{r}
-if(rerun_sql){
-  
-sql_effort_v2 <- "CREATE OR REPLACE TABLE
-trawling_economics_europe.gfw_binned_effort_by_ssvid_v2 AS
-
-WITH 
-
-  #########################
-  # Vessel characteristics
-  
-  vessels AS (
-    SELECT 
-      ssvid,
-      year,
-      gear_group,
-      gear_width_m,
-      engine_power_kw
-    FROM 
-      `emlab-gcp.trawling_economics_europe.ais_complete_vessel_characteristics_by_year`
-  ),
-
-  #########################
-  # Calculate fishing hours 
-
-  calc_fishing_hours AS (
-    SELECT 
-      ssvid,
-      year,
-      speed_knots,
-      engine_power_kw,
-      gear_group,
-      ROUND(gear_width_m, 2) AS gear_width_m,
-      SAFE_CAST(eez_id AS INT64) AS eez_id,
-      CAST(FLOOR(lat/0.01)*0.01 AS NUMERIC) + 0.005 AS lat_bin,
-      CAST(FLOOR(lon/0.01)*0.01 AS NUMERIC) + 0.005 AS lon_bin,
-      hours,
+      AS fishing_hours_old,
       CASE 
       WHEN trawling_score = 1
       THEN hours
       ELSE 0
       END 
-      AS fishing_hours
+      AS fishing_hours_trawl
     FROM  
-      `emlab-gcp.trawling_economics_europe.gfw_ais_positions_2016_2021_trawl`
-    LEFT JOIN 
-    UNNEST(regions.eez) AS eez_id
+      `trawling_economics_europe_paper.gfw_ais_positions_2016_2021_trawl_study_area_v2`
     JOIN 
       vessels
     USING(ssvid, year)
@@ -360,8 +292,10 @@ WITH
       gear_width_m,
       engine_power_kw,
       ROUND(sum(hours), 2) AS hours,
-      ROUND(SUM(fishing_hours), 2) AS fishing_hours,
-      ROUND(SUM(fishing_hours*speed_knots), 2) AS distance_fished_nm
+      ROUND(SUM(fishing_hours_old), 2) AS fishing_hours_old,
+      ROUND(SUM(fishing_hours_trawl), 2) AS fishing_hours_trawl,
+      ROUND(SUM(fishing_hours_old*speed_knots), 2) AS distance_fished_nm_old,
+      ROUND(SUM(fishing_hours_trawl*speed_knots), 2) AS distance_fished_nm_trawl
     FROM 
       calc_fishing_hours
     GROUP BY 1,2,3,4,5,6,7,8
@@ -378,10 +312,14 @@ WITH
       lat_bin,
       lon_bin,
       hours,
-      fishing_hours,
-      ROUND(fishing_hours * engine_power_kw, 2) AS fishing_effort_kwh,
-      distance_fished_nm,
-      ROUND(gear_width_m * distance_fished_nm * 1852, 2) AS swept_area_m2
+      fishing_hours_old,
+      ROUND(fishing_hours_old * engine_power_kw, 2) AS fishing_effort_kwh_old,
+      distance_fished_nm_old,
+      ROUND(gear_width_m * distance_fished_nm_old * 1852, 2) AS swept_area_m2_old,
+      fishing_hours_trawl,
+      ROUND(fishing_hours_trawl * engine_power_kw, 2) AS fishing_effort_kwh_trawl,
+      distance_fished_nm_trawl,
+      ROUND(gear_width_m * distance_fished_nm_trawl * 1852, 2) AS swept_area_m2_trawl
     FROM 
       fishing_hours_binned
   )
@@ -392,21 +330,18 @@ WITH
 
 # Run query
 bq_project_query(bq_project,
-                 sql_effort_v2)
+                 sql_effort_original)
 }
 ```
-
 # Fraction of total effort by EEZ area 
 
 Let's now summarize effort by EEZ area for each vessel-year.    
-
-*Note - EEZ areas (including high seas) fished by our vessels of interest that aren't included in our analysis will come back with the EEZ name as NA. We could add another step here to include all EEZ names if we wanted these for some reason though. Previously this step was important because we were apportioning total costs to EEZs based on the fraction of total fishing effort in each EEZ. But since we're no longer doing this, it may not matter.*
 
 ```{r}
 if(rerun_sql){
   
 sql_effort_eezs <- "CREATE OR REPLACE TABLE 
-  trawling_economics_europe.gfw_fraction_effort_by_eez AS
+  trawling_economics_europe_paper.gfw_eez_effort_by_ssvid_v2 AS
 
 WITH 
 
@@ -418,49 +353,22 @@ WITH
       ssvid,
       year,
       eez_id,
-      SUM(hours) AS eez_hours,
-      SUM(fishing_hours) AS eez_fishing_hours,
-      SUM(fishing_effort_kwh) AS eez_fishing_kwh
+      SUM(hours) AS hours,
+      SUM(fishing_hours_old) AS fishing_hours_old,
+      SUM(fishing_effort_kwh_old) AS fishing_kwh_old,
+      SUM(distance_fished_nm_old) AS distance_fished_nm_old,
+      SUM(swept_area_m2_old) AS swept_area_m2_old,
+      SUM(fishing_hours_trawl) AS fishing_hours_trawl,
+      SUM(fishing_effort_kwh_trawl) AS fishing_kwh_trawl,
+      SUM(distance_fished_nm_trawl) AS distance_fished_nm_trawl,
+      SUM(swept_area_m2_trawl) AS swept_area_m2_trawl
     FROM 
-      `emlab-gcp.trawling_economics_europe.gfw_binned_effort_by_ssvid`
+      `trawling_economics_europe_paper.gfw_binned_effort_by_ssvid_v2`
     GROUP BY 1,2,3
   ),
   
   #########################
-  # Total effort by ssvid and year
-  
-  total_effort AS (
-    SELECT 
-      ssvid,
-      year,
-      SUM(hours) AS total_hours,
-      SUM(fishing_hours) AS total_fishing_hours,
-      SUM(fishing_effort_kwh) AS total_fishing_kwh
-    FROM 
-      `emlab-gcp.trawling_economics_europe.gfw_binned_effort_by_ssvid`
-    GROUP BY 1,2
-  ),
-  
-  #########################
-  # Join total effort and EEZ effort
-  # Calculate fraction of effort in each EEZ
-  
-  frac_effort AS (
-    SELECT 
-      *,
-      eez_hours / total_hours AS frac_active_hours_eez,
-      eez_fishing_hours / total_fishing_hours AS frac_fishing_hours_eez,
-      eez_fishing_kwh / total_fishing_kwh AS frac_fishing_kwh_eez
-    FROM 
-      effort_by_eez
-    LEFT JOIN 
-      total_effort
-    USING(ssvid, year)
-    WHERE eez_fishing_hours > 0
-  ),
-  
-  #########################
-  # EEZs of interest (not including Russia for now)
+  # EEZs of interest
   
   eezs AS (
     SELECT 
@@ -470,7 +378,7 @@ WITH
       reporting_name AS eez_name,
       eez_type
     FROM 
-      `emlab-gcp.trawling_economics_europe.eez_index`
+      `emlab-gcp.trawling_economics_europe_paper.eez_index`
   ),
   
   #########################
@@ -485,17 +393,17 @@ WITH
       eez_territory,
       eez_name,
       eez_type,
-      eez_hours as eez_active_hours,
-      eez_fishing_hours,
-      eez_fishing_kwh,
-      total_hours as total_active_hours,
-      total_fishing_hours,
-      total_fishing_kwh,
-      frac_active_hours_eez,
-      frac_fishing_hours_eez,
-      frac_fishing_kwh_eez
+      hours as eez_active_hours,
+      fishing_hours_old,
+      fishing_kwh_old,
+      distance_fished_nm_old,
+      swept_area_m2_old,
+      fishing_hours_trawl,
+      fishing_kwh_trawl,
+      distance_fished_nm_trawl,
+      swept_area_m2_trawl
     FROM 
-      frac_effort
+      effort_by_eez
     LEFT JOIN eezs
     USING (eez_id)
   )
@@ -504,240 +412,82 @@ WITH
   
   SELECT * FROM eez_info"
 
-effort_by_eez_v1 <- bq_project_query(bq_project,
+effort_by_eez <- bq_project_query(bq_project,
                                   sql_effort_eezs,
                                   use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
     bq_table_download(n_max = Inf)
 
 # Save
-write_rds(effort_by_eez_v1, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021.rds"))
+write_rds(effort_by_eez, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
 
 }else{
   
-effort_by_eez_v1 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021.rds"))
+effort_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
 
 }
 ```
+## Diagnostics
+
+GFW is interested in the difference in fishing effort estimated by their new model as compared to the old nn score. Let's summarize by EEZ area for each year so we can compare. 
 
 ```{r}
-if(rerun_sql){
-  
-sql_effort_eezs_v2 <- "CREATE OR REPLACE TABLE 
-  trawling_economics_europe.gfw_fraction_effort_by_eez_v2 AS
-
-WITH 
-
-  #########################
-  # Aggregate effort by ssvid and EEZ
-  
-  effort_by_eez AS (
-    SELECT 
-      ssvid,
-      year,
-      eez_id,
-      SUM(hours) AS eez_hours,
-      SUM(fishing_hours) AS eez_fishing_hours,
-      SUM(fishing_effort_kwh) AS eez_fishing_kwh
-    FROM 
-      `emlab-gcp.trawling_economics_europe.gfw_binned_effort_by_ssvid_v2`
-    GROUP BY 1,2,3
-  ),
-  
-  #########################
-  # Total effort by ssvid and year
-  
-  total_effort AS (
-    SELECT 
-      ssvid,
-      year,
-      SUM(hours) AS total_hours,
-      SUM(fishing_hours) AS total_fishing_hours,
-      SUM(fishing_effort_kwh) AS total_fishing_kwh
-    FROM 
-      `emlab-gcp.trawling_economics_europe.gfw_binned_effort_by_ssvid_v2`
-    GROUP BY 1,2
-  ),
-  
-  #########################
-  # Join total effort and EEZ effort
-  # Calculate fraction of effort in each EEZ
-  
-  frac_effort AS (
-    SELECT 
-      *,
-      eez_hours / total_hours AS frac_active_hours_eez,
-      eez_fishing_hours / total_fishing_hours AS frac_fishing_hours_eez,
-      eez_fishing_kwh / total_fishing_kwh AS frac_fishing_kwh_eez
-    FROM 
-      effort_by_eez
-    LEFT JOIN 
-      total_effort
-    USING(ssvid, year)
-    WHERE eez_fishing_hours > 0
-  ),
-  
-  #########################
-  # EEZs of interest (not including Russia for now)
-  
-  eezs AS (
-    SELECT 
-      eez_id,
-      iso3 AS eez_iso3,
-      territory AS eez_territory,
-      reporting_name AS eez_name,
-      eez_type
-    FROM 
-      `emlab-gcp.trawling_economics_europe.eez_index`
-  ),
-  
-  #########################
-  # Add EEZ name  
-  
-  eez_info AS (
-    SELECT
-      ssvid,
-      year,
-      eez_id,
-      eez_iso3,
-      eez_territory,
-      eez_name,
-      eez_type,
-      eez_hours as eez_active_hours,
-      eez_fishing_hours,
-      eez_fishing_kwh,
-      total_hours as total_active_hours,
-      total_fishing_hours,
-      total_fishing_kwh,
-      frac_active_hours_eez,
-      frac_fishing_hours_eez,
-      frac_fishing_kwh_eez
-    FROM 
-      frac_effort
-    LEFT JOIN eezs
-    USING (eez_id)
-  )
-  
-  #########################
-  
-  SELECT * FROM eez_info"
-
-effort_by_eez_v2 <- bq_project_query(bq_project,
-                                  sql_effort_eezs_v2,
-                                  use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
-    bq_table_download(n_max = Inf)
-
-# Save
-write_rds(effort_by_eez_v2, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
-
-}else{
-  
-effort_by_eez_v2 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
-
-}
-```
-
-Let's summarize by EEZ area for each year so we can compare. 
-
-```{r}
-tot_effort_by_eez_v1 <- effort_by_eez_v1 %>%
-  dplyr::select(-contains("frac"), -contains("total")) %>%
-  group_by(year, eez_id) %>%
+tot_effort_by_eez_comp <- effort_by_eez %>%
+  group_by(year, eez_id, eez_name) %>%
   summarize_at(vars(contains("hours"), contains("kwh")), ~sum(., na.rm = T)) %>%
-  dplyr::filter(eez_id %in% eez_index$eez_id) # remove eez areas outside our analysis for this
+  ungroup() %>%
+  mutate(fishing_hours_diff = fishing_hours_old - fishing_hours_trawl,
+         fishing_kwh_diff = fishing_kwh_old - fishing_kwh_trawl)
 
-write_rds(tot_effort_by_eez_v1, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_by_year_2016_2021.rds"))
+write_rds(tot_effort_by_eez_comp, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_by_year_2016_2021_comparision.rds"))
 ```
 
 ```{r}
-tot_effort_by_eez_v2 <- effort_by_eez_v2 %>%
-  dplyr::select(-contains("frac"), -contains("total")) %>%
-  group_by(year, eez_id) %>%
-  summarize_at(vars(contains("hours"), contains("kwh")), ~sum(., na.rm = T)) %>%
-  dplyr::filter(eez_id %in% eez_index$eez_id) # remove eez areas outside our analysis for this
-
-write_rds(tot_effort_by_eez_v2, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_by_year_2016_2021_v2.rds"))
-```
-
-```{r}
-# Calculate change in effort for each EEZ between the initial GFW model and the new trawler model
-effort_change_by_eez <- tot_effort_by_eez_v1 %>%
-  rename_at(vars(contains("active"), contains("fishing")), ~paste0(., "_v1")) %>%
-  left_join(tot_effort_by_eez_v2 %>% rename_at(vars(contains("active"), contains("fishing")), ~paste0(., "_v2")), by = c("year", "eez_id")) %>%
-  mutate_at(vars(contains("active"), contains("fishing")), ~ifelse(is.na(.), 0, .)) %>%
-  mutate(active_hours_diff = eez_active_hours_v1 - eez_active_hours_v2,
-         fishing_hours_diff = eez_fishing_hours_v1 - eez_fishing_hours_v2,
-         fishing_kwh_diff = eez_fishing_kwh_v1 - eez_fishing_kwh_v2) %>%
-  dplyr::select(year, eez_id, contains("diff"))
-
 # Make map for 2021
-effort_change_plot_2021 <- effort_change_by_eez %>%
-  dplyr::filter(year == 2021) %>%
+effort_change_plot <- tot_effort_by_eez_comp %>%
   left_join(europe_eez_sf_moll, by = c("eez_id" = "mrgid")) %>%
   ggplot()+
   geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
   geom_sf(aes(geometry = geom, group = eez_id, fill = fishing_hours_diff/1e3), color = "black", size = 0.1)+
   map_layer_moll+
-  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  #coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
   theme_basic_map()+
   scale_fill_gradientn(colours = c("red", "white", "blue"), values = c(0, 0.5, 1)) + 
-  labs(fill = "Change in fishing effort (thousand hours)")
+  labs(fill = "Change in fishing effort (thousand hours)")+
+  facet_wrap(~year, nrow = 2)
 
-save_plots(plot_name = effort_change_plot_2021, 
-          file_name = paste0(fig_dir, "fishing_hours_change_by_eez_map_2021.png"),
+save_plots(plot_name = effort_change_plot, 
+          file_name = paste0(fig_dir, "gfw_fishing_hours_diff_by_eez_map_2016_2021.png"),
            width_in = 6,
            height_in = 6)
 
-effort_change_plot_2021
+effort_change_plot
 ```
 
-Let's also look at the change in fishing kWh. 
+<!-- Let's also look at the change in fishing kWh.  -->
 
-```{r}
-# Make map for 2021
-effort_change_plot_kwh_2021 <- effort_change_by_eez %>%
-  dplyr::filter(year == 2021) %>%
-  left_join(europe_eez_sf_moll, by = c("eez_id" = "mrgid")) %>%
-  ggplot()+
-  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
-  geom_sf(aes(geometry = geom, group = eez_id, fill = fishing_kwh_diff/1e6), color = "black", size = 0.1)+
-  map_layer_moll+
-  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
-  theme_basic_map()+
-  scale_fill_gradientn(colours = c("red", "white", "blue"), values = c(0, 0.5, 1)) + 
-  labs(fill = "Change in fishing effort (million kWh)")
+<!-- ```{r} -->
+<!-- # Make map for 2021 -->
+<!-- effort_change_plot_kwh_2021 <- effort_change_by_eez %>% -->
+<!--   dplyr::filter(year == 2021) %>% -->
+<!--   left_join(europe_eez_sf_moll, by = c("eez_id" = "mrgid")) %>% -->
+<!--   ggplot()+ -->
+<!--   geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+ -->
+<!--   geom_sf(aes(geometry = geom, group = eez_id, fill = fishing_kwh_diff/1e6), color = "black", size = 0.1)+ -->
+<!--   map_layer_moll+ -->
+<!--   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+ -->
+<!--   theme_basic_map()+ -->
+<!--   scale_fill_gradientn(colours = c("red", "white", "blue"), values = c(0, 0.5, 1)) +  -->
+<!--   labs(fill = "Change in fishing effort (million kWh)") -->
 
-save_plots(plot_name = effort_change_plot_kwh_2021, 
-          file_name = paste0(fig_dir, "fishing_kwh_change_by_eez_map_2021.png"),
-           width_in = 6,
-           height_in = 6)
+<!-- save_plots(plot_name = effort_change_plot_kwh_2021,  -->
+<!--           file_name = paste0(fig_dir, "fishing_kwh_change_by_eez_map_2021.png"), -->
+<!--            width_in = 6, -->
+<!--            height_in = 6) -->
 
-effort_change_plot_kwh_2021
-```
-
-Let's also make a plot comparing the total changes by year across all EEZs in our study area.
-
-```{r}
-effort_change_by_year <- tot_effort_by_eez_v1 %>%
-  rename_at(vars(contains("active"), contains("fishing")), ~paste0(., "_v1")) %>%
-  left_join(tot_effort_by_eez_v2 %>% rename_at(vars(contains("active"), contains("fishing")), ~paste0(., "_v2")), by = c("year", "eez_id")) %>%
-  group_by(year) %>%
-  summarize_all(~sum(., na.rm = T)) %>%
-  mutate_at(vars(contains("active"), contains("fishing")), ~ifelse(is.na(.), 0, .)) %>%
-  mutate(active_hours_diff = eez_active_hours_v1 - eez_active_hours_v2,
-         fishing_hours_diff = eez_fishing_hours_v1 - eez_fishing_hours_v2,
-         fishing_kwh_diff = eez_fishing_kwh_v1 - eez_fishing_kwh_v2) %>%
-  dplyr::select(year, contains("diff"))
-
-effort_change_plot_by_year <- effort_change_by_year %>%
-  ggplot()+
-  geom_bar(aes(x = year, y = fishing_kwh_diff), stat = "identity")
-
-effort_change_plot_by_year
-```
+<!-- effort_change_plot_kwh_2021 -->
+<!-- ``` -->
 
 # Calculate vessel totals (including days at sea and fishing days) 
-
-*Note (Sept 2023) - This calculation is restricted to time spent in our EEZ areas of interest. Previously it included all time spent fishing.* 
 
 For a couple of our model components, we need to calculate days spent at sea and fishing days. A fishing day is any day where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.     
 
@@ -745,7 +495,7 @@ For a couple of our model components, we need to calculate days spent at sea and
 if(rerun_sql){
 
 sql_fishing_days <- "CREATE OR REPLACE TABLE 
-trawling_economics_europe.gfw_total_effort_ssvid_by_year AS
+trawling_economics_europe_paper.gfw_total_effort_ssvid_by_year_v2 AS
 
 WITH 
 
@@ -756,16 +506,14 @@ WITH
     SELECT 
       ssvid,
       year,
-      ROUND(SUM(fishing_effort_kwh), 2) AS total_fishing_kwh,
-      ROUND(SUM(distance_fished_nm), 2) AS total_distance_fished_nm,
-      ROUND(SUM(swept_area_m2), 2) AS total_swept_area_m2
+      ROUND(SUM(fishing_effort_kwh_old), 2) AS total_fishing_kwh_old,
+      ROUND(SUM(distance_fished_nm_old), 2) AS total_distance_fished_nm_old,
+      ROUND(SUM(swept_area_m2_old), 2) AS total_swept_area_m2_old,
+      ROUND(SUM(fishing_effort_kwh_trawl), 2) AS total_fishing_kwh_trawl,
+      ROUND(SUM(distance_fished_nm_trawl), 2) AS total_distance_fished_nm_trawl,
+      ROUND(SUM(swept_area_m2_trawl), 2) AS total_swept_area_m2_trawl
     FROM 
-      `emlab-gcp.trawling_economics_europe.gfw_binned_effort_by_ssvid`
-    WHERE eez_id IN (
-        SELECT 
-           eez_id 
-        FROM
-           `emlab-gcp.trawling_economics_europe.eez_index`) 
+      `emlab-gcp.trawling_economics_europe_paper.gfw_binned_effort_by_ssvid_v2`
     GROUP BY 1,2
   ),
 
@@ -779,7 +527,7 @@ WITH
       gear_group,
       flag
     FROM 
-      `emlab-gcp.trawling_economics_europe.ais_complete_vessel_characteristics_by_year`
+      `emlab-gcp.trawling_economics_europe_paper.ais_complete_vessel_characteristics_by_year_v2`
   ),
   
   #########################
@@ -797,14 +545,7 @@ WITH
       speed_knots,
       elevation_m
     FROM
-      `emlab-gcp.trawling_economics_europe.gfw_ais_positions_2016_2021`
-    LEFT JOIN 
-    UNNEST(regions.eez) AS eez_id
-    WHERE SAFE_CAST(eez_id AS INT64) IN (
-        SELECT 
-           eez_id 
-        FROM
-           `emlab-gcp.trawling_economics_europe.eez_index`)
+      `trawling_economics_europe_paper.gfw_ais_positions_2016_2021_trawl_study_area_v2`
   ),
   
   #########################
@@ -901,164 +642,6 @@ write_rds(total_effort_v1, file.path(eu_project_dir, "data", "02-processed", "ef
 }else{
   
 total_effort_v1 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year.rds"))
-  
-}
-```
-
-```{r}
-if(rerun_sql){
-
-sql_fishing_days_v2 <- "CREATE OR REPLACE TABLE 
-trawling_economics_europe.gfw_total_effort_ssvid_by_year_v2 AS
-
-WITH 
-
-  #########################
-  # Aggregate effort by ssvid and year
-  
-  effort_totals AS (
-    SELECT 
-      ssvid,
-      year,
-      ROUND(SUM(fishing_effort_kwh), 2) AS total_fishing_kwh,
-      ROUND(SUM(distance_fished_nm), 2) AS total_distance_fished_nm,
-      ROUND(SUM(swept_area_m2), 2) AS total_swept_area_m2
-    FROM 
-      `emlab-gcp.trawling_economics_europe.gfw_binned_effort_by_ssvid_v2`
-    WHERE eez_id IN (
-        SELECT 
-           eez_id 
-        FROM
-           `emlab-gcp.trawling_economics_europe.eez_index`) 
-    GROUP BY 1,2
-  ),
-
-  #########################
-  # Select all vessels 2016-2021
-  
-  vessels AS (
-    SELECT 
-      ssvid,
-      year,
-      gear_group,
-      flag
-    FROM 
-      `emlab-gcp.trawling_economics_europe.ais_complete_vessel_characteristics_by_year`
-  ),
-  
-  #########################
-  # Get positions for 2016-2021
-  
-  ais_positions AS ( 
-    SELECT 
-      ssvid,
-      EXTRACT(date FROM timestamp) AS date,
-      EXTRACT(year FROM timestamp) AS year,
-      lat,
-      lon,
-      hours,
-      trawling_score,
-      speed_knots,
-      elevation_m
-    FROM
-      `emlab-gcp.trawling_economics_europe.gfw_ais_positions_2016_2021_trawl`
-    LEFT JOIN 
-    UNNEST(regions.eez) AS eez_id
-    WHERE SAFE_CAST(eez_id AS INT64) IN (
-        SELECT 
-           eez_id 
-        FROM
-           `emlab-gcp.trawling_economics_europe.eez_index`)
-  ),
-  
-  #########################
-  # Calculate fishing hours per vessel per day 
-  
-  fishing_hours_by_day AS (
-    SELECT 
-      ssvid,
-      year,
-      flag,
-      gear_group,
-      date,
-      ROUND(SUM(hours), 2) AS hours,
-      ROUND(SUM(fishing_hours), 2) AS fishing_hours
-    FROM (
-      SELECT 
-        ssvid,
-        year,
-        flag,
-        gear_group,
-        date,
-        lat,
-        lon,
-        hours,
-        CASE 
-        WHEN trawling_score = 1
-        THEN hours 
-        ELSE 0
-        END 
-        AS fishing_hours
-      FROM  
-        ais_positions
-      JOIN 
-        vessels
-      USING(ssvid, year)
-     )
-    GROUP BY 1,2,3,4,5
-  ),
-  
-  #########################
-  # Calculate fishing days per vessel per year
-  
-  fishing_days_by_vessel AS (
-    SELECT 
-      ssvid,
-      flag,
-      gear_group,
-      year,
-      COUNT(DISTINCT date) AS total_active_days,
-      SUM(hours) AS total_active_hours,
-      SUM(SAFE_CAST(fishing_days as INT64)) AS total_fishing_days,
-      SUM(fishing_hours) AS total_fishing_hours
-    FROM (
-      SELECT
-        ssvid,
-        year,
-        flag,
-        gear_group,
-        date,
-        hours,
-        fishing_hours,
-        CASE 
-        WHEN fishing_hours >= 1 THEN 1
-        ELSE 0
-        END
-        AS fishing_days
-      FROM
-        fishing_hours_by_day
-    )
-    GROUP BY 1,2,3,4
-  )
-  
-  #########################
-  
-  SELECT 
-    *
-  FROM 
-    fishing_days_by_vessel
-  LEFT JOIN effort_totals USING (ssvid, year)"
-
-# Run query and download
-total_effort_v2 <- bq_project_query(bq_project,
-                 sql_fishing_days_v2) %>%
-  bq_table_download(n_max = Inf) # 31,406 vessel-years
-
-write_rds(total_effort_v2, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year_v2.rds"))
-
-}else{
-  
-total_effort_v2 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year_v2.rds"))
   
 }
 ```
