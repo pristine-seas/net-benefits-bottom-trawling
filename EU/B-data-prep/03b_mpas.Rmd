@@ -16,239 +16,312 @@ editor_options:
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific package
+library(terra)
 library(patchwork)
 
 # Soruce helper script
 source(here::here("common.R"))
 
+# New study area or list of protected areas to consider?
+new_pas <- F
+
+# Reclassify trawling scores? 
+reclassify_pas <- F
+
 # Rematch protected areas to EEZs? 
-rematch_eez <- F
+rematch_eezs <- F
+
+# Redivide national/multinational
+redivide_pas <- F
+
+# Reaggregate protected areas by 
+retidy_boundaries <- F
 
 # Rerun sql? 
 rerun_sql <- T
 ```
 
 ```{r}
-# Load EEZ index file and add spatial data back in
+# Load EEZ index file, add spatial info back in and simplify. 
 eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_index.Rds")) %>%
   left_join(eez_sf %>% dplyr::select(eez_id = mrgid, eez_area_km, geom), by = "eez_id") %>%
-  st_as_sf()
+  st_as_sf() %>%
+  rmapshaper::ms_simplify(keep_shapes = T)
+
+# Convert eez file into a SpatVect, but keep individual EEZ areas
+eez_vect <- vect(eez_index)
+
+# Combine all of our EEZ areas into a single study area vector
+study_area_vect <- vect(eez_index %>%
+  st_union() %>%
+  st_make_valid())
 ```
 
 # European MPAs
 
 We're interested in looking at how much of our observed trawling effort is taking place within MPAs of different protection levels. Let's start by reading in some spatial files of these MPAs and looking at the percentage of each EEZ that is protected. 
 
-For this analysis, we're going to use the database constructed by Protected Seas as they've put a lot of effort into identifying and classifying fishing regulations that pertain to different MPAs which is relevant here. 
+For this analysis, we're going to use the database constructed by Protected Seas as they've spent a lot of time identifying and classifying fishing regulations that pertain to different MPAs, which is relevant here. This database also classifies fishing restrictions by EEZ and other areas, which isn't what we want. We'll start by only keeping areas from this database with a WDPA id in order to limit this analysis to MPAs. 
 
 ```{r}
 # Load metadata
-protected_areas_meta <- read_csv(file.path(ps_data_dir, "Protected-seas", "Pristine Seas - Juan Mayorga", "ProtectedSeas_NavigatorData_Attributes_04112024.csv"))
+pas_meta <- read_csv(file.path(ps_data_dir, "Protected-seas", "Pristine Seas - Juan Mayorga", "ProtectedSeas_NavigatorData_Attributes_04112024.csv"))
 
-if(rematch_eez){
-# Load protected area database
-protected_areas_raw <- st_read(file.path(ps_data_dir, "Protected-seas", "Pristine Seas - Juan Mayorga", "ProtectedSeas_NavigatorData_04112024_shp")) %>%
-  janitor::clean_names()
-}
-```
-Let's start by filtering to only look at actual MPAs as defined by X and Y. This database also classifies fishing restrictions by EEZ and other area, which isn't what we want. We'll start by only keeping areas with a WDPA id. 
+# This section only takes ~10-15 minutes to rerun, but loads quite a bit of data into memory because the raw ProtectedSeas data is quite large. If we don't have a new study area or list of protected areas, we can skip rerunning this step. 
+if(new_pas){
+  
+  # Load protected area database and filter to only include those with a WDPA ID
+  pas_raw <- st_read(file.path(ps_data_dir, "Protected-seas", "Pristine Seas - Juan Mayorga", "ProtectedSeas_NavigatorData_04112024_shp")) %>%
+    janitor::clean_names() %>%
+    left_join(pas_meta, by = c("site_id", "site_name")) %>%
+    dplyr::filter(!is.na(wdpa_id))
 
-```{r}
-if(rematch_eez){
-# Extract those in the WDPA
-protected_areas <- protected_areas_raw %>%
-  left_join(protected_areas_meta, by = c("site_id", "site_name")) %>%
-  dplyr::filter(!is.na(wdpa_id)) %>%
-  mutate(iso3 = countrycode(country, "country.name", "iso3c"))
+  # Convert to SpatVector collection
+  pas_raw_vect <- vect(pas_raw) %>% makeValid()
 
-# And now get those cooresponding to countries in our study area. This does include a number of overseas territories... 
-protected_areas_keep <- protected_areas %>%
-  dplyr::filter(iso3 %in% eez_index$iso3) %>%
-  st_make_valid() # Fix invalid geometries
-}
-```
+  # Clip the database of protected areas to the boundaries of our study area
+  pas_study_area <- terra::crop(pas_raw_vect, study_area_vect)
 
-Let's now overlay our EEZ ids of our study area on the protected areas so we know which EEZ(s) each protected area corresponds to.  
-
-```{r}
-if(rematch_eez){
-# Keep only a few attributes for the matching
-protected_area_match <- protected_areas_keep %>%
-  dplyr::select(site_id, site_name, designation)
-
-eez_match <- eez_index %>%
-  dplyr::select(eez_id, reporting_name)
-
-# Takes ~ 20 minutes
-protected_areas_by_eez <- st_intersection(protected_area_match, eez_match)
-
-# Save
-write_rds(protected_areas_by_eez, file.path(eu_project_dir, "data", "02-processed", "effort", "protected_areas_by_eez.rds"))
+  # Plot to check - Looks good. 
+  #plot(pas_study_area)
+  
+  # Save 
+  writeVector(pas_study_area, file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_study_area.gpkg"), overwrite = T)
 
 }else{
-  protected_areas_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "protected_areas_by_eez.rds"))
+  
+  # Load
+  pas_study_area <- vect(file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_study_area.gpkg"))
+    
 }
 ```
 
 ## Protection against bottom trawling
 
-For our purposes, we're interested in identifying the protected areas that prohibit bottom trawling, versus those that don't. Let's start by using the designations created by Protected Seas specifically for this purpose. They appear to use the following scale for this: 
+For our purposes, we're interested in identifying the protected areas that prohibit bottom trawling, versus those that don't. Let's start by looking at the designations created by Protected Seas specifically for this purpose. They appear to use the following scale for this:
 - 0: Allowed
 - 1: Prohibited
 - 2: Restricted
 - 3: N/A
 
-We're going to do some reclassification - We're going to combine areas where trawling is either allowed or we don't know and call these "Allowed/Unspecified". 
+We're going to do some reclassification - We're going to combine areas where trawling is either allowed or we don't know and call these "Allowed/Unspecified". We also have 12 protected areas for which this score is missing, and we're going to classify those as "Allowed/Unspecified" as well.
 
-*Note (4/24/24) - Need to decide how best to handle multinational protected areas in terms of the EEZ level analysis.*
-<!-- First, let's extract the protected areas that span multiple EEZ areas... We'll need to deal with these separately.  -->
-
-<!-- ```{r} -->
-<!-- # 179 entries -->
-<!-- multi_eez_pas <- protected_areas_by_eez %>% -->
-<!--   group_by(site_id) %>% -->
-<!--   mutate(n_eez = n_distinct(eez_id)) %>% -->
-<!--   ungroup() %>% -->
-<!--   dplyr::filter(n_eez > 1) -->
-
-<!-- # 86 protected areas -->
-<!-- length(unique(multi_eez_pas$site_id)) -->
-<!-- ``` -->
-
-Let's start with the MPAs that fall entirely within a single EEZ area. 
+For the purposes in this analysis, we're not going to keep details for individual protected areas. We'll overlay EEZ boundaries later on to calculate the proportion of each EEZ that's protected, but we're currently not trying to do this for individual protected areas. 
 
 ```{r}
-# 6146 entries
-single_eez_pas <- protected_areas_by_eez %>%
+if(reclassify_pas){
+  
+  # Reclassify
+  pas_study_area$bottom_trawl[which(pas_study_area$bottom_trawl == 0|is.na(pas_study_area$bottom_trawl))] <- 3
+  pas_reclassified <- pas_study_area
+
+  # And save
+  writeVector(pas_reclassified, file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_study_area_reclassified.gpkg"), overwrite = T)
+
+}else{
+  
+  pas_reclassified <- vect(file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_study_area_reclassified.gpkg"))
+  
+}
+```
+## Match to EEZs
+
+We want to know how much of each EEZ area is protected, so we need to match our reclassified protected areas to the EEZs in our study area. 
+
+```{r}
+if(rematch_eezs){
+  
+  # Intersect EEZ boundaries with protected areas of interest
+  pas_by_eez <- terra::intersect(pas_reclassified, eez_vect)
+  
+  # Convert to sf
+  pas_by_eez_sf <- st_as_sf(pas_by_eez) %>%
+    st_make_valid()
+  
+  # Save
+  write_rds(pas_by_eez_sf, file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_by_eez.rds"))
+  
+}else{
+  pas_by_eez_sf <- read_rds(file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_by_eez.rds")) %>%
+    st_make_valid()
+}
+```
+
+## National vs. Multinational MPAs
+
+We have some protected areas in our database that span multiple EEZ areas. We'll need to split these in order to properly calculate total protected area by EEZ without double counting area. 
+
+### Multinational
+
+First, let's extract the protected areas that span multiple EEZ areas... We'll need to deal with these separately.
+
+```{r}
+if(redivide_pas){
+# 176 entries
+pas_multinational <- pas_by_eez_sf %>%
+  group_by(site_id) %>%
+  mutate(n_eez = n_distinct(eez_id)) %>%
+  ungroup() %>%
+  dplyr::filter(n_eez > 1) %>%
+  mutate(is_valid = st_is_valid(geometry)) %>% 
+  dplyr::filter(is_valid) # We lost 3 here that weren't valid
+
+# 86 protected areas
+length(unique(pas_multinational$site_id))
+
+# Combine by EEZ - 45
+pas_multinational_combined <- pas_multinational %>%
+  group_by(eez_id, bottom_trawl) %>%
+  summarize(geometry = st_union(geometry)) %>%
+  ungroup() %>%
+  st_make_valid()
+
+# How many EEZs are we dealing with? 
+eezs_with_multinational_pas <- unique(pas_multinational_combined$eez_id)
+
+# Create a blank holder for our cropped multinational EEZs
+pas_multinational_cropped <- NULL
+
+# And then intersect again with EEZ files and only 
+for(i in 1:length(eezs_with_multinational_pas)){
+  
+  pas <- pas_multinational_combined %>% dplyr::filter(eez_id == eezs_with_multinational_pas[i])
+  eez <- eez_sf %>% dplyr::filter(mrgid == eezs_with_multinational_pas[i])
+  
+  f <- st_crop(pas, eez) %>% st_make_valid()
+  
+  pas_multinational_cropped <- pas_multinational_cropped %>%
+    bind_rows(f)
+  
+}
+# Ended up with 43 so we lost 3
+pas_multinational_out <- pas_multinational_cropped
+}
+```
+
+## National
+
+MPAs that fall entirely within a single EEZ area.
+
+```{r}
+if(redivide_pas){
+# 5940 entries
+pas_national <- pas_by_eez_sf %>%
   group_by(site_id) %>%
   mutate(n_eez = n_distinct(eez_id)) %>%
   ungroup() %>%
   dplyr::filter(n_eez == 1) %>%
-  left_join(protected_areas_meta, by = c("site_id", "site_name", "designation")) 
+  mutate(is_valid = st_is_valid(geometry)) %>% 
+  dplyr::filter(is_valid)
 
-# Look at those missing a bottom trawl score - 12
-nas <- single_eez_pas %>%
-  dplyr::filter(is.na(bottom_trawl))
+# 5940 protected areas
+length(unique(pas_national$site_id))
 
-# 6146 protected areas
-length(unique(single_eez_pas$site_id))
-```
-
-```{r}
-# Undoubtedly we have overlapping areas with different designations/regulations/etc. We're really just interested in the total area protected from bottom trawling so let's combine areas based on that.  
-single_eez_pas_unioned <- single_eez_pas %>%
-  mutate(bottom_trawl = ifelse(is.na(bottom_trawl) | bottom_trawl == 0, 3, bottom_trawl)) %>%
+# Combine by EEZ
+pas_national_combined <- pas_national %>%
   group_by(eez_id, bottom_trawl) %>%
-  summarize(n_areas = n_distinct(site_id),
-            geometry = st_union(geometry)) %>%
+  summarize(geometry = st_union(geometry)) %>%
   ungroup() %>%
-  st_make_valid() %>%
-  mutate(tot_area_new_km2 = st_area(geometry)/1e6)
+  st_make_valid()
+}
 ```
 
-And combine. 
-
 ```{r}
-#Combine multinational and single EEZ MPAs
-pas_unioned_all <- single_eez_pas_unioned %>%
-  #bind_rows(multi_eez_pas_unioned) %>%
-  dplyr::select(eez_id, bottom_trawl, tot_area_new_km2, geometry)
-```
-
-It's also likely that our protected areas of different classifications overlap spatially. We want to keep the area corresponding to the most protective (prohibited), followed by the next most protective (restricted), etc. 
-
-```{r}
-# And make another version where we combine 1 and 2
-pas_unioned_protect <- single_eez_pas_unioned %>%
-  dplyr::filter(bottom_trawl %in% c(1,2)) %>%
-  mutate(bottom_trawl = 1.5) %>%
+if(redivide_pas){
+# And combine - we have 69 eez_id/trawl score pairings
+pas_merged_by_eez <- pas_national_combined %>%
+  bind_rows(pas_multinational_out) %>%
   group_by(eez_id, bottom_trawl) %>%
   summarize(geometry = st_union(geometry)) %>%
   ungroup() %>%
   st_make_valid()
 
+# Save
+write_rds(pas_merged_by_eez, file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_by_eez_merged.rds"))
+
+}else{
+  pas_merged_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_by_eez_merged.rds"))
+}
+```
+
+## Remove Overlapping Protections
+
+We also have protected areas with different protections that overlap. We want to remove the overlapping portions for our analysis before calculating trawling effort that falls within each protection zone, giving priority to the higher protection. 
+
+```{r}
+if(retidy_boundaries){
 # Now get our classifications
-pas_no_trawl <- pas_unioned %>% dplyr::filter(bottom_trawl == 1)
-pas_some_trawl <- pas_unioned %>% dplyr::filter(bottom_trawl == 2)
-pas_trawl <- pas_unioned %>% dplyr::filter(bottom_trawl == 3)
+pas_1 <- pas_merged_by_eez %>% dplyr::filter(bottom_trawl == 1) %>% st_union()
+pas_1_and_2 <- pas_merged_by_eez %>% dplyr::filter(bottom_trawl %in% c(1,2)) %>% group_by("eez_id") %>% st_union()
 
-# Erase function - erases all of y from x
-st_erase = function(x, y){st_difference(x, st_union(st_combine(y)))}
+pas_2 <- pas_merged_by_eez %>% dplyr::filter(bottom_trawl == 2)
+pas_3 <- pas_merged_by_eez %>% dplyr::filter(bottom_trawl == 3)
 
-# Let's subtract any overlapping no-trawl areas from the some trawl areas
-pas_some_trawl <- st_erase(pas_some_trawl, pas_no_trawl) %>% st_make_valid()
+# Let's subtract any overlapping areas
+pas_2_out <- st_difference(pas_2, pas_1) %>% st_make_valid() 
+pas_3_out <- st_difference(pas_3, pas_1_and_2) %>% st_make_valid() 
 
-# Next let's do this in two steps for the remaining areas
-pas_trawl <- st_erase(pas_trawl, pas_unioned_protect) %>% st_make_valid()
-```
+# And combine again - still have 69
+pas_merged_by_eez_no_overlap <- pas_merged_by_eez %>%
+  dplyr::filter(bottom_trawl == 1) %>%
+  bind_rows(pas_2_out) %>%
+  bind_rows(pas_3_out) %>%
+  st_collection_extract(type = "POLYGON") %>%
+  mutate(area_km2 = st_area(geometry)/1e6)
 
-```{r}
-# And combine again - somehow we lost 9... Need to figure out what happened. 
-pas_unioned_non_overlapping <- pas_no_trawl %>%
-  bind_rows(pas_some_trawl) %>%
-  bind_rows(pas_trawl) %>%
-  mutate(tot_area_calc_km2 = st_area(geometry)/1e6)
-```
-
-```{r}
 # Calculate totals across study area by protection against bottom trawling
-pas_unioned_non_overlapping %>%
+pas_merged_by_eez_no_overlap %>%
   st_drop_geometry() %>%
   group_by(bottom_trawl) %>%
   summarize_all(~sum(., na.rm = T)) %>%
   dplyr::select(-eez_id)
+}
 ```
 
-We'll need an updated EEZ shapefile moving forward that has the protected areas subtracted from our EEZ boundaries to represent the unprotected portion. Let's do that now. 
+## Get Unprotected EEZ Area
+
+We also need to get the remainder of our EEZ area that isn't protected.
 
 ```{r}
-# Union the boundaries of all MPAs in our study area
-pas_unioned_all_mpas <- single_eez_pas_unioned %>%
-  group_by(eez_id) %>%
-  summarize(geometry = st_union(geometry)) %>%
-  ungroup() %>%
-  st_make_valid()
+if(retidy_boundaries){
+# Union all protected areas
+pas_all <- pas_merged_by_eez_no_overlap %>% st_union()
 
-# Remove these areas from our EEZ boundaries
-eez_index_minus_pas <- st_erase(eez_index, pas_unioned_all_mpas) %>% st_make_valid() %>%
-  mutate(eez_area_calc_km = st_area(geom)/1e6)
-
-# # Plot just to check - looks good. 
-# eezs_no_mpas_map <- ggplot()+
-#   geom_sf(data = eez_index_minus_pas %>% sf::st_transform(crs = st_crs(prj_moll)), aes(group = eez_id), color = "black", fill = "lightgrey", size = 0.1)+
-#   map_layer_moll+
-#   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
-#   labs(fill = "")+
-#   theme_basic_map()
-# 
-# eezs_no_mpas_map
+# Subtract from EEZ file
+unprotected <- st_difference(st_make_valid(eez_index), st_make_valid(pas_all)) %>% st_make_valid() %>%
+  mutate(area_km = st_area(geom)/1e6,
+         category = "Not MPA",
+         label = "Not MPA",
+         bottom_trawl = 4) %>%
+  dplyr::select(eez_id, category, label, bottom_trawl, area_km, geometry = geom)
+}
 ```
-Let's now combine all of these pieces into a single spatial object. 
 
 ```{r}
-# Create single dataframe
-european_areas_all <- eez_index_minus_pas %>%
-  mutate(category = "Not MPA",
-         label = "Not MPA") %>%
-  dplyr::select(eez_id, category, label, area_km = eez_area_calc_km, geometry = geom)
-
-# Get what we need from the other files
-european_pas <- pas_unioned_non_overlapping %>%
-  mutate(label = case_when(bottom_trawl == 1 ~ "Prohibited",
+if(retidy_boundaries){
+# And combine so we have a single spatial file with the following attributes: eez_id, bottom_trawl (score), area_km, geometry
+# 99 entries 
+pas_by_eez_out <- pas_merged_by_eez_no_overlap %>%
+  mutate(area_km = st_area(geometry)/1e6,
+         label = case_when(bottom_trawl == 1 ~ "Prohibited",
                            bottom_trawl == 2 ~ "Restricted",
                            bottom_trawl == 3 ~ "Allowed/Unspecified"),
          category = "MPA") %>%
-  dplyr::select(eez_id, category, label, area_km = tot_area_calc_km2, geometry)
-
-# Combine
-european_areas_all <- european_areas_all %>%
-  bind_rows(european_pas) %>%
+  dplyr::select(eez_id, category, label, bottom_trawl, area_km, geometry) %>%
+  bind_rows(unprotected) %>%
   arrange(eez_id, category, label) %>%
   mutate(label = factor(label, levels = c("Prohibited", "Restricted", "Allowed/Unspecified", "Not MPA"), ordered = T),
          category = factor(category, levels = c("MPA", "Not MPA"), ordered = T))
+
+write_rds(pas_by_eez_out, file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_and_unprotected_areas_by_eez.rds"))
+
+}else{
+  pas_by_eez_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "mpas", "protected_seas_mpas_and_unprotected_areas_by_eez.rds"))
+  
+}
 ```
 
-And map. 
+And let's map to how this looks. 
 
 ```{r}
 # Map
@@ -257,10 +330,8 @@ study_area <- eez_sf_moll %>%
 
 sa <- st_bbox(study_area)
 
-mpas_by_trawl_map <- ggplot()+
-  geom_sf(data = study_area, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
-  geom_sf(data = european_areas_all %>%
-            sf::st_transform(crs = st_crs(prj_moll)),
+mpas_by_trawl_protection_map <- ggplot()+
+  geom_sf(data = pas_by_eez_out %>% st_transform(prj_moll),
           aes(group = eez_id, fill = as.factor(label)), color = "black", size = 0.1)+
   map_layer_moll+
   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
@@ -268,21 +339,19 @@ mpas_by_trawl_map <- ggplot()+
   labs(fill = "")+
   theme_basic_map()
 
-save_maps(mpas_by_trawl_map, file.path(eu_project_dir, "figures", "02-data-prep", "mpa_map_by_trawling_designation.png"))
+save_maps(mpas_by_trawl_protection_map, file.path(eu_project_dir, "figures", "02-data-prep", "mpas", "mpa_map_by_trawling_designation.png"))
 ```
 
 Next, let's plot the area of each category by EEZ. 
 
 ```{r}
 # Join data
-p_dat1 <- european_areas_all %>%
+p_dat1 <- pas_by_eez_out %>%
   st_drop_geometry() %>%
   left_join(st_drop_geometry(eez_index) %>% dplyr::select(eez_id, territory), by = "eez_id")
 
 # Now let's get EEZ areas and plot area of protection category over these
-trawl_protection_area_by_eez_plot <- eez_index %>%
-  st_drop_geometry() %>%
-  ggplot()+
+trawl_protection_area_by_eez_plot <- ggplot()+
   geom_bar(data = p_dat1, aes(x = fct_rev(territory), y = as.numeric(area_km), fill = fct_rev(label)), stat = "identity")+
   coord_flip()+
   scale_fill_manual(values = c("Prohibited" = "red", "Restricted" = "orange", "Allowed/Unspecified" = "purple", "Not MPA" = "lightgrey"))+
@@ -290,27 +359,25 @@ trawl_protection_area_by_eez_plot <- eez_index %>%
   labs(y = bquote("Area "~(km^2)), x = "", fill = "")+
   theme_basic_html()
 
-save_plots(trawl_protection_area_by_eez_plot, file.path(eu_project_dir, "figures", "02-data-prep", "eez_areas_by_mpa_and_trawling_designation_plot.png"))
+save_plots(trawl_protection_area_by_eez_plot, file.path(eu_project_dir, "figures", "02-data-prep", "mpas", "eez_areas_by_mpa_and_trawling_designation_plot.png"))
 
 trawl_protection_area_by_eez_plot
 ```
 
-Let's now make the same plot, but with protected area as a fraction of total area. *Note - these should all add up to 1, and a few were ever so slightly off given the spatial transformations we did on the shapefiles. We rescaled*
+Let's now make the same plot, but with protected area as a fraction of total area. *Note - these should all add up to 1, and a few were ever so slightly off given the spatial transformations we did on the shapefiles. We rescaled to fix this.*
 
 ```{r}
 # Join data
-p_dat2 <- european_areas_all %>%
+p_dat2 <- pas_by_eez_out %>%
   st_drop_geometry() %>%
   left_join(st_drop_geometry(eez_index) %>% dplyr::select(eez_id, territory, eez_area_km), by = "eez_id") %>%
   group_by(eez_id) %>%
-  mutate(eez_area_km_new = sum(as.numeric(area_km), na.rm = T)) %>%
+  mutate(eez_area_km_new = sum(as.numeric(area_km), na.rm = T)) %>% # Rescale
   ungroup() %>%
   mutate(frac = as.numeric(area_km)/eez_area_km_new)
 
 # Now let's get EEZ areas and plot area of protection category over these
-trawl_protection_frac_area_by_eez_plot <- eez_index %>%
-  st_drop_geometry() %>%
-  ggplot()+
+trawl_protection_frac_area_by_eez_plot <- ggplot()+
   geom_bar(data = p_dat2, aes(x = fct_rev(territory), y = frac, fill = fct_rev(label)), stat = "identity")+
   coord_flip()+
   scale_fill_manual(values = c("Prohibited" = "red", "Restricted" = "orange", "Allowed/Unspecified" = "purple", "Not MPA" = "lightgrey"))+
@@ -325,45 +392,114 @@ trawl_protection_frac_area_by_eez_plot
 
 ## Trawling Intensity
 
-Let's now calculate the intensity of trawling between 2016 - 2021 within each of our MPA areas. 
+Let's now calculate the intensity of trawling between 2016 - 2021 within each class of protected area. 
 
-It may be necessary in order to do this most efficiently with our binned data to move everything to the cloud, but we can first try it here. 
-
-```{r}
-# Read in effort data by
-```
-
+If we want to do this with our raw positional data, we would need to move everything to BigQuery. However, it works fine with the binned data in local memory.
 
 ```{r}
-# Create a blank entry for all EEZ areas for non-protected trawling intensity
-dat1 <- eez_index %>%
-  st_drop_geometry() %>%
-  mutate(bottom_trawl = 4,
-         value = runif(30, min = 40, max = 200),
-         area_km = as.numeric(eez_area_km),
-         category = "EEZ")
+if(rerun_sql){
+sql_binned_effort <- "
+SELECT
+  eez_id,
+  lat_bin,
+  lon_bin,
+  SUM(fishing_hours_old) as fishing_hours_old,
+  SUM(fishing_effort_kwh_old) as fishing_kwh_old,
+  SUM(swept_area_m2_old) as swept_area_m2_old,
+  SUM(fishing_hours_trawl) as fishing_hours_trawl,
+  SUM(fishing_effort_kwh_trawl) as fishing_kwh_trawl,
+  SUM(swept_area_m2_trawl) as swept_area_m2_trawl,
+FROM
+  `emlab-gcp.trawling_economics_europe_paper.gfw_binned_effort_by_ssvid_v2`
+WHERE eez_id IN (
+        SELECT
+           eez_id
+        FROM
+           `emlab-gcp.trawling_economics_europe_paper.eez_index`)
+GROUP BY
+  1,2,3"
 
-# Join data
-dat2 <- st_drop_geometry(eez_index) %>%
-  inner_join(st_drop_geometry(single_eez_pas_unioned), by = "eez_id") %>%
-  mutate(area_km = as.numeric(tot_area_new_km2),
-         value = runif(75, min = 40, max = 200),
-         category = "MPAs")
+# Download
+effort_binned_all_years <- bq_project_query(bq_project,
+                                            sql_binned_effort) %>%
+  bq_table_download(n_max = Inf)
+
+# # How many EEZ IDs do we have
+# eez_ids <- unique(effort_binned_all_years$eez_id)
+
+# Convert to raster
+effort_rast <- effort_binned_all_years %>%
+  dplyr::select(x = lon_bin, y = lat_bin, eez_id, fishing_hours_trawl, fishing_kwh_trawl) %>%
+  raster::rasterFromXYZ()
+crs(effort_rast) <- 4326
+
+# # Plot to check - looks good
+# plot(effort_rast)
+
+# Protected areas to rasterize
+pas_sf <- pas_by_eez_out %>%
+  st_collection_extract(type = "POLYGON")
+
+# Now make PA raster
+# pa_rast_blank <- raster::raster(crs = crs(effort_rast), vals = 5, resolution=res(effort_rast), ext = raster::extent(effort_rast)) 
+pa_rast <- fasterize::fasterize(pas_sf, effort_rast[[1]], field = "bottom_trawl")
+
+# # PLot to check - looks good 
+# plot(pa_rast)
 
 # Combine
-dat <- dat1 %>%
-  bind_rows(dat2) %>%
-  mutate(category = factor(category, levels = c("MPAs", "EEZ")))
+effort_overlaid_df <- raster::stack(effort_rast, pa_rast) %>%
+  as.data.frame(xy = T) %>%
+  rename(bottom_trawl = layer) %>%
+  dplyr::filter(!is.na(bottom_trawl) & !is.na(fishing_hours_trawl)) %>%
+  group_by(eez_id, bottom_trawl) %>%
+  summarize_all(~sum(., na.rm = T)) %>%
+  dplyr::select(-x, -y)
+
+# Save
+write_csv(effort_overlaid_df, file.path(eu_project_dir, "data", "02-processed", "mpas", "effort_by_eez_and_pa_class_all_years_v2.csv"))
+}else{
+  effort_overlaid_df <- read_csv(file.path(eu_project_dir, "data", "02-processed", "mpas", "effort_by_eez_and_pa_class_all_years_v2.csv"))
+}
+```
+```{r}
+p_dat3 <- pas_by_eez_out %>%
+  st_drop_geometry() %>%
+  left_join(st_drop_geometry(eez_index) %>% dplyr::select(eez_id, territory, eez_area_km), by = "eez_id") %>%
+  left_join(effort_overlaid_df, by = c("eez_id", "bottom_trawl")) %>%
+  mutate(trawl_intensity_hours = fishing_hours_trawl/as.numeric(area_km),
+         trawl_intensity_kwh = fishing_kwh_trawl/as.numeric(area_km)) %>%
+  dplyr::filter(!is.na(trawl_intensity_hours)) %>%
+  mutate(category = case_when(category == "MPA" ~ "MPAs",
+                              category == "Not MPA" ~ ""),
+         category = factor(category, levels = c("MPAs", ""), ordered = T))
+
+# # Create a blank entry for all EEZ areas for non-protected trawling intensity
+# dat1 <- eez_index %>%
+#   st_drop_geometry() %>%
+#   mutate(bottom_trawl = 4,
+#          value = runif(30, min = 40, max = 200),
+#          area_km = as.numeric(eez_area_km),
+#          category = "EEZ")
+# 
+# # Join data
+# dat2 <- st_drop_geometry(eez_index) %>%
+#   inner_join(st_drop_geometry(single_eez_pas_unioned), by = "eez_id") %>%
+#   mutate(area_km = as.numeric(tot_area_new_km2),
+#          value = runif(75, min = 40, max = 200),
+#          category = "MPAs")
+# 
+# # Combine
+# dat <- dat1 %>%
+#   bind_rows(dat2) %>%
+#   mutate(category = factor(category, levels = c("MPAs", "EEZ")))
 
 # Now let's make a placeholder for an eventual heat map plot just to see how it looks... 
 # Now let's get EEZ areas and plot area of protection category over these
-trawl_intensity_by_eez_area_plot <- dat %>%
-  mutate(bottom_trawl = factor(bottom_trawl, levels = c(1,2,3,4), labels = c("Prohibited", "Restricted", "Unregulated", ""))) %>%
-  ggplot()+
-  geom_tile(aes(x = bottom_trawl, y = fct_rev(territory), fill = value), stat = "identity")+
-  #coord_equal()+
-  scale_fill_viridis_c()+
-  labs(x = "", y = "", fill = "Trawling\nintensity\n(kWh/km2)")+
+trawl_intensity_by_eez_area_plot <- ggplot()+
+  geom_tile(data = p_dat3, aes(x = label, y = fct_rev(territory), fill = trawl_intensity_hours), stat = "identity")+
+  scale_fill_viridis_b(limits = c(0,55), oob = scales::squish, n.breaks = 10)+
+  labs(x = "", y = "", fill = "Trawling\nintensity\n(hours/km2)")+
   theme_basic_html()+
   facet_grid(~category, scales = "free_x", space = "free")+
   theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1),
@@ -371,15 +507,19 @@ trawl_intensity_by_eez_area_plot <- dat %>%
         legend.key.height = unit(10, "mm"),
         legend.key.width = unit(3, "mm"),
         legend.title.align = 0.5)
-```
 
+save_plots(trawl_intensity_by_eez_area_plot, file.path(eu_project_dir, "figures", "02-data-prep", "mpas", "trawling_intensity_hours_by_eez_and_trawling_designation_plot.png"))
+
+trawl_intensity_by_eez_area_plot
+```
 ## Final Plot 
 
 ```{r}
 # Combine plots
 fig1 <- 
-  (mpas_by_trawl_map + theme(plot.margin = margin(0,-2,0,-2,unit = "mm"),
-                             legend.margin = margin(0,0,2,0, unit = "mm"))) + 
+  (mpas_by_trawl_protection_map + 
+       theme(plot.margin = margin(0,-2,0,0,unit = "mm"), legend.position = c(0.5, -0.06)) +
+     guides(fill = guide_legend(nrow = 2, direction = "horizontal"))) + 
   (trawl_protection_frac_area_by_eez_plot + theme(legend.position = "none",
                                              plot.margin = margin(0,-2,0,0,unit = "mm"))) + 
   (trawl_intensity_by_eez_area_plot + theme(axis.text.y = element_blank(),
