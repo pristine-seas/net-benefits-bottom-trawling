@@ -27,17 +27,21 @@ eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_ind
 new_vessel_list <- F
 
 # Rerun other sql? 
-rerun_sql <- T
+rerun_sql <- F
 
 # Plot helpers
 # Bounding box. 
 sa_ll <- st_bbox(europe_eez_sf)
 sa <- st_bbox(europe_eez_sf_moll)
+
+# Directories
+file_dir <- file.path(eu_project_dir, "data", "02-processed", "effort")
+fig_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "effort")
 ```
 
 # Get AIS positions
 
-Generate a table of AIS positions for all vessel-years where vessels are moving and the position has an nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. This query is 10+ TB, takes about 6 minutes, and costs ~ $20 to run. **TRY NOT TO RERUN UNLESS ABSOLUTELY NECESSARY.** This includes all positions for those vessel-years, not just the ones that fall within our study area.   
+Generate a table of AIS positions for all vessel-years where vessels are moving and the position has an nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. This query is 10+ TB, takes about 6 minutes, and costs ~ $20 to run. **DO NOT RERUN UNLESS VESSEL LIST HAS BEEN UPDATED.** This includes all positions for those vessel-years, not just the ones that fall within our study area.   
 
 *Note (4/24/24) - Last rerun on April 24 for vessel list of 5,435 vessels and 28,030 vessel-years between 2016-2021*
 
@@ -120,7 +124,8 @@ bq_project_query(bq_project,
                  use_legacy_sql = FALSE, allowLargeResults = TRUE)
 }
 ```
-This next query is a new addition as of October 2023 and adds the output of GFW's new trawler model to the relevant AIS positions so that we have another metric by which to calculate effort. This query takes about 10 minutes to run. 
+
+This next query is a new addition as of October 2023 and adds the output of GFW's new trawler model to the relevant AIS positions so that we have another metric by which to calculate effort.
 
 ```{r}
 if(rerun_sql){
@@ -173,6 +178,7 @@ bq_project_query(bq_project,
   
 }
 ```
+
 And finally, for ease later on, let's filter our table of positions so that we only include those within our study area. 
 
 ```{r}
@@ -213,9 +219,9 @@ bq_project_query(bq_project,
 
 # Binned Effort
 
-Next, we want to summarize effort for each vessel-year by 0.01 x 0.01 degree bin and EEZ id. This only pins effort from positions that fall within our study area. 
+Next, we want to summarize effort for each vessel-year by 0.01 x 0.01 degree bin and EEZ id. This only bins effort from positions that fall within our study area. 
 
-We'll do this both using the original method of estimating fishing positions using trawler characteristics and GFW fishing scores and using the fishing events identified in the trawler model. 
+We'll do this both using the original method of estimating fishing positions based on trawler characteristics, depth, and GFW fishing scores, and based on the fishing events identified using GFW's new trawl-specific model. 
 
 ```{r}
 if(rerun_sql){
@@ -333,6 +339,7 @@ bq_project_query(bq_project,
                  sql_effort_original)
 }
 ```
+
 # Fraction of total effort by EEZ area 
 
 Let's now summarize effort by EEZ area for each vessel-year.    
@@ -418,17 +425,18 @@ effort_by_eez <- bq_project_query(bq_project,
     bq_table_download(n_max = Inf)
 
 # Save
-write_rds(effort_by_eez, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
+write_rds(effort_by_eez, file.path(file_dir, "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
 
 }else{
   
-effort_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
+effort_by_eez <- read_rds(file.path(file_dir, "gfw_eez_effort_ssvid_by_year_2016_2021_v2.rds"))
 
 }
 ```
+
 ## Diagnostics
 
-GFW is interested in the difference in fishing effort estimated by their new model as compared to the old nn score. Let's summarize by EEZ area for each year so we can compare. 
+GFW is interested in the difference in fishing effort estimated by their new model as compared to the old NN score. Let's summarize by EEZ area for each year so we can compare. 
 
 ```{r}
 tot_effort_by_eez_comp <- effort_by_eez %>%
@@ -438,58 +446,32 @@ tot_effort_by_eez_comp <- effort_by_eez %>%
   mutate(fishing_hours_diff = fishing_hours_old - fishing_hours_trawl,
          fishing_kwh_diff = fishing_kwh_old - fishing_kwh_trawl)
 
-write_rds(tot_effort_by_eez_comp, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_by_year_2016_2021_comparision.rds"))
+write_rds(tot_effort_by_eez_comp, file.path(file_dir, "gfw_eez_effort_by_year_2016_2021_comparision.rds"))
 ```
 
 ```{r}
 # Make map for 2021
-effort_change_plot <- tot_effort_by_eez_comp %>%
-  left_join(europe_eez_sf_moll, by = c("eez_id" = "mrgid")) %>%
+(effort_change_plot <- tot_effort_by_eez_comp %>%
+  left_join(europe_eez_sf_moll %>% dplyr::filter(mrgid %in% eez_index$eez_id), by = c("eez_id" = "mrgid")) %>%
   ggplot()+
   geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
   geom_sf(aes(geometry = geom, group = eez_id, fill = fishing_hours_diff/1e3), color = "black", size = 0.1)+
   map_layer_moll+
-  #coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
   theme_basic_map()+
   scale_fill_gradientn(colours = c("red", "white", "blue"), values = c(0, 0.5, 1)) + 
   labs(fill = "Change in fishing effort (thousand hours)")+
-  facet_wrap(~year, nrow = 2)
+  facet_wrap(~year, nrow = 2))
 
 save_plots(plot_name = effort_change_plot, 
-          file_name = paste0(fig_dir, "gfw_fishing_hours_diff_by_eez_map_2016_2021.png"),
+           file_name = file.path(fig_dir, "gfw_fishing_hours_diff_by_eez_map_2016_2021.png"),
            width_in = 6,
            height_in = 6)
-
-effort_change_plot
 ```
-
-<!-- Let's also look at the change in fishing kWh.  -->
-
-<!-- ```{r} -->
-<!-- # Make map for 2021 -->
-<!-- effort_change_plot_kwh_2021 <- effort_change_by_eez %>% -->
-<!--   dplyr::filter(year == 2021) %>% -->
-<!--   left_join(europe_eez_sf_moll, by = c("eez_id" = "mrgid")) %>% -->
-<!--   ggplot()+ -->
-<!--   geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+ -->
-<!--   geom_sf(aes(geometry = geom, group = eez_id, fill = fishing_kwh_diff/1e6), color = "black", size = 0.1)+ -->
-<!--   map_layer_moll+ -->
-<!--   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+ -->
-<!--   theme_basic_map()+ -->
-<!--   scale_fill_gradientn(colours = c("red", "white", "blue"), values = c(0, 0.5, 1)) +  -->
-<!--   labs(fill = "Change in fishing effort (million kWh)") -->
-
-<!-- save_plots(plot_name = effort_change_plot_kwh_2021,  -->
-<!--           file_name = paste0(fig_dir, "fishing_kwh_change_by_eez_map_2021.png"), -->
-<!--            width_in = 6, -->
-<!--            height_in = 6) -->
-
-<!-- effort_change_plot_kwh_2021 -->
-<!-- ``` -->
 
 # Calculate vessel totals (including days at sea and fishing days) 
 
-For a couple of our model components, we need to calculate days spent at sea and fishing days. A fishing day is any day where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.     
+For a couple of our model components, we need days spent at sea and fishing days. We assume a fishing day to be any day where fishing hours are > 1. Each day a vessel fishes more than 1 hour gets counted as a fishing day and then fishing days are aggregated across the entire fleet. We'll calculate fishing days by vessel by year, and then can then calculate the total fishing days and the average fishing days per vessel.     
 
 ```{r}
 if(rerun_sql){
@@ -542,6 +524,7 @@ WITH
       lon,
       hours,
       nnet_score,
+      trawling_score,
       speed_knots,
       elevation_m
     FROM
@@ -559,7 +542,8 @@ WITH
       gear_group,
       date,
       ROUND(SUM(hours), 2) AS hours,
-      ROUND(SUM(fishing_hours), 2) AS fishing_hours
+      ROUND(SUM(fishing_hours_old), 2) AS fishing_hours_old,
+      ROUND(SUM(fishing_hours_trawl), 2) AS fishing_hours_trawl
     FROM (
       SELECT 
         ssvid,
@@ -571,17 +555,21 @@ WITH
         lon,
         hours,
         CASE 
-        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
+        WHEN gear_group = 'OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
         THEN hours
         WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
         THEN hours 
         WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
         THEN hours 
-        WHEN gear_group = 'HD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
-        THEN hours 
         ELSE 0
         END 
-        AS fishing_hours
+        AS fishing_hours_old,
+        CASE 
+        WHEN trawling_score = 1
+        THEN hours
+        ELSE 0
+        END 
+        AS fishing_hours_trawl
       FROM  
         ais_positions
       JOIN 
@@ -602,8 +590,10 @@ WITH
       year,
       COUNT(DISTINCT date) AS total_active_days,
       SUM(hours) AS total_active_hours,
-      SUM(SAFE_CAST(fishing_days as INT64)) AS total_fishing_days,
-      SUM(fishing_hours) AS total_fishing_hours
+      SUM(SAFE_CAST(fishing_days_old as INT64)) AS total_fishing_days_old,
+      SUM(fishing_hours_old) AS total_fishing_hours_old,
+      SUM(SAFE_CAST(fishing_days_trawl as INT64)) AS total_fishing_days_trawl,
+      SUM(fishing_hours_trawl) AS total_fishing_hours_trawl
     FROM (
       SELECT
         ssvid,
@@ -612,12 +602,18 @@ WITH
         gear_group,
         date,
         hours,
-        fishing_hours,
+        fishing_hours_old,
+        fishing_hours_trawl,
         CASE 
-        WHEN fishing_hours >= 1 THEN 1
+        WHEN fishing_hours_old >= 1 THEN 1
         ELSE 0
         END
-        AS fishing_days
+        AS fishing_days_old,
+        CASE 
+        WHEN fishing_hours_trawl >= 1 THEN 1
+        ELSE 0
+        END
+        AS fishing_days_trawl
       FROM
         fishing_hours_by_day
     )
@@ -633,64 +629,73 @@ WITH
   LEFT JOIN effort_totals USING (ssvid, year)"
 
 # Run query and download
-total_effort_v1 <- bq_project_query(bq_project,
+total_effort <- bq_project_query(bq_project,
                  sql_fishing_days) %>%
-  bq_table_download(n_max = Inf) # 31,406 vessel-years
+  bq_table_download(n_max = Inf) # 27,502 vessel-years
 
-write_rds(total_effort_v1, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year.rds"))
+write_rds(total_effort, file.path(file_dir, "gfw_total_effort_ssvid_by_year_v2.rds"))
 
 }else{
   
-total_effort_v1 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year.rds"))
+total_effort <- read_rds(file.path(file_dir, "gfw_total_effort_ssvid_by_year_v2.rds"))
   
 }
 ```
 
-# Summarize (2021)
+# Summarize (2016 - 2021)
 
-For now, let's do all of our summary plots and tables for 2021. We can revisit this later if needed to make plots for other years. 
+For now, let's do all of our summary plots and tables for all years summed. 
+
+```{r}
+total_effort %>%
+  group_by(gear_group) %>%
+  summarize(fishing_hours = sum(total_fishing_hours_trawl, na.rm = T),
+            fishing_kwh = sum(total_fishing_kwh_trawl, na.rm = T)) %>%
+  mutate_at(vars(contains("fishing")), list(per_year = ~./6))
+```
+
 
 ## By flag state
 
 ```{r}
-effort_by_flag_gear <- total_effort_v2 %>%
-  dplyr::filter(year == 2021) %>%
-  group_by(year, flag, gear_group) %>%
-  summarize(fishing_hours = sum(total_fishing_hours, na.rm = T),
-            fishing_kwh = sum(total_fishing_kwh, na.rm = T))
-
-effort_by_flag <- effort_by_flag_gear %>%
-  group_by(year, flag) %>%
-  summarize(fishing_hours = sum(fishing_hours, na.rm = T),
-            fishing_kwh = sum(fishing_kwh, na.rm = T)) %>%
+total_effort %>%
+  group_by(flag) %>%
+  summarize(fishing_hours = sum(total_fishing_hours_trawl, na.rm = T),
+            fishing_kwh = sum(total_fishing_kwh_trawl, na.rm = T)) %>%
+  mutate_at(vars(contains("fishing")), list(per_year = ~./6)) %>%
   arrange(desc(fishing_kwh))
-
-effort_by_flag
 ```
 
 
 ```{r}
-total_flag_hours_by_year <- effort_by_flag_gear %>%
+total_flag_hours <- total_effort %>%
+  group_by(flag, gear_group) %>%
+  summarize(fishing_hours = sum(total_fishing_hours_trawl, na.rm = T),
+            fishing_kwh = sum(total_fishing_kwh_trawl, na.rm = T)) %>%
+  ungroup() %>%
+  mutate_at(vars(contains("fishing")), list(per_year = ~./6)) %>%
   ggplot()+
-  aes(x = flag, y = fishing_hours, fill = gear_group) +
+  aes(x = flag, y = fishing_hours/1e6, fill = gear_group) +
   geom_bar(stat = "identity", position = "stack")+
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Fishing effort (hours)",
+       y = "Fishing effort (million hours)",
        fill = "Gear group")
 
-save_plots(total_flag_hours_by_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "effort", "fishing_hours_by_flag_gear_2021_v2.png"),
+save_plots(total_flag_hours,
+           file.path(fig_dir, "fishing_hours_by_flag_gear_2016_2021.png"),
            width_in = 6,
            height_in = 5)
-
-total_flag_hours_by_year
 ```
 
 ```{r}
-total_flag_kwh_by_year <- effort_by_flag_gear %>%
+total_flag_kwh <- total_effort %>%
+  group_by(flag, gear_group) %>%
+  summarize(fishing_hours = sum(total_fishing_hours_trawl, na.rm = T),
+            fishing_kwh = sum(total_fishing_kwh_trawl, na.rm = T)) %>%
+  mutate_at(vars(contains("fishing")), list(per_year = ~./6)) %>%
   ggplot()+
   aes(x = flag, y = fishing_kwh/1e6, fill = gear_group) +
   geom_bar(stat = "identity", position = "stack")+
@@ -701,59 +706,151 @@ total_flag_kwh_by_year <- effort_by_flag_gear %>%
        y = "Fishing effort (million kWh)",
        fill = "Gear group")
 
-save_plots(total_flag_kwh_by_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "effort", "fishing_kwh_by_flag_gear_2021_v2.png"),
+save_plots(total_flag_kwh,
+           file.path(fig_dir, "fishing_kwh_by_flag_gear_2016_2021.png"),
            width_in = 6,
            height_in = 5)
+```
 
-total_flag_kwh_by_year
+```{r}
+# Supplementary Fig 7
+fig_s6 <- total_flag_hours /
+  total_flag_kwh /
+  guide_area() + 
+  plot_layout(guides = "collect", axis_titles = "collect_x", heights = c(1,1,0.3)) + 
+  plot_annotation(tag_levels = "A")
+
+save_plots(fig_s6,
+           file.path(eu_project_dir, "figures", "03-main", "paper", "figS6.png"),
+           width_in = 7.5,
+           height_in = 7.5)
+
+fig_s6
 ```
 
 ## Effort by EEZ 
 
-Get annual totals by EEZ. 
+Get totals by EEZ across all years. 
 
 ```{r}
-tot_effort_by_eez_sf <- eez_sf_moll %>%
-  rename(eez_id = mrgid) %>%
-  dplyr::filter(eez_id %in% eez_index$eez_id) %>%
-  right_join(tot_effort_by_eez_v2, by = "eez_id") %>%
-  dplyr::filter(year == 2021) %>%
-  arrange(desc(eez_fishing_kwh))
-
-tot_effort_by_eez_sf %>% st_drop_geometry() %>% dplyr::select(eez_id, eez_name, eez_active_hours, eez_fishing_hours, eez_fishing_kwh)
+total_effort_by_eez <- effort_by_eez %>%
+  group_by(eez_id) %>%
+  summarize_at(vars(c(eez_active_hours, fishing_hours_trawl, fishing_kwh_trawl)), ~sum(., na.rm = T)) 
 ```
 
 ```{r}
-# Map of fishing kWh in 2021. 
-tot_effort_by_eez_map <- ggplot()+
+tot_effort_by_eez_sf <- europe_eez_sf_moll %>%
+  rename(eez_id = mrgid) %>%
+  dplyr::filter(eez_id %in% eez_index$eez_id) %>%
+  right_join(total_effort_by_eez, by = "eez_id") %>%
+  arrange(desc(fishing_kwh_trawl)) %>%
+  mutate_at(vars(c(eez_active_hours, fishing_hours_trawl, fishing_kwh_trawl)), list(per_km2 = ~./eez_area_km))
+```
+
+```{r}
+# EEZ rank by kWH
+tot_effort_by_eez_sf %>% st_drop_geometry() %>% 
+  dplyr::select(eez_id, eez_name, fishing_kwh_trawl) %>%
+  arrange(desc(fishing_kwh_trawl)) %>%
+  head(5)
+```
+
+```{r}
+# EEZ rank by kWH
+tot_effort_by_eez_sf %>% st_drop_geometry() %>% 
+  dplyr::select(eez_id, eez_name, fishing_kwh_trawl_per_km2) %>%
+  arrange(desc(fishing_kwh_trawl_per_km2)) %>%
+  head(5)
+```
+```{r}
+# EEZ rank by hours
+tot_effort_by_eez_sf %>% st_drop_geometry() %>% 
+  dplyr::select(eez_id, eez_name, fishing_hours_trawl) %>%
+  arrange(desc(fishing_hours_trawl)) %>%
+  head(5)
+```
+```{r}
+# EEZ intensity by hours
+tot_effort_by_eez_sf %>% st_drop_geometry() %>% 
+  dplyr::select(eez_id, eez_name, fishing_hours_trawl_per_km2) %>%
+  arrange(desc(fishing_hours_trawl_per_km2)) %>%
+  head(5)
+```
+
+## kWh
+
+```{r}
+# Map of fishing kWh 
+tot_kwh_by_eez_map <- ggplot()+
   geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
-  geom_sf(data = tot_effort_by_eez_sf, aes(group = eez_id, fill = eez_fishing_kwh/1e6), color = "black", size = 0.1)+
+  geom_sf(data = tot_effort_by_eez_sf, aes(group = eez_id, fill = fishing_kwh_trawl/1e6), color = "black", size = 0.1)+
   map_layer_moll+
   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
   theme_basic_map()+
-  scale_fill_viridis_c(option = "plasma")+
+  scale_fill_viridis_c(option = "B")+
   labs(fill = "Fishing effort (million kWh)")
 
-save_maps(tot_effort_by_eez_map, file.path(eu_project_dir, "figures", "02-data-prep", "effort", "fishing_kwh_by_eez_map_2021_v2.png"))
-
-tot_effort_by_eez_map
+save_maps(tot_kwh_by_eez_map, file.path(fig_dir, "fishing_kwh_by_eez_map_2016_2021.png"))
 ```
+
+```{r}
+# Map of fishing kWh 
+intensity_kwh_by_eez_map <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
+  geom_sf(data = tot_effort_by_eez_sf, aes(group = eez_id, fill = fishing_kwh_trawl_per_km2), color = "black", size = 0.1)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  theme_basic_map()+
+  scale_fill_viridis_c(option = "C")+
+  labs(fill = "Fishing intensity (kWh/km2)")
+
+save_maps(intensity_kwh_by_eez_map, file.path(fig_dir, "fishing_kwh_per_km2_by_eez_map_2016_2021.png"))
+```
+
+## Hours
 
 ```{r}
 # Map of fishing hours in 2021. 
 tot_hours_by_eez_map <- ggplot()+
   geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
-  geom_sf(data = tot_effort_by_eez_sf, aes(group = eez_id, fill = eez_fishing_hours/1e6), color = "black", size = 0.1)+
+  geom_sf(data = tot_effort_by_eez_sf, aes(group = eez_id, fill = fishing_hours_trawl/1e6), color = "black", size = 0.1)+
   map_layer_moll+
   coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
   theme_basic_map()+
-  scale_fill_viridis_c(option = "D")+
+  scale_fill_viridis_c(option = "B")+
   labs(fill = "Fishing effort (million hours)")
 
-save_maps(tot_hours_by_eez_map, file.path(eu_project_dir, "figures", "02-data-prep", "effort", "fishing_hours_by_eez_map_2021_v2.png"))
+save_maps(tot_hours_by_eez_map, file.path(fig_dir, "fishing_hours_by_eez_map_2016_2021.png"))
+```
 
-tot_hours_by_eez_map
+```{r}
+# Map of fishing hours in 2021. 
+intensity_hours_by_eez_map <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
+  geom_sf(data = tot_effort_by_eez_sf, aes(group = eez_id, fill = fishing_hours_trawl_per_km2), color = "black", size = 0.1)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  theme_basic_map()+
+  scale_fill_viridis_c(option = "C")+
+  labs(fill = "Fishing intensity (hours/km2)")
+
+save_maps(intensity_hours_by_eez_map, file.path(fig_dir, "fishing_hours_per_km2_by_eez_map_2016_2021.png"))
+```
+
+## Combine
+
+```{r}
+# Supplementary Fig 7
+fig_s7 <- (tot_kwh_by_eez_map + tot_hours_by_eez_map) /
+  (intensity_kwh_by_eez_map + intensity_hours_by_eez_map ) +
+  plot_annotation(tag_levels = "A")
+
+save_plots(fig_s7,
+           file.path(eu_project_dir, "figures", "03-main", "paper", "figS7.png"),
+           width_in = 12,
+           height_in = 12)
+
+fig_s7
 ```
 
 <!-- ## Effort by 0.1 x 0.1 degree cell -->

@@ -12,6 +12,7 @@ library(rnaturalearthdata)
 library(kableExtra)
 library(lubridate)
 library(cowplot)
+library(patchwork)
 
 ### Misc. ----------------------------------------------------------------------
 
@@ -41,8 +42,8 @@ eu_territories_iso3 <- c("Faroe Islands" = "FRO")
 # Other Territories (for Marine Regions + SAU): Guernsey (UK), Jersey (UK), Svalbard and Jan Mayen (Norway)
 other_territories_iso3 <- c("Guernsey" = "GGY", "Jersey" = "JEY", "Svalbard and Jan Mayen" = "SJM")
 
-# And finally, we may choose to include some additional fishing areas where EU states fish - we likely would not include these as flag states however
-other_fishing_areas_iso3 <- c("Albania" = "ALB", "Georgia" = "GEO", "Montenegro" = "MNE", "Russia" = "RUS", "Turkey" = "TUR", "Ukraine" = "UKR")
+# # And finally, we may choose to include some additional fishing areas where EU states fish - we likely would not include these as flag states however
+# other_fishing_areas_iso3 <- c("Albania" = "ALB", "Georgia" = "GEO", "Montenegro" = "MNE", "Russia" = "RUS", "Turkey" = "TUR", "Ukraine" = "UKR")
 
 ### BQ authentication ----------------------------------------------------------
 # User 
@@ -124,6 +125,7 @@ europe_eez_sf <- eez_sf %>%
   dplyr::filter(eez_ter1_iso3 %in% c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3))
 
 europe_eez_sf_moll <- europe_eez_sf %>%
+  rmapshaper::ms_simplify(keep_shapes = T) %>%
   sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
 
 europe_eez_layer_moll <- geom_sf(data = europe_eez_sf_moll, aes(group = mrgid), color = "black", fill = "cornflowerblue", size = 0.1)
