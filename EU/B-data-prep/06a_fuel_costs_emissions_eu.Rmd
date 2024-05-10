@@ -29,9 +29,6 @@ rerun_sql <- T
 
 # Correction factor?
 corr_fac <- 1
-
-# Version (for original, put "")
-version <- "_v2"
 ```
 
 # Calculate fuel consumption and fuel cost
@@ -44,13 +41,13 @@ where $P$ is the engine power (in kilowatts), $SFC$ is the specific fuel consump
 
 To get total fuel cost, multiply the fuel consumption (in tons) by the global annual average price of fuel (USD / ton). Fuel costs are calculated for 2016-2018.    
 
-*Note (Sept 2023) - We're only calculating fuel consumption, costs, and emissions for positions that fall within our study area. However, vessels in our sample may have fished or been active in other areas and the costs associated with those aren't included here. It's worth checking to make sure that this isn't inflating our estimate of costs somehow.*
+*Note (Sept 2023) - We're only calculating fuel consumption, costs, and emissions for positions that fall within our study area. However, vessels in our sample may have fished or been active in other areas and the costs associated with those aren't included here.*
 
 ```{r sql-fuel-cost, eval=F}
 if(rerun_sql){
   
 sql_fuel_cost <- "CREATE OR REPLACE TABLE 
-trawling_economics_europe.gfw_fuel_costs_ssvid_by_year AS
+trawling_economics_europe_paper.gfw_fuel_costs_ssvid_by_year_v2 AS
 
 WITH 
 
@@ -61,7 +58,7 @@ WITH
     SELECT 
       *
     FROM 
-      `emlab-gcp.trawling_economics_europe.ais_complete_vessel_characteristics_by_year`
+      `emlab-gcp.trawling_economics_europe_paper.ais_complete_vessel_characteristics_by_year_v2`
   ),
   
   #########################
@@ -82,203 +79,14 @@ WITH
     SELECT 
       *
     FROM
-      `emlab-gcp.trawling_economics_europe.gfw_ais_positions_2016_2021`
+      `emlab-gcp.trawling_economics_europe_paper.gfw_ais_positions_2016_2021_trawl_study_area_v2`
     LEFT JOIN 
     UNNEST(regions.eez) AS eez_id
     WHERE SAFE_CAST(eez_id AS INT64) IN (
         SELECT 
            eez_id 
         FROM
-           `emlab-gcp.trawling_economics_europe.eez_index`)
-  ),
-
-  #########################
-  # Calculate load factor for all AIS positions
-  
-  load_factors AS ( 
-    SELECT 
-      *,
-      CASE
-        WHEN nnet_score = 1 AND fishing_hours > 0
-        THEN 0.75
-        WHEN design_speed_knots < 0
-        THEN 0.75
-        ELSE 0.9*((POW(implied_speed_knots/design_speed_knots, 3) + 0.285)/1.285)
-      END 
-      AS main_load_factor,
-      IF(nnet_score = 1 AND fishing_hours > 0, .5, .3) AS aux_load_factor
-    FROM (
-      SELECT
-        ssvid,
-        EXTRACT(date FROM timestamp) AS date,
-        EXTRACT(year FROM timestamp) AS year,
-        lat,
-        lon,
-        hours,
-        nnet_score,
-        CASE 
-        WHEN gear_group ='OT' AND speed_knots >= 2 AND speed_knots <= 4 AND elevation_m >= -2000 AND nnet_score = 1
-        THEN hours
-        WHEN gear_group = 'BT' AND speed_knots >= 2.5 AND speed_knots <= 7 AND elevation_m >= -100 AND nnet_score = 1
-        THEN hours 
-        WHEN gear_group = 'TD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
-        THEN hours 
-        WHEN gear_group = 'HD' AND speed_knots >= 2 AND speed_knots <= 2.5 AND nnet_score = 1
-        THEN hours 
-        ELSE 0
-        END 
-        AS fishing_hours,
-        speed_knots,
-        elevation_m,
-        implied_speed_knots,
-        design_speed_knots,
-        engine_power_kw, 
-        aux_engine_power_kw,
-        main_sfc,
-        main_sfc_low,
-        aux_sfc
-      FROM
-        ais_positions
-      JOIN vessels
-      USING (ssvid, year)
-    )
-  ),
-
-  #########################
-  # Calculate fuel consumption
-  
-  fuel_consumption AS (
-    SELECT
-        ssvid,
-        date,
-        year,
-        lat,
-        lon,
-        nnet_score,
-        fishing_hours,
-        hours,
-        
-        (hours * main_load_factor * main_sfc_low * engine_power_kw) / 1e6 AS main_fuel_consumption_low,
-        (price_usd_mt * hours * main_load_factor * main_sfc_low * engine_power_kw) / 1e6 AS main_fuel_cost_low,
-        
-        (hours * main_load_factor * main_sfc * engine_power_kw) / 1e6 AS main_fuel_consumption_high,
-        price_usd_mt * ((hours * main_load_factor * main_sfc * engine_power_kw) / 1e6) AS main_fuel_cost_high,
-        
-        (hours * aux_load_factor * aux_sfc * aux_engine_power_kw) / 1e6 AS aux_fuel_consumption,
-        price_usd_mt * ((hours * aux_load_factor * aux_sfc * aux_engine_power_kw) / 1e6) AS aux_fuel_cost
-      FROM (
-        SELECT
-          *
-        FROM
-          load_factors
-        LEFT JOIN fuel_price 
-        USING (year)
-      )
-  ),
-
-
-  #########################
-  # Estimate fuel consumption and cost 
-  # by vessel-year from all AIS positions
-
-  fuel_cost AS (
-    SELECT
-      ssvid,
-      year,
-      COUNT(DISTINCT date) AS days,
-      COUNT(DISTINCT IF(fishing_hours > 0, date, NULL)) AS fishing_days,
-      
-      SUM(aux_fuel_consumption) AS aux_fuel_consumption,
-      
-      SUM(main_fuel_consumption_low) AS main_fuel_consumption_low,
-      SUM(main_fuel_consumption_low + aux_fuel_consumption) AS total_fuel_consumption_low,
-      SUM(main_fuel_consumption_low + aux_fuel_consumption)/SUM(hours) AS avg_fuel_consumption_per_hour_low,
-      
-      SUM(main_fuel_consumption_high) AS main_fuel_consumption_high,
-      SUM(main_fuel_consumption_high + aux_fuel_consumption) AS total_fuel_consumption_high,
-      SUM(main_fuel_consumption_high + aux_fuel_consumption)/SUM(hours) AS avg_fuel_consumption_per_hour_high,
-      
-      SUM(aux_fuel_cost) AS aux_fuel_cost,
-      SUM(main_fuel_cost_low) AS main_fuel_cost_low,
-      SUM(main_fuel_cost_low + aux_fuel_cost) AS total_fuel_cost_low,
-      SUM(main_fuel_cost_low + aux_fuel_cost)/COUNT(DISTINCT date) AS avg_fuel_cost_per_day_low,
-      SUM(main_fuel_cost_low + aux_fuel_cost)/SUM(hours) AS avg_fuel_cost_per_hour_low,
-
-      SUM(main_fuel_cost_high) AS main_fuel_cost_high,
-      SUM(main_fuel_cost_high + aux_fuel_cost) AS total_fuel_cost_high,
-      SUM(main_fuel_cost_high + aux_fuel_cost)/COUNT(DISTINCT date) AS avg_fuel_cost_per_day_high,
-      SUM(main_fuel_cost_high + aux_fuel_cost)/SUM(hours) AS avg_fuel_cost_per_hour_high
-      
-    FROM 
-      fuel_consumption
-    GROUP BY 
-      ssvid,
-      year
-  )
-  
-  #########################
-  
-  SELECT * FROM fuel_cost"
-
-  fuel_cost_v1 <- bq_project_query("emlab-gcp", 
-                                sql_fuel_cost) %>% 
-    bq_table_download(n_max = Inf) # 31,406 vessel-years - matches effort table
-
-  # Save
-  write_rds(fuel_cost_v1, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_ssvid_by_year_2016_2021.rds"))
-
-}else{
-  
-  fuel_cost_v1 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_ssvid_by_year_2016_2021.rds"))
-  
-}
-
-```
-
-```{r}
-if(rerun_sql){
-  
-sql_fuel_cost_v2 <- "CREATE OR REPLACE TABLE 
-trawling_economics_europe.gfw_fuel_costs_ssvid_by_year_v2 AS
-
-WITH 
-
-  #########################
-  # Vessel characteristics
-  
-  vessels AS (
-    SELECT 
-      *
-    FROM 
-      `emlab-gcp.trawling_economics_europe.ais_complete_vessel_characteristics_by_year`
-  ),
-  
-  #########################
-  # Annual avg. fuel prices 
-  
-  fuel_price AS (
-    SELECT
-      CAST(year AS INT64) AS year,
-      price_usd_mt
-    FROM
-      `emlab-gcp.trawling_economics_europe.mgo_fuel_prices`
-  ),
-
-  #########################
-  # Get relevant positions for 2016-2021 within study area
-  
-  ais_positions AS ( 
-    SELECT 
-      *
-    FROM
-      `emlab-gcp.trawling_economics_europe.gfw_ais_positions_2016_2021_trawl`
-    LEFT JOIN 
-    UNNEST(regions.eez) AS eez_id
-    WHERE SAFE_CAST(eez_id AS INT64) IN (
-        SELECT 
-           eez_id 
-        FROM
-           `emlab-gcp.trawling_economics_europe.eez_index`)
+           `emlab-gcp.trawling_economics_europe_paper.eez_index`)
   ),
 
   #########################
@@ -299,6 +107,7 @@ WITH
     FROM (
       SELECT
         ssvid,
+        flag,
         EXTRACT(date FROM timestamp) AS date,
         EXTRACT(year FROM timestamp) AS year,
         lat,
@@ -307,7 +116,7 @@ WITH
         trawling_score,
         CASE 
         WHEN trawling_score = 1
-        THEN hours 
+        THEN hours
         ELSE 0
         END 
         AS fishing_hours,
@@ -333,6 +142,7 @@ WITH
   fuel_consumption AS (
     SELECT
         ssvid,
+        flag,
         date,
         year,
         lat,
@@ -368,6 +178,7 @@ WITH
     SELECT
       ssvid,
       year,
+      flag,
       COUNT(DISTINCT date) AS days,
       COUNT(DISTINCT IF(fishing_hours > 0, date, NULL)) AS fishing_days,
       
@@ -396,31 +207,31 @@ WITH
       fuel_consumption
     GROUP BY 
       ssvid,
-      year
+      year,
+      flag
   )
   
   #########################
   
   SELECT * FROM fuel_cost"
 
-  fuel_cost_v2 <- bq_project_query("emlab-gcp", 
-                                sql_fuel_cost_v2) %>% 
-    bq_table_download(n_max = Inf) # 31,406 vessel-years - matches effort table
+  fuel_cost <- bq_project_query("emlab-gcp", 
+                                sql_fuel_cost) %>% 
+    bq_table_download(n_max = Inf) # 27,502 vessel-years - matches effort table so we're good
 
   # Save
-  write_rds(fuel_cost_v2, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_ssvid_by_year_2016_2021_v2.rds"))
+  write_rds(fuel_cost, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_ssvid_by_year_2016_2021_v2.rds"))
 
 }else{
   
-  fuel_cost_v2 <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_ssvid_by_year_2016_2021_v2.rds"))
+  fuel_cost <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_ssvid_by_year_2016_2021_v2.rds"))
   
 }
 ```
 
-
 ```{r}
 # Check for missing fuel costs # 0 vessel years with NA costs
-fuel_cost_na <- fuel_cost_v2 %>% 
+fuel_cost_na <- fuel_cost %>% 
   dplyr::filter(is.na(total_fuel_cost_low) & is.na(total_fuel_cost_high)) 
 ```
 
@@ -430,37 +241,63 @@ Bring all fuel costs for each vessel-year to 2021 USD. Inflation rates are based
 
 ```{r}
 # Convert
-fuel_cost_adj <- fuel_cost_v2 %>% 
+fuel_cost_adj <- fuel_cost %>% 
   left_join(rates, by = "year") %>% 
-  dplyr::mutate_at(vars(aux_fuel_cost, main_fuel_cost_low, total_fuel_cost_low, avg_fuel_cost_per_day_low, avg_fuel_cost_per_hour_low, 
-                        main_fuel_cost_high, total_fuel_cost_high, avg_fuel_cost_per_day_high, avg_fuel_cost_per_hour_high), 
-                   ~ (. * infl_rate))
+  mutate_at(vars(contains("fuel_cost")), ~.*(rates$cpi[rates$year == 2021]/cpi))
 
 # Keep what we want
 fuel_costs_filtered <- fuel_cost_adj %>% 
-  dplyr::filter(!is.na(total_fuel_cost_low)) %>%# Doesn't do anything currently since we have no NA's
+  dplyr::filter(!is.na(total_fuel_cost_low)) %>% # Doesn't do anything currently since we have no NA's
   dplyr::select(-infl_rate, -cpi)
 ```
 
 ## Compare
 
-Let's look at total fuel costs by year, and quickly compare these to our published sources to gut-check values. For 2020, we estimated fuel costs to be between US$ 986 million - 1.396 billion. For 2021, our values are higher at US 1.126 billion - 1.575 billion. These will be equivalent roughly to 1.161 - 1.642 billion euros and 1.332 - 1.862 billion euros in 2020 and 2021 respectively. 
+Let's look at total fuel costs by year, and quickly compare these to our published sources to gut-check values before we move on. For 2020, we estimate fuel costs to be between roughly 1.14 - 1.62 billio euros. For 2021, our values are higher at 1.33 - 1.87 billion euros.
 
-The 2022 EU economic report says that the entire LSF (of which our analysis is a subset), only spent 515 million euros and 704 million euros on energy costs in 2020 and 2021. So our estimates are ~2x high. Given that we include Norway, Iceland, the Faroe Islands, and the United Kingdom in our analysis. 
+```{r}
+fuel_costs_filtered %>%
+  group_by(year) %>%
+  summarize_at(vars(total_fuel_cost_low, total_fuel_cost_high), ~(sum(., na.rm = T)/1e9)*1.15) %>% # rough conversion to Euros for 2020/2021
+  tail(2)
+```
+How about if we only look at EU countries? The 2022 EU economic report says that the entire LSF (of which our vessels are only a part), only spent 515 million euros and 704 million euros on energy costs in 2020 and 2021. Our fuel costs estimates are actually pretty close to that for EU states... So our estimates might be a little high, but are within reason. Especially considering that we're not accounting for subsidized fuel prices here. 
 
-Let's also look at fuel consumption in liters. Assuming 1 mt of fuel is ~ 1388.9 liters, we estimate that between 2.5 and 3.4 billion liters of fuel were consumed by the fleet in 2021. The value for energy consumption for the entire EU LSF is only only 1.3 billion liters though. So again, we're off roughly by a factor of 2.
+```{r}
+fuel_costs_filtered %>%
+  dplyr::filter(flag %in% c(eu_states_iso3)) %>%
+  group_by(year) %>%
+  summarize_at(vars(total_fuel_cost_low, total_fuel_cost_high), ~(sum(., na.rm = T)/1e9)*1.15) %>% # rough conversion to Euros for 2020/2021
+  tail(2)
+```
+
+Let's also look at fuel consumption in liters. Assuming 1 mt of fuel is ~ 1388.9 liters, we estimate that between 2.5 and 3.4 billion liters of fuel were consumed by the fleet in 2021.
 
 ```{r}
 # Fuel costs by year 
 fuel_costs_filtered %>% 
   group_by(year) %>% 
-  summarise(fuel_cost_low_mil_usd = sum(total_fuel_cost_low, na.rm = T)/1e6, 
-            fuel_cost_high_mil_usd = sum(total_fuel_cost_high, na.rm = T)/1e6,
-            fuel_cost_low_mil_eur = (sum(total_fuel_cost_low, na.rm = T)/1e6)*1.183,
-            fuel_cost_high_mil_eur = (sum(total_fuel_cost_high, na.rm = T)/1e6)*1.183,
+  summarise(fuel_cost_low_mil_eur = (sum(total_fuel_cost_low, na.rm = T)/1e6)*1.15,
+            fuel_cost_high_mil_eur = (sum(total_fuel_cost_high, na.rm = T)/1e6)*1.15,
             fuel_consump_low_mil_l = (sum(total_fuel_consumption_low, na.rm = T)*1388.9)/1e6,
             fuel_consump_high_mil_l = (sum(total_fuel_consumption_high, na.rm = T)*1388.9)/1e6) %>% 
-  dplyr::mutate_if(is.numeric, round, 2)
+  dplyr::mutate_if(is.numeric, round, 2) %>%
+  tail(2)
+```
+If we again filter to only consider EU states, we estimate that roughly between 1 billion and 1.9 billion liters were consumed. 
+The value for energy consumption for the entire EU LSF is only only 1.3 billion liters though. So again, we might be a little high, but on the right order of magnitude. 
+
+```{r}
+# Fuel costs by year 
+fuel_costs_filtered %>% 
+  dplyr::filter(flag %in% c(eu_states_iso3)) %>%
+  group_by(year) %>% 
+  summarise(fuel_cost_low_mil_eur = (sum(total_fuel_cost_low, na.rm = T)/1e6)*1.15,
+            fuel_cost_high_mil_eur = (sum(total_fuel_cost_high, na.rm = T)/1e6)*1.15,
+            fuel_consump_low_mil_l = (sum(total_fuel_consumption_low, na.rm = T)*1388.9)/1e6,
+            fuel_consump_high_mil_l = (sum(total_fuel_consumption_high, na.rm = T)*1388.9)/1e6) %>% 
+  dplyr::mutate_if(is.numeric, round, 2) %>%
+  tail(2)
 ```
 
 ## Calculate CO2 emissions
@@ -472,7 +309,7 @@ Next, we want to calculate carbon emissions from fuel consumption per vessel-yea
 ef <- 3.17
 
 # Calculate emissions
-emissions <- fuel_costs_filtered %>% 
+emissions <- fuel_costs_filtered %>%
   dplyr::mutate(co2_emissions_low = total_fuel_consumption_low * ef,
                 co2_emissions_high = total_fuel_consumption_high * ef)
 ```
@@ -491,78 +328,90 @@ emissions_valued <- emissions %>%
          c_value_high_infl = co2_emissions_high*190) # Using CO2 here
 ```
 
-## Apply corrections (if necessary)
+## Save
 
 ```{r}
 # Correct
-fuel_costs_out <- emissions_valued %>%
-  dplyr::mutate_at(
-    vars(contains("fuel_cost"), contains("fuel_consumption"), contains("emissions"), contains("c_value")), 
-    ~ (.*corr_fac)) # Correction factor
+fuel_costs_out <- emissions_valued
 
 # Save to project drive
 write_rds(fuel_costs_out, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_emissions_vessel_year_2021usd_v2.rds"))
 ```
 
-```{r}
-# Fuel costs by year 
-fuel_costs_out %>% 
-  group_by(year) %>% 
-  summarise(fuel_cost_low_mil_usd = sum(total_fuel_cost_low, na.rm = T)/1e6, 
-            fuel_cost_high_mil_usd = sum(total_fuel_cost_high, na.rm = T)/1e6,
-            fuel_cost_low_mil_eur = (sum(total_fuel_cost_low, na.rm = T)/1e6)*1.183,
-            fuel_cost_high_mil_eur = (sum(total_fuel_cost_high, na.rm = T)/1e6)*1.183)%>% 
-  dplyr::mutate_if(is.numeric, round, 2)
-```
-
-```{r}
-# Emissions from fuel by year 
-fuel_costs_out %>% 
-  group_by(year) %>% 
-  summarise(co2_low_mil_mt = sum(co2_emissions_low, na.rm = T)/1e6,
-            co2_high_mil_mt = sum(co2_emissions_high, na.rm = T)/1e6,
-            c_value_low_mil_usd = sum(c_value_low, na.rm = T)/1e6,
-            c_value_high_mil_usd = sum(c_value_high, na.rm = T)/1e6,
-            c_value_low_infl_mil_usd = sum(c_value_low_infl, na.rm = T)/1e6,
-            c_value_high_infl_mil_usd = sum(c_value_high_infl, na.rm = T)/1e6)%>% 
-  dplyr::mutate_if(is.numeric, round, 2)
-```
-
 # Summarize
 
+## Figures
+
+### Fuel costs
+
 ```{r}
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", paste0("gfw_vessel_list_with_char_effort_catch_rev_subs", version, ".rds")))
+fuel_consumption_range_plot <- emissions_valued %>% 
+  group_by(flag) %>% 
+  summarise(fuel_low = sum(total_fuel_consumption_low, na.rm = T)/6,
+            fuel_high = sum(total_fuel_consumption_high, na.rm = T)/6) %>%
+  ggplot()+
+  geom_errorbar(aes(x = flag, ymin = fuel_low/1e6, ymax = fuel_high/1e6))+
+  theme_basic_html()+
+  theme(axis.text.x = element_text(angle = 45))+
+  scale_y_continuous(labels = scales::comma)+
+  labs(x = "Flag state",
+       y = "Avg. fuel consumption\n per year (million mt)")
+
+save_plots(fuel_consumption_range_plot,
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "avg_fuel_consumption_by_flag_all_years_v2.png"),
+           width_in = 6,
+           height_in = 4.5)
+
+fuel_consumption_range_plot
 ```
 
-## Fuel costs
-
 ```{r}
-fuel_cost_range_plot <- fuel_costs_out %>% 
-  left_join(vessel_list %>% dplyr::select(ssvid, year, flag)) %>%
-  dplyr::filter(year == 2021) %>%
-  group_by(year, flag) %>% 
-  summarise(fuel_cost_low = sum(total_fuel_cost_low, na.rm = T),
-            fuel_cost_high = sum(total_fuel_cost_high, na.rm = T)) %>%
+fuel_cost_range_plot <- emissions_valued %>% 
+  group_by(flag) %>% 
+  summarise(fuel_cost_low = sum(total_fuel_cost_low, na.rm = T)/6,
+            fuel_cost_high = sum(total_fuel_cost_high, na.rm = T)/6) %>%
   ggplot()+
   geom_errorbar(aes(x = flag, ymin = fuel_cost_low/1e6, ymax = fuel_cost_high/1e6))+
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Fuel cost (million USD)")
+       y = "Avg. fuel cost\n per year (million US$)")
 
 save_plots(fuel_cost_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", paste0("fuel_costs_by_flag_2021", version, ".png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "avg_fuel_costs_by_flag_all_years_v2.png"),
            width_in = 6,
            height_in = 4.5)
 
 fuel_cost_range_plot
 ```
-## Emissions from fuel
+
+```{r}
+# Let's also look at average fuel costs per day... These appear to be really high for the Faroe Islands... We might need to adjust there. 
+fuel_cost_per_day_range_plot <- emissions_valued %>% 
+  group_by(flag) %>% 
+  summarise(fuel_cost_low = mean(avg_fuel_cost_per_day_low, na.rm = T),
+            fuel_cost_high = mean(avg_fuel_cost_per_day_high, na.rm = T)) %>%
+  ggplot()+
+  geom_errorbar(aes(x = flag, ymin = fuel_cost_low, ymax = fuel_cost_high))+
+  theme_basic_html()+
+  theme(axis.text.x = element_text(angle = 45))+
+  scale_y_continuous(labels = scales::comma)+
+  labs(x = "Flag state",
+       y = "Avg. fuel cost per day (US$)")
+
+save_plots(fuel_cost_per_day_range_plot,
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "avg_fuel_costs_per_day_by_flag_all_years_v2.png"),
+           width_in = 6,
+           height_in = 4.5)
+
+fuel_cost_per_day_range_plot
+```
+
+### Emissions from fuel
 
 ```{r emissions-summary, message=F, warning=F}
 sum_by_flag <- fuel_costs_out %>% 
-  left_join(vessel_list %>% dplyr::select(ssvid, year, flag)) %>%
   group_by(flag, year) %>% 
   summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6) %>%
   ungroup() %>%
@@ -582,7 +431,7 @@ emissions_plot_flag <- ggplot(sum_by_flag) +
   theme_basic_html()
 
 save_plots(emissions_plot_flag,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", paste0("co2_emissions_by_flag_year", version, ".png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_by_flag_year_v2.png"),
            width_in = 6,
            height_in = 7)
 
@@ -590,33 +439,9 @@ emissions_plot_flag
 ```
 
 ```{r}
-# Graph by flag and year - same again, but even scale
-emissions_plot_flag_ss <- ggplot(sum_by_flag) + 
-  geom_point(aes(x=year, y=co2_emissions_high), color = 'red') + 
-  geom_line(aes(x=year, y=co2_emissions_high, id=flag), color = 'red') + 
-  geom_point(aes(x=year, y=co2_emissions_low), color = 'purple') + 
-  geom_line(aes(x=year, y=co2_emissions_low, id=flag), color = 'purple') + 
-  labs(x = "Year",
-       y = "CO2 Emissions (million mt)",
-       title = "Total CO2 emissions from fuel by flag state",
-       subtitle = "Red-high estimate, purple-low estimate") + 
-  facet_wrap(~flag, ncol = 3) + 
-  theme_basic_html()
-
-save_plots(emissions_plot_flag_ss,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", paste0("co2_emissions_by_flag_year_same_scale", version, ".png")),
-           width_in = 6,
-           height_in = 7)
-
-emissions_plot_flag_ss
-```
-
-```{r}
 fuel_emission_value_range_plot <- fuel_costs_out %>% 
-  left_join(vessel_list %>% dplyr::select(ssvid, year, flag)) %>%
-  dplyr::filter(year == 2021) %>%
-  group_by(year, flag) %>% 
-  summarize_at(vars(contains("c_value")), ~sum(., na.rm = T)/1e6) %>%
+  group_by(flag) %>% 
+  summarize_at(vars(contains("c_value")), ~sum(., na.rm = T)/6/1e6) %>%
   gather(group, value, contains("c_value")) %>%
   mutate(level = ifelse(grepl("low", group), "low", "high"),
          social_cost = ifelse(grepl("infl", group), "high", "low")) %>%
@@ -628,12 +453,56 @@ fuel_emission_value_range_plot <- fuel_costs_out %>%
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Value of C emissions from fuel (million USD)")
+       color = "SCC",
+       y = "Avg. value of CO2 emissions from fuel\n per year (million US$)")
 
 save_plots(fuel_emission_value_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", paste0("fuel_emissions_value_by_flag_2021", version, ".png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "avg_fuel_emissions_value_by_flag_all_years_v2.png"),
            width_in = 6,
            height_in = 4.5)
 
 fuel_emission_value_range_plot
+```
+
+```{r}
+figS11 <- fuel_consumption_range_plot /
+  fuel_cost_range_plot / 
+  fuel_emission_value_range_plot /
+  guide_area() + plot_annotation(tag_levels = "A") + plot_layout(heights = c(1,1,1, 0.3))
+  
+save_plots(figS11,
+           file.path(eu_project_dir, "figures", "03-main", "paper", "figS11.png"),
+           width_in = 5,
+           height_in = 8.5)
+
+figS11
+```
+
+
+## Tables
+
+```{r}
+# Fuel costs by year 
+fuel_costs_out %>% 
+  group_by(year) %>% 
+  summarise(fuel_cost_low_mil_usd = sum(total_fuel_cost_low, na.rm = T)/1e6, 
+            fuel_cost_high_mil_usd = sum(total_fuel_cost_high, na.rm = T)/1e6,
+            fuel_cost_low_mil_eur = (sum(total_fuel_cost_low, na.rm = T)/1e6)*1.15,
+            fuel_cost_high_mil_eur = (sum(total_fuel_cost_high, na.rm = T)/1e6)*1.15)%>% 
+  dplyr::mutate_if(is.numeric, round, 2) %>%
+  tail(3)
+```
+
+```{r}
+# Emissions from fuel by year 
+fuel_costs_out %>% 
+  group_by(year) %>% 
+  summarise(co2_low_mil_mt = sum(co2_emissions_low, na.rm = T)/1e6,
+            co2_high_mil_mt = sum(co2_emissions_high, na.rm = T)/1e6,
+            c_value_low_mil_usd = sum(c_value_low, na.rm = T)/1e6,
+            c_value_high_mil_usd = sum(c_value_high, na.rm = T)/1e6,
+            c_value_low_infl_mil_usd = sum(c_value_low_infl, na.rm = T)/1e6,
+            c_value_high_infl_mil_usd = sum(c_value_high_infl, na.rm = T)/1e6)%>% 
+  dplyr::mutate_if(is.numeric, round, 2) %>%
+  tail(3)
 ```
