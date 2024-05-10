@@ -20,36 +20,32 @@ This script loads cleaned catch, revenue, and subsidy data from Sea Around Us an
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific packages
-library(tidyverse)
-library(bigrquery)
-library(purrr)
 
 # Load helper script
 source(here::here("common.R"))
 
-# Version (for original, set to "")
-version <- "_v2"
-
 # SAU catch data 
 catch <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_OCT2023.csv"))
 
-# Effort data
-total_effort <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", paste0("gfw_total_effort_ssvid_by_year", version, ".rds")))
+# Effort data - 27,0502 vessel-years
+total_effort <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_ssvid_by_year_v2.rds"))
 
-# Vessel list
-vessel_list <- read_csv(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_complete_vessel_characteristics_by_year.csv")) %>%
+# Vessel list - 28,030 vessel-years
+vessel_list <- read_csv(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_complete_vessel_characteristics_by_year_v2.csv")) %>%
   mutate(ssvid = as.character(ssvid))
 
-# EEZs in the study
+# Study area
 eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_index.rds"))
 
 # Define plot directory
-plot_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue")
+fig_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue")
 ```
 
 # Allocate effort
 
 Let's add effort back to our vessel list with all of the other characteristics, and calculate the fraction of total fishing kWh for a given flag-year that each individual vessel was responsible for. 
+
+*Note (5/9/24) - We're moving forward with effort estimated from GFW's new trawling model.* 
 
 ```{r}
 # Add effort and rename some columns
@@ -57,6 +53,11 @@ vessel_list_effort <- vessel_list %>%
   left_join(total_effort %>% dplyr::select(ssvid, year, contains("total")), by = c("ssvid", "year")) %>%
   mutate_at(vars(contains("total")), ~ifelse(is.na(.), 0, .)) %>%
   rename_at(vars(contains("total")), ~str_replace(., "total_", ""))
+
+# Remove old estimates of effort and rename
+vessel_list_effort <- vessel_list_effort %>%
+  dplyr::select(-contains("old")) %>%
+  rename_at(vars(contains("trawl")), ~str_replace(., "_trawl", ""))
 
 # Calculate fraction of total annual effort by flag state for each vessel
 vessel_list_effort <- vessel_list_effort %>%
@@ -68,13 +69,8 @@ vessel_list_effort <- vessel_list_effort %>%
 
 # Wrangle catch, revenue, subsidy, and discard data
 
-Next, it's time to prepare our annual data by flag state from SAU so we can match it to our vessel list by flag-year. 
-
-*Note (6/29/23) - SAU data is not available for 2020 and 2021. We're therefore going to estimate catches, landed value, discards, discard value, and subsidies in those years proportionally based on the difference in observed effort for vessels in our sample. We assume the fraction of landings for human consumption remains constant from 2019.*
-
-Since we're missing data from 2020 and 2021, we'll assume landings, landed value, discards, discard value, and trawl subsidies were proportional to those in 2019, adjusted by the relative effort differences between the years. All monetary values have already been converted to 2021 USD. 
-
-*Note (Oct 2023) - We're assuming that the total amount of subsidies provided remained constant in 2016-2019. However the amount being provided to our fishery of interest varied in those years based on the relative fraction of all industrial landed value coming from bottom trawling in our area of interest. We could either assume that this amount remains constant for 2020 and 2021, or scale it based on effort as with everything else. For now, let's leave it constant.*
+Next, it's time to prepare the annual catch, revenue, subsidy, and discard data by flag state from SAU so we can match it to our vessel list by flag-year. Since SAU data is only availble between 2016 - 2019, and the subsidy data comes from 2018, we need to make a couple of assumptions in order to do so: 
+- We find the average landings, landed value, discards, discard value, and trawl subsidies per kWh between 2016 - 2019 and apply these to 2020 and 2021 based on total effort. All monetary values were already converted to 2021 USD. 
 
 ```{r}
 # Get total effort by flag and year in our data

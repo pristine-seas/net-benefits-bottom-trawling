@@ -112,6 +112,7 @@ eez_sf <- st_read(file.path(ps_data_dir, "marine-regions", "eez_v11.gpkg")) %>%
                 eez_area_km = area_km2)
 
 eez_sf_moll <- eez_sf %>%
+  #rmapshaper::ms_simplify(keep_shapes = T) %>%
   sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
 
 # Extract Gabon's EEZ boundaries
