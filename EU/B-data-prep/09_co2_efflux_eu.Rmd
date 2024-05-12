@@ -14,9 +14,6 @@ library(connections) # Note - connections was actually removed from CRAN in 2021
 # Load helper script
 source(here::here("common.R"))
 
-# Version
-version <- "_v2"
-
 # Path to the CO2 paper repository
 co2_paper_path <- file.path(emLab_projects_dir, "trawling-co2")
 
@@ -24,14 +21,14 @@ co2_paper_path <- file.path(emLab_projects_dir, "trawling-co2")
 model_ext <- terra::ext(europe_eez_sf)
 
 # And BQ parameters
-bq_dataset <- "trawling_economics_europe"
+bq_dataset <- "trawling_economics_europe_paper"
 
 # Load model functions
 source(here::here("model-functions", "co2_efflux_functions.R"))
 
 # Rerun analyses? 
 rerun_aggregate <- T # Takes about 5-10 minutes to run
-rerun_fleet <- T # Takes about 3 hours to run
+rerun_fleet <- F # Takes about 3 hours to run
 
 # Aqueous to atmospheric conversion factor
 atmospheric_fraction <- 0.55

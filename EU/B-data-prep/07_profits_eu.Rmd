@@ -20,27 +20,11 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
-# Version
-version <- "_v2"
-
 # Vessel list
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_total_costs_vessel_year_2021usd", version, ".rds")))
+vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_total_costs_vessel_year_2021usd_v2.rds"))
 ```
 
 # Profits
-
-Two different calculations of profits are done: 
-
-**Simple Profits**  
-
-Profits $P_{f,y}$ are calculated by year using:  
-
-$P_{f,y} = R_{f,y} - TC_{f,y}$  
-
-where $R_{f,y}$ represents revenue and $TC_{f,y}$ denotes total cost for fishing flag $f$ in year $y$. 
-
-
-**Subsidies**
 
 Profits including subsidies $P^*_{f,y}$ are calculated by flag-year using:
 
@@ -52,23 +36,35 @@ For each version, we'll have a low and high end estimate because of the range ca
 
 ```{r}
 profits <- vessel_list %>%
-  mutate(profit_low = rev_usd - total_cost_high,
-         profit_high = rev_usd - total_cost_low,
-         profit_subs_low = (rev_usd + bad_subs_usd) - total_cost_high,
-         profit_subs_high = (rev_usd + bad_subs_usd) - total_cost_low)
+  mutate(profit_low = (catch_value + bad_subs) - total_cost_high,
+         profit_high = (catch_value + bad_subs) - total_cost_low)
 
-write_rds(profits, file.path(eu_project_dir, "data", "02-processed", "costs", paste0("gfw_profits_vessel_year_2021usd", version, ".rds")))
+write_rds(profits, file.path(eu_project_dir, "data", "02-processed", "profits", "gfw_profits_vessel_year_2021usd_v2.rds"))
 ```
 
 # Summarize
 
+## Tables
+
 ```{r}
+# Annual
 profits %>%
   group_by(year) %>%
   summarize_at(vars(contains("profit")), ~sum(., na.rm = T)/1e6)
 ```
 
-## By year
+```{r}
+# Average annual by flag
+profits %>%
+  group_by(flag) %>%
+  summarize_at(vars(contains("profit")), ~sum(., na.rm = T)/6/1e6)
+```
+
+```{r}
+profits %>%
+  summarize_at(vars(contains("profit")), ~sum(., na.rm = T)/6/1e6)
+```
+## Figures
 
 ```{r}
 # Make plot of revenue by year
@@ -77,18 +73,36 @@ profit_year_graph <- profits %>%
   summarize_at(vars(contains("profit")), ~sum(., na.rm = T)) %>%
   ggplot() + 
   geom_errorbar(aes(x = year, ymin = profit_low/1e6, ymax = profit_high/1e6), width = 0.2, color = "midnightblue") +
-  geom_errorbar(aes(x = year, ymin = profit_subs_low/1e6, ymax = profit_subs_high/1e6), width = 0.2, color = "red") +
   geom_hline(yintercept = 0, lty = "solid")+
-  #annotate("text", x = 2020.75, y = avg_annual$avg_profit_low*1.4, label = paste0("$", round(avg_annual$avg_profit_low, 1), " million"))+
   labs(x = 'Year',
-       y = 'Profits (million USD)') + 
+       y = 'Profits (million US$)') + 
   theme_basic_html() 
 
 # Save
 save_plots(profit_year_graph,
-           file.path(eu_project_dir, "figures", "02-data-prep", "profits", paste0("profits_by_year", version, ".png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", "profits", "profits_by_year_v2.png"),
            width_in = 6,
-           height_in = 4)
+           height_in = 4.5)
 
 profit_year_graph
+```
+```{r}
+# Make plot of revenue by year
+profit_flag <- profits %>% 
+  group_by(flag) %>%
+  summarize_at(vars(contains("profit")), ~sum(., na.rm = T)/6) %>%
+  ggplot() + 
+  geom_errorbar(aes(x = flag, ymin = profit_low/1e6, ymax = profit_high/1e6), width = 0.2, color = "midnightblue") +
+  geom_hline(yintercept = 0, lty = "solid")+
+  labs(x = 'Year',
+       y = 'Avg. fishing profits\n per year (million US$)') + 
+  theme_basic_html() 
+
+# Save
+save_plots(profit_flag,
+           file.path(eu_project_dir, "figures", "02-data-prep", "profits", "avg_profits_by_flag_all_years_v2.png"),
+           width_in = 6,
+           height_in = 4.5)
+
+profit_flag
 ```
