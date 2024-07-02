@@ -1,0 +1,285 @@
+---
+title: "Additionality"
+number-sections: false
+date: today
+format: 
+  html:
+    self-contained: true
+    code-fold: true
+    toc: true
+    toc-location: right
+---
+
+```{r, message = F, warning = F, fig.width = 10, fig.height = 10, echo = F}
+library(paletteer)
+library(sf)
+library(bigrquery)
+library(gt)
+library(terra)
+library(tidyverse)
+library(PristineSeasR)
+
+knitr::opts_chunk$set(eval = F, warning = F, message = F, include = F, echo = F)
+
+PristineSeasR::set_ps_paths(email = "marine.data.science@ngs.org")
+
+exp_id <- "PLW_2024"
+
+ps_data_path <- file.path(ps_science_path, "datasets/")
+
+eu_project_dir <- file.path(ps_science_path, "projects", "prj-EU-trawl")
+
+bigrquery::bq_auth(email = "marine.data.science@ngs.org")
+
+bq_connection <- DBI::dbConnect(bigrquery::bigquery(), 
+                                project = "pristine-seas")
+```
+
+# Study Area
+
+```{r}
+eez_sf <- st_read(file.path(ps_data_path, "marine-regions", "eez_v11.gpkg")) %>%
+  janitor::clean_names() %>%
+  dplyr::select(mrgid,
+                eez_name = geoname,
+                eez_type = pol_type,
+                eez_ter1_name = territory1,
+                eez_ter1_iso3 = iso_ter1,
+                eez_sov1_name = sovereign1,
+                eez_ter2_name = territory2,
+                eez_ter2_iso3 = iso_ter2,
+                eez_sov2_name = sovereign2,
+                eez_ter3_name = territory3,
+                eez_ter3_iso3 = iso_ter3,
+                eez_sov3_name = sovereign3,
+                eez_area_km = area_km2)
+# Mollewide projection
+prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
+
+eez_sf_moll <- eez_sf %>%
+  #rmapshaper::ms_simplify(keep_shapes = T) %>%
+  sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
+
+# Load EEZ index file, add spatial info back in and simplify. 
+eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_index.Rds")) %>%
+  left_join(eez_sf %>% dplyr::select(eez_id = mrgid, eez_area_km, geom), by = "eez_id") %>%
+  st_as_sf() %>%
+  rmapshaper::ms_simplify(keep_shapes = T)
+
+# Convert eez file into a SpatVect, but keep individual EEZ areas
+eez_vect <- terra::vect(eez_index)
+
+# Combine all of our EEZ areas into a single study area vector
+study_area_vect <- vect(eez_index %>%
+  st_union() %>%
+  st_make_valid())
+```
+
+# Trawlable area
+
+## Actual 
+
+```{r}
+bigrquery::bq_auth(email = "juanmayorga@ucsb.edu")
+
+bq_connection <- DBI::dbConnect(bigrquery::bigquery(), 
+                                project = "emlab-gcp", 
+                                dataset = "trawling_economics_europe_paper")
+
+gfw_binned_effort_by_ssvid <- tbl(bq_connection,
+                                  "gfw_binned_effort_by_ssvid_v2")
+
+trawl_binned_effort <- gfw_binned_effort_by_ssvid |> 
+  group_by(year, eez_id, lon_bin, lat_bin) |> 
+  summarize(fishing_hours_trawl = sum(fishing_hours_trawl),
+            fishing_effort_kwh_trawl = sum(fishing_effort_kwh_trawl),
+            swept_area_m2_trawl = sum(swept_area_m2_trawl)) |> 
+  ungroup() |> 
+  group_by(eez_id, lon_bin, lat_bin) |> 
+  summarize(fishing_hours_trawl = mean(fishing_hours_trawl),
+            fishing_effort_kwh_trawl = mean(fishing_effort_kwh_trawl),
+            swept_area_m2_trawl = mean(swept_area_m2_trawl)) |> 
+  ungroup() |> 
+  collect()
+
+trawl_binned_effort <- trawl_binned_effort |> 
+  filter(fishing_effort_kwh_trawl > 1) 
+
+trawl_raster <- trawl_binned_effort |> 
+  select(lon_bin, lat_bin, fishing_hours_trawl) |> 
+  terra::rast(type="xyz", crs = "EPSG:4326") 
+
+actual_trawled_area <- terra::expanse(trawl_raster, 
+                                      unit = "km", 
+                                      transform = TRUE)
+```
+
+```{r}
+options(scipen = 999)
+library(rnaturalearth)
+library(ggtext)
+
+land <- ne_countries(scale = 10, continent = "Europe", returnclass = "sv") |> 
+  terra::crop(terra::ext(study_area_vect))
+
+ggplot() +
+  tidyterra::geom_spatvector(data = study_area_vect, 
+                             fill = "transparent",
+                             col = "black",
+                             linetype = "dashed", 
+                             linewidth = .1)+
+  tidyterra::geom_spatvector(data = land, fill = "#1E1A1D", col = "transparent")+
+  tidyterra::geom_spatraster(data = trawl_raster)+
+  tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
+                                   trans = "log10")+
+  coord_sf(expand = FALSE)+
+  ggthemes::theme_map()+
+  labs(title = "Average bottom trawling effort (2016-2021)",
+       subtitle = "Total area of cells fished : 1.6 million km<sup>2</sup>",
+       caption = "1km<sup>2</sup> resolution",
+       fill = "Trawling KwH")+
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown())
+
+ggsave("additionality_trawl_area.pdf", width = 10)
+```
+
+# Protected Seas
+
+## LFP 4 and 5
+
+```{r}
+# - 0: Allowed
+# - 1: Prohibited
+# - 2: Restricted
+# - 3: N/A
+
+lfp_4_5 <- sf:::st_read(file.path(ps_data_path, 
+                                  "Protected-seas/Pristine Seas - Juan Mayorga/ProtectedSeas_NavigatorData_LFP4_5",
+                                  "ProtectedSeas_NavigatorData_LFP4_5.shp")) |> 
+  janitor::clean_names() |> 
+  vect() %>%
+  makeValid() |> 
+  mutate(trawling_regs = case_when(bottom_tra == "0" ~ "Allowed",
+                                   bottom_tra == "1" ~ "Prohibited",
+                                   bottom_tra == "2" ~ "Restricted",
+                                   bottom_tra == "3" ~ NA_character_))
+
+# Clip the database of protected areas to the boundaries of our study area
+EU_lfp_4_5 <- terra::crop(lfp_4_5, study_area_vect)
+
+EU_lfp_4_5_info <- EU_lfp_4_5 |> 
+  arrange(desc(total_area)) |> 
+  as_tibble()
+
+EU_lfp_4_5 <- EU_lfp_4_5 |> replace_na(list(trawling_regs = "Unknown"))
+
+EU_lfp_4_5_info <- EU_lfp_4_5_info |> replace_na(list(trawling_regs = "Unknown"))
+
+ggplot() +
+  tidyterra::geom_spatvector(data = study_area_vect, 
+                             fill = "transparent",
+                             col = "black",
+                             linetype = "dashed", 
+                             linewidth = .1)+
+  tidyterra::geom_spatvector(data = land, fill = "#1E1A1D", col = "transparent")+
+  tidyterra::geom_spatvector(data = EU_lfp_4_5 |> 
+                               filter(trawling_regs != "Allowed"), 
+                             aes(fill = trawling_regs,
+                                 col = trawling_regs),
+                             linewidth = 0.08)+
+  coord_sf(expand = FALSE)+
+  ggthemes::theme_map()+
+  labs(title = "Bottom trawling restrictions in the EU",
+       subtitle = "Total area: 6075 km<sup>2</sup>",
+       caption = "Source: Protected Seas, LFP 4 and 5",
+       fill = "",
+       col = "")+
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown())+
+  scale_color_manual(values = c("#D01556FF", "#EFDC60FF","#7CCA89FF"))+
+  scale_fill_manual(values = c("#D01556FF", "#EFDC60FF","#7CCA89FF"))
+
+ggsave("additionality_mpas.pdf", width = 10)
+```
+
+```{r}
+popup_table <- EU_lfp_4_5 |> 
+  st_as_sf() |> 
+  select(site_name, total_area) |> 
+  leafpop::popupTable()
+
+library(mapview)
+
+mapview(EU_lfp_4_5,
+        zcol = c(trawling_regs = "trawling_regs"), 
+        legend = TRUE,
+        col.regions = paletteer_d('awtools::mpalette',n = 4),
+        map.types = c("Esri.WorldImagery"),
+        layer.name = "trawling_regs",
+        popup = popup_table)
+```
+
+```{r}
+ggstatsplot::ggbetweenstats(data = EU_lfp_4_5_info |> 
+                              filter(total_area < 500, trawling_regs != "Allowed"), 
+                            x = trawling_regs, 
+                            y = total_area, 
+                            type = "nonparametric",
+                            title = "Area of bottom trawling restrcitions", 
+                            xlab = "", 
+                            ylab = "Area",
+                            ggplot.component = list(scale_color_manual(values = c("#D01556FF", "#EFDC60FF","#7CCA89FF"))))
+```
+
+```{r}
+tmp <- EU_lfp_4_5 |> 
+  summarize(n_mpas = n_distinct(site_id),
+            min_size = min(total_area),
+            avg_size = mean(total_area),
+            max_size = max(total_area),
+            sum_total_area = sum(total_area))
+
+expanse(tmp, unit ="km")
+
+tmp$sum_total_area
+```
+
+
+```{r}
+tmp <- EU_lfp_4_5 |> 
+  mutate(area_km2 = expanse(EU_lfp_4_5, unit ="km")) |> 
+  mutate(diff = area_km2 - total_area) |> 
+  arrange(desc(diff)) |> 
+  select(site_id, site_name, country, area_km2, total_area, diff) |> 
+  as_tibble() |> 
+  mutate_if(is.numeric, round, 2)
+
+tmp |> summarize(sum(total_area),
+                 sum(area_km2))
+```
+
+```{r}
+mpa_summary <- EU_lfp_4_5 |> 
+  group_by(trawling_regs) |> 
+  summarize(n_mpas = n_distinct(site_id),
+            min_size = min(total_area),
+            avg_size = mean(total_area),
+            max_size = max(total_area),
+            sum_total_area = sum(total_area)) 
+
+mpa_summary |> 
+  mutate(area_km2 = expanse(mpa_summary, unit ="km")) |> 
+  as_tibble() |> 
+  mutate_if(is.numeric, round, 2) |> 
+  janitor::adorn_totals()
+```
+
+```{r}
+100*(6075/(actual_trawled_area$area + 6075))
+```
+
+
+
+
+
