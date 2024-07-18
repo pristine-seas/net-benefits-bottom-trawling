@@ -30,7 +30,7 @@ Create a table of EEZ information for all European states of interest that we wi
 - Iceland
 
 *Note (3/27/23) - Added Iceland and UK territories (Guernsey and Jersey)*
-*Note (6/29/23) - Decided not to include Greenland, or the European EEZ areas of Albania, Montenegro, Turkey (Med + Black Sea), Georgia, Ukraine, and Russia (Baltic Sea, Barents Sea + Black Sea) for now*
+*Note (6/29/23) - Decided not to include Greenland, or the European EEZ areas of Albania, Montenegro, Turkey (Med + Black Sea), Georgia, Ukraine, and Russia (Baltic Sea, Barents Sea + Black Sea)*
 *Note (4/24/24) - Removed the Azores, Madeira, and the Canary Islands*
 
 ```{r query-geographic-boundaries}
