@@ -1,5 +1,5 @@
 ---
-title: "Vessels of interest - AIS data"
+title: "Identify vessels of interest - AIS data"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -81,7 +81,7 @@ To identify potential vessels of interest for this analysis, we're going to remo
 if(rerun_sql){
   
 sql_trawlers <- paste0("CREATE OR REPLACE TABLE
-trawling_economics_europe_paper.gfw_vessels_of_interest AS
+trawling_economics_europe_paper.gfw_vessel_years_of_interest_raw AS
 
 WITH
 
