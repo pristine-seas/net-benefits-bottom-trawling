@@ -1,5 +1,5 @@
 ---
-title: "Labor costs"
+title: "Estimate labor costs"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -23,29 +23,25 @@ source(here::here("common.R"))
 # Read in EU and Norway labor cost data
 eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_by_segment_2016_2021.csv"))
 nor_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs","nor_ref_trawls_2016_2019.csv"))
-isl_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "isl_ref_all_1997_2022.csv"))
 
 # Vessel list
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs_v2.rds"))
+vessel_years_to_include <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
 ```
 
 # Estimate labor costs
 
-We first need to calculate estimates of average labor cost per vessel, per day, and per employee. Labor costs are for crew wages and value of unpaid labor are totals across all vessels in each flag-year-length class-gear group. To find an average per vessel estimate, the total crew wages, value of unpaid labor, and days at sea are divided by the number of vessels in each category and then labor costs are calculated. 
+We first need to calculate estimates of average labor cost per vessel, per day, and per employee. Total labor costs include crew wages and the value of unpaid labor are totals across all vessels. To find an average per vessel estimate, the total crew wages, value of unpaid labor, and days at sea are divided by the number of vessels in each category and then labor costs are calculated. 
 
 ## Norway
 
-All economic values are in nominal NOK. We want to bring these to 2021 NOK first, then convert to USD. All values (other than number of vessels), are already averages per vessel.
+All economic values are in nominal NOK. We want to bring these to 2021 NOK first, then convert to USD. All values (other than number of vessels), are already averages per vessel. We only have Norway data from 2016 - 2019. 
 
 This method, first inflating local currency and then converting to USD, is recommended by [Turner et al. 2019](https://www.sciencedirect.com/science/article/pii/S1098301519321497) for currency conversions where there is high use of nontradable resources (such as labor inputs). The exchange rate for 2021 is the annual exchange rate for converting foreign currencies into US Dollars taken from the [IRS](https://www.irs.gov/individuals/international-taxpayers/yearly-average-currency-exchange-rates) for the "Euro Zone". 
-
-*Note - We only have Norway data from 2016 - 2019.*
 
 ```{r}
 # Inflation rates relative to 2021
 nok_rates <- data.frame(year = 2016:2021,
                         infl_rate = c(1.124, 1.087, 1.064, 1.031, 1.010, 1))
-
 # 2021 conversion for KRO to USD = 0.1164 average
 
 # Inflate NOK to 2021 NOK, then convert to USD.
@@ -62,18 +58,9 @@ nor_labor_cost_usd <- nor_dat %>%
   dplyr::select(flag, year, labor_cost_per_day, labor_cost_per_vessel, labor_cost_per_kw, total_operating_cost)
 ```
 
-## Iceland
-
-*Note - Need to figure out the number of vessels these values apply to before we can apply them. Excluding for now.*
-
-<!-- ```{r} -->
-<!-- isl_labor_cost_clean <- isl_dat %>% -->
-<!--   dplyr::filter(year >= 2016 & year <= 2021) -->
-<!-- ``` -->
-
 ## EU fleet 
 
-All economic values are in nominal Euros and are first inflated to 2021 Euros and then converted to 2018 USD. 
+All economic values are in nominal Euros and are first inflated to 2021 Euros and then converted to 2021 USD. We only have EU labor cost data from 2016 - 2020.  
 
 Inflation rates are based on the CPI using the formula $CPI_{2021}~/~CPI_{2015}$ and all CPI values are annual averages from [EuroStat](https://ec.europa.eu/eurostat/databrowser/view/PRC_HICP_AIND__custom_1465465/default/table?lang=en). The 2021 CPI value is not available from that source, so we used the monthly value from [YCharts](https://ycharts.com/indicators/europe_consumer_price_index) for July 2021. 
 
@@ -84,7 +71,6 @@ This method, first inflating local currency and then converting to USD, is recom
 eu_rates <- data.frame(year = 2016:2021,
                        cpi = c(100.23, 101.78, 103.56, 104.80, 105.06, 109.14)) %>%
   mutate(infl_rate = cpi[year == 2021]/cpi)
-
 # 2021 conversion: 1 EUR = 1.183 USD
 
 # Tidy EU data, inflate to 2021 EUR, then convert to 2021 USD
@@ -106,15 +92,14 @@ eu_labor_cost_usd <- eu_dat %>%
             labor_per_vessel = sum(labor_total_costs, na.rm = T)/sum(vessels, na.rm = T)) %>%
   ungroup() %>%
   left_join(eu_rates %>% dplyr::select(-cpi), by = "year") %>%
-  # Inflate 2015 Euros from the report to 2018 Euros 
-  dplyr::mutate_at(vars(contains("per")), ~. *infl_rate) %>%
+  dplyr::mutate_at(vars(contains("per")), ~. *infl_rate) %>%  # Inflate 2015 Euros from the report to 2021 Euros 
   dplyr::select(flag, year, gear_code, gear_name, length_class, vessels, contains("per")) %>%
-  dplyr::mutate_at(vars(contains("per")), ~.*1.183) %>%
+  dplyr::mutate_at(vars(contains("per")), ~.*1.183) %>%  # Convert 2021 Euros to 2021 USD
   mutate_at(vars(contains("per")), ~ifelse(. == Inf, NA, .)) %>%
-  na.omit() %>%
-  ungroup()
+  ungroup() %>%
+  arrange(flag, year)
 
-# Add values for 2021
+# Estimate values for 2021
 eu_2021 <- eu_labor_cost_usd %>%
   dplyr::filter(year == 2020) %>%
   mutate(year = 2021)
@@ -161,7 +146,6 @@ eu_labor_cost_y <- eu_labor_cost_usd %>%
 # Estimate vessel-level labor costs
 
 We use the following ranked system of gapfilling to apply our calculated labor costs to vessels in our sample: 
- <!-- 1. Icelandic vessels - Fill with costs by year for only Icelandic trawlers (2016 - 2021) -->
  1. Norwegian vessels - Fill with costs by year for only Norwegian trawlers (2016 - 2019).
  2. All remaining vessels - Fill with costs by year, flag, length class, and gear group
  3. All remaining vessels - Fill with costs by year and length class
@@ -169,37 +153,30 @@ We use the following ranked system of gapfilling to apply our calculated labor c
  5. All remaining vessels - Fill with costs by year 
 
 ```{r}
-# Check that days + gap days isn't > 365 - since gaps aren't incorporated, we don't have any with more than 365 days
-check_total_days <- vessel_list %>% 
-  dplyr::mutate(total_days = active_days) %>% 
-  dplyr::filter(total_days > 365) 
-
 # Flags using length class 0-6 and 6-12 (instead of 0-10)
 flags_0_6 <- c("BGR", "CYP", "ESP", "FRA", "GRC", 
                "HRV", "ITA", "MLT", "ROU", "SVN")
 
 # Get vessel-year data to match the length classes in EU data
-vessel_list_out <- vessel_list %>% 
-  distinct(ssvid, year, flag, gear_group, length_m, active_days, fishing_days, crew_size, tonnage_gt, engine_power_kw) %>% 
-  mutate(fte_crew = round((active_days/83)*crew_size, 0)) %>%  # NOTE - FIX THIS CALCULATION LATER IF WE DECIDE TO USE
-  
+vessel_years_to_include_adjusted <- vessel_years_to_include %>% 
+  distinct(ssvid, year, flag, gear_group, length_m, active_days, fishing_days_trawl, crew_size, tonnage_gt, engine_power_kw) %>% 
   # Adjust length classes to match the EU breakdown (some flags use 0-6 & 6-12 instead of 0-10 & 10-12)
   # Adjust length classes for Norway's fleet using 0-11, 11-28, 28+
   dplyr::mutate(length_class = as.character(cut(length_m,  breaks = c(0,10,12,18,24,40,200), right = F))) %>%
   dplyr::mutate(length_class = case_when(flag %in% flags_0_6 & length_m < 6 ~ '[0,6)',
                                          flag %in% flags_0_6 & (length_m >= 6 & length_m < 12) ~ '[6,12)',
-                                         # flag == 'NOR' & length_m < 11 ~ '[0,11)',
-                                         # flag == 'NOR' & (length_m >= 11 & length_m < 28) ~ '[11,28)',
-                                         # flag == 'NOR' & length_m >= 28 ~ '[28,200)', 
+                                         flag == 'NOR' & length_m < 11 ~ '[0,11)',
+                                         flag == 'NOR' & (length_m >= 11 & length_m < 28) ~ '[11,28)',
+                                         flag == 'NOR' & length_m >= 28 ~ '[28,200)',
                                          TRUE ~ length_class)) %>%
   mutate(gear_code = case_when(gear_group %in% c("TD") ~ "DRB",
                                gear_group == "BT" ~ "TBB", 
                                gear_group == "OT" ~ "DTS"))
 ```
 
-Norway
+## Norway
 
-*Note - the labor costs per kW calculated from this data are more than double those for the EU vessels. I suspect this is a result of the data we pulled corresponding to very large vessels. We're only looking at the cod trawlers (and supposedly other trawlers, but there are only 35 total) which have an average length of 60+ m. These are very large boats. I think we might need to pull the data by size class if we want more realistic cost estimates. Therefore, we're going to skip applying Norway specific costs for now.*
+*Note - the labor costs per kW calculated from the Norwegian data are more than double those for the EU vessels. I suspect this is a result of the data we pulled corresponding to very large vessels. We're only looking at the cod trawlers (and supposedly other trawlers, but there are only 35 total) which have an average length of 60+ m. These are very large boats. I think we might need to pull the data by size class if we want more realistic cost estimates. Therefore, we're going to skip applying Norway specific costs for now.*
 
 <!-- ```{r} -->
 <!-- # Add labor costs per day - already all in 2021 USD -->
@@ -215,86 +192,84 @@ Norway
 <!--   dplyr::select(-contains("per")) -->
 <!-- ``` -->
 
-Then for the EU, let's estimate labor costs by matching by year, flag state, length class, and gear type. 
+## Other Vessels
+
+Then for all other vessels, let's estimate labor costs by matching by year, flag state, length class, and gear type. 
 
 ```{r}
-# Add labor costs per day - already all in 2021 USD
-vessel_year_labor_costs_yflg <- vessel_list_out %>% 
+# Add labor costs using year, flag, length class, and gear code - 22,111 vessel-years
+labor_costs_yflg <- vessel_years_to_include_adjusted %>% 
   left_join(eu_labor_cost_yflg, by = c("year", "flag", "length_class", "gear_code")) %>%
   dplyr::filter(!is.na(labor_per_vessel)) %>% 
   mutate(labor_day = labor_per_day*active_days,
          labor_crew = labor_per_crew*crew_size,
-         labor_fte_crew = labor_per_fte*fte_crew,
          labor_gt = labor_per_gt*tonnage_gt,
          labor_kw = labor_per_kw*engine_power_kw,
          labor_vessel = labor_per_vessel) %>%
   dplyr::select(-contains("per"))
 
 # out
-vessel_year_labor_costs_out <- vessel_year_labor_costs_yflg 
+labor_costs_out <- labor_costs_yflg 
 ```
 
 Second, we'll match by year, and length class. 
 
 ```{r}
-# Add labor costs
-vessel_year_labor_costs_yl <- vessel_list_out %>% 
-  dplyr::anti_join(vessel_year_labor_costs_out, by = c("ssvid", "year")) %>% 
+# Add labor costs using year and length class - 4,777 entries
+labor_costs_yl <- vessel_years_to_include_adjusted %>% 
+  dplyr::anti_join(labor_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_labor_cost_yl, by = c("year", "length_class")) %>%
   dplyr::filter(!is.na(labor_per_vessel)) %>% 
   mutate(labor_day = labor_per_day*active_days,
          labor_crew = labor_per_crew*crew_size,
-         labor_fte_crew = labor_per_fte*fte_crew,
          labor_gt = labor_per_gt*tonnage_gt,
          labor_kw = labor_per_kw*engine_power_kw,
          labor_vessel = labor_per_vessel) %>%
   dplyr::select(-contains("per")) 
 
 # out
-vessel_year_labor_costs_out <- vessel_year_labor_costs_out %>%
-  bind_rows(vessel_year_labor_costs_yl) 
+labor_costs_out <- labor_costs_out %>%
+  bind_rows(labor_costs_yl) 
 ```
 
 Third, by year and flag state. 
 
 ```{r}
-# Add labor costs
-vessel_year_labor_costs_yf <- vessel_list_out %>% 
-  dplyr::anti_join(vessel_year_labor_costs_out, by = c("ssvid", "year")) %>% 
+# Add labor costs using year and flag - 11 vessel-years
+labor_costs_yf <- vessel_years_to_include_adjusted %>% 
+  dplyr::anti_join(labor_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_labor_cost_yf, by = c("year", "flag")) %>%
   dplyr::filter(!is.na(labor_per_vessel)) %>% 
   mutate(labor_day = labor_per_day*active_days,
          labor_crew = labor_per_crew*crew_size,
-         labor_fte_crew = labor_per_fte*fte_crew,
          labor_gt = labor_per_gt*tonnage_gt,
          labor_kw = labor_per_kw*engine_power_kw,
          labor_vessel = labor_per_vessel) %>%
   dplyr::select(-contains("per")) 
 
 # out
-vessel_year_labor_costs_out <- vessel_year_labor_costs_out %>%
-  bind_rows(vessel_year_labor_costs_yf)
+labor_costs_out <- labor_costs_out %>%
+  bind_rows(labor_costs_yf)
 ```
 
-Lastly, just by year. Actually we don't even need this step. 
+Lastly, just by year.
 
 ```{r}
-# Add labor costs
-vessel_year_labor_costs_y <- vessel_list_out %>% 
-  dplyr::anti_join(vessel_year_labor_costs_out, by = c("ssvid", "year")) %>% 
+# Add labor costs using year - 905 vessel-years
+labor_costs_y <- vessel_years_to_include_adjusted %>% 
+  dplyr::anti_join(labor_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_labor_cost_y, by = c("year")) %>%
   dplyr::filter(!is.na(labor_per_vessel)) %>% 
   mutate(labor_day = labor_per_day*active_days,
          labor_crew = labor_per_crew*crew_size,
-         labor_fte_crew = labor_per_fte*fte_crew,
          labor_gt = labor_per_gt*tonnage_gt,
          labor_kw = labor_per_kw*engine_power_kw,
          labor_vessel = labor_per_vessel) %>%
   dplyr::select(-contains("per"))
 
-# out - we have all 27,947 vessel-years
-vessel_year_labor_costs_out <- vessel_year_labor_costs_out %>%
-  bind_rows(vessel_year_labor_costs_y)
+# Out - we have all 27,804 vessel-years so we're good
+labor_costs_out <- labor_costs_out %>%
+  bind_rows(labor_costs_y)
 ```
 
 ## Compare
@@ -302,7 +277,7 @@ vessel_year_labor_costs_out <- vessel_year_labor_costs_out %>%
 Before finalizing labor costs, lets compare how total labor costs differ by flag state depending on which metric we use to estimate them. This will help us decide which should be our final method. 
 
 ```{r}
-labor_cost_experiment_plot <- vessel_year_labor_costs_out %>% 
+labor_cost_experiment_plot <- labor_costs_out %>% 
   gather("metric", "value", contains("labor")) %>%
   mutate(metric = str_replace(metric, "labor_", "")) %>%
   group_by(year, flag, metric) %>% 
@@ -318,20 +293,18 @@ labor_cost_experiment_plot <- vessel_year_labor_costs_out %>%
   facet_wrap(~year)
 
 save_plots(labor_cost_experiment_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_using_different_methods_by_flag_v2.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_by_flag_year_method_comp.png"),
            width_in = 6,
            height_in = 6)
 
 labor_cost_experiment_plot
 ```
-What we're seeing is that labor costs estimated using the per crew member (or per FTE crew member) are some of the highest. Costs estimated using the per day or per vessel are next highest, but are often erratic. Finally, those calculated based on the averages per kw or per gt are the lowest and most stable across flag states. 
-
 ```{r}
-labor_cost_experiment_plot_totals <- vessel_year_labor_costs_out %>% 
+labor_cost_experiment_plot_totals <- labor_costs_out %>% 
   gather("metric", "value", contains("labor")) %>%
   mutate(metric = str_replace(metric, "labor_", "")) %>%
   group_by(year, metric) %>% 
-  summarise(labor_cost = sum(value)) %>%
+  summarise(labor_cost = sum(value, na.rm = T)) %>%
   ggplot()+
   geom_point(aes(x = year, y = labor_cost/1e6, color = metric), stat = "identity")+
   geom_line(aes(x = year, y = labor_cost/1e6, group = metric, color = metric))+
@@ -342,26 +315,26 @@ labor_cost_experiment_plot_totals <- vessel_year_labor_costs_out %>%
        y = "Labor cost (million USD)")
 
 save_plots(labor_cost_experiment_plot_totals,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_using_different_methods_by_year_v2.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_by_year_method_comp.png"),
            width_in = 6,
            height_in = 4)
 
 labor_cost_experiment_plot_totals
 ```
+What we're seeing is that labor costs estimated using the per crew member are highest. Costs estimated using the per day or per vessel are next highest, but are often erratic. Finally, those calculated based on the averages per kw or per gt are the lowest and most stable across flag states. 
 
 Let's estimate total labor costs using the calculation based on kW. Though it's very similar to that calculated from active days, so we could also use that if it makes more sense.  
 
-For 2021, total personnel costs (+ value of unpaid labor) for all EU LSF were estimated to be 1,367 million Euros (in 2020 prices). If we only include EU Member states, we estimate 1137 million euros for 2021. Our estimated number of crew is also similar, around 50,000. Of course our vessels should only be a subset of the entire EU LSF, but we're definitely in the right ballpark. 
+For 2021, total personnel costs (+ value of unpaid labor) for all EU LSF were estimated to be 1,367 million Euros (in 2020 prices). If we only include EU Member states, we estimate 1074 million euros for 2021. Our estimated number of crew is also similar, around 48,000. Of course our vessels should only be a subset of the entire EU LSF, but we're on the right order of magnitude. 
 
 ```{r}
 # Labor costs by year 
-vessel_year_labor_costs_out %>% 
+labor_costs_out %>% 
   dplyr::filter(flag %in% eu_states_iso3) %>%
   group_by(year) %>% 
   summarise(labor_cost_mil_usd = sum(labor_kw)/1e6,
             labor_cost_mil_eur = (sum(labor_kw)/1e6)*1.15,
-            crew_jobs = round(sum(crew_size)),
-            fte_crew = sum(fte_crew)) %>%
+            crew_jobs = round(sum(crew_size))) %>%
   dplyr::mutate_if(is.numeric, round, 2) %>%
   tail(3)
 ```
@@ -370,13 +343,11 @@ vessel_year_labor_costs_out %>%
 
 ```{r}
 # Add labor costs per day - already all in 2021 USD
-vessel_year_labor_costs_final <- vessel_year_labor_costs_out %>% 
-  dplyr::select(ssvid, year, flag, length_class, gear_group, crew = crew_size, fte_crew, labor_cost = labor_kw)
-```
+labor_costs_final <- labor_costs_out %>% 
+  dplyr::select(ssvid, year, length_class, labor_cost = labor_kw)
 
-```{r}
 # Save
-write_rds(vessel_year_labor_costs_final, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_labor_costs_vessel_year_2021usd_v2.rds"))
+write_rds(labor_costs_final, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_labor_costs_include.rds"))
 ```
 
 # Summarize
@@ -384,9 +355,9 @@ write_rds(vessel_year_labor_costs_final, file.path(eu_project_dir, "data", "02-p
 ## Figures
 
 ```{r}
-labor_cost_plot <- vessel_year_labor_costs_final %>% 
+labor_cost_plot <- labor_costs_out %>% 
   group_by(flag, gear_group) %>% 
-  summarise(labor_cost = sum(labor_cost, na.rm = T)/6) %>%
+  summarise(labor_cost = sum(labor_kw, na.rm = T)/6) %>%
   ggplot()+
   geom_bar(aes(x = flag, y = labor_cost/1e6, fill = gear_group), stat = "identity")+
   theme_basic_html()+
@@ -397,17 +368,17 @@ labor_cost_plot <- vessel_year_labor_costs_final %>%
        y = "Avg. labor cost\n per year (million US$)")
 
 save_plots(labor_cost_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "avg_labor_costs_by_flag_all_years_v2.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_costs_by_flag_all_years_avg.png"),
            width_in = 6,
            height_in = 4.5)
 
 labor_cost_plot
 ```
+
 ```{r}
 # Summarize by type and flag
-crew_size_distribution <- vessel_year_labor_costs_final %>%
-  dplyr::filter(year == 2021) %>%
-  mutate(crew_size = ifelse(crew > 50, 50, crew)) %>%
+crew_size_distribution <- labor_costs_out %>%
+  mutate(crew_size = ifelse(crew_size > 50, 50, crew_size)) %>%
   ggplot()+
   ggridges::geom_density_ridges(aes(x = crew_size, y = fct_rev(flag), fill = gear_group), alpha = 0.7)+
   theme_basic_html()+
@@ -415,36 +386,37 @@ crew_size_distribution <- vessel_year_labor_costs_final %>%
 
 # Save
 save_plots(crew_size_distribution,
-           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", "gfw_crew_size_distribution_2021_v2.png"),
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "costs", "crew_size_distribution_by_flag_gear_all_years.png"),
            width_in = 6,
            height_in = 6)
 
 crew_size_distribution
 ```
+
+### Comp plot
+
 ```{r}
-figS12 <- (crew_size_distribution + theme(legend.position = "none")) /
+labor_crew_comparison_plot <- (crew_size_distribution + theme(legend.position = "none")) /
   labor_cost_plot /
   guide_area() + plot_layout(heights = c(2,1,0.3)) + plot_annotation(tag_levels = "A")
 
-save_plots(figS12,
-           file_name = file.path(eu_project_dir, "figures", "03-main", "paper", "figS12.png"),
-           width_in = 5,
-           height_in = 7.5)
+save_plots(labor_crew_comparison_plot,
+           file_name = file.path(eu_project_dir, "figures", "02-data-prep", "costs", "labor_cost_crew_size_combination_plot_all_years.png"),
+           width_in = 8,
+           height_in = 10)
 
-figS12
+labor_crew_comparison_plot
 ```
-
 
 ## Tables
 
 ```{r}
 # Labor costs by flag and year
-vessel_year_labor_costs_final %>% 
+labor_costs_out %>% 
   group_by(flag) %>% 
-  summarise(labor_cost_mil_usd = sum(labor_cost)/6/1e6,
-            labor_cost_mil_eur = (sum(labor_cost)/6/1e6)*1.15,
-            crew_jobs = round(sum(crew)/6),
-            fte_jobs = sum(fte_crew)/6) %>%
+  summarise(labor_cost_mil_usd = sum(labor_kw)/6/1e6,
+            labor_cost_mil_eur = (sum(labor_kw)/6/1e6)*1.15,
+            crew_jobs = round(sum(crew_size)/6)) %>%
   dplyr::mutate_if(is.numeric, round, 3)
 ```
 

@@ -67,12 +67,6 @@ emLab_projects_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb
 year_min <- 2016
 year_max <- 2021
 
-### Color palettes
-# 
-# isscaap_div_pal <- "x"
-# names(isscaap_div_pal) <- c("Abalones, winkles, conchs" = "" 
-#                             "Brown seaweeds", "Carps, barbels and other cyprinids", "Clams, cockles, arkshells", "Cods, hakes, haddocks", "Corals", "Crabs, sea-spiders", "Eared seals, hair seals, walruses", "Flounders, halibuts, soles", "Freshwater crustaceans", "Freshwater molluscs", "Green seaweeds", "Herrings, sardines, anchovies", "King crabs, squat-lobsters", "Krill, planktonic crustaceans", "Lobsters, spiny-rock lobsters", "Marine fishes not identified", "Miscellaneous aquatic invertebrates", "Miscellaneous aquatic plants", "Miscellaneous coastal fishes", "Miscellaneous demersal fishes", "Miscellaneous diadromous fishes", "Miscellaneous freshwater fishes", "Miscellaneous marine crustaceans", "Miscellaneous marine molluscs", "Miscellaneous pelagic fishes", "Mussels", "Oysters", "Red seaweeds", "River eels", "Salmons, trouts, smelts", "Scallops, pectens", "Sea-squirts and other tunicates", "Sea-urchins and other echinoderms", "Shads", "Sharks, rays, chimaeras", "Shrimps, prawns", "Sperm-whales, pilot-whales", "Sponges", "Squids, cuttlefishes, octopuses", "Sturgeons, paddlefishes", "Tunas, bonitos, billfishes")
-
 ### Maps -----------------------------------------------------------------------
 # Get country outlines from Natural Earth for plotting
 world <- ne_countries(scale = "medium", returnclass = "sf")

@@ -1,5 +1,5 @@
 ---
-title: "Total costs - Europe"
+title: "Estimate total operating costs"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -20,12 +20,12 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
-# Vessel list 
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_list_with_char_effort_catch_rev_subs_v2.rds"))
+# Vessel list
+vessel_years_to_include <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
 
 # Read in fuel costs and labor costs 
-fuel_cost  <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_emissions_vessel_year_2021usd_v2.rds"))
-labor_cost <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_labor_costs_vessel_year_2021usd_v2.rds"))
+fuel_costs  <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_and_emissions_include.rds"))
+labor_costs <- read_rds(file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_labor_costs_include.rds"))
 
 # Load cost data
 eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_by_segment_2016_2021.csv"))
@@ -37,9 +37,9 @@ isl_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "
 
 ```{r combine-fuel-labor-costs, message=F, warning=F}
 # Combine fuel and labor costs
-fuel_and_labor <- vessel_list %>% 
-  left_join(fuel_cost %>% dplyr::select(ssvid, year, total_fuel_consumption_low, total_fuel_consumption_high, total_fuel_cost_low, total_fuel_cost_high, c_emissions_low, c_emissions_high, c_value_low, c_value_high, c_value_low_infl, c_value_high_infl), by = c("ssvid", "year")) %>%
-  left_join(labor_cost %>% dplyr::select(ssvid, year, length_class, labor_cost), by = c("ssvid", "year")) %>%
+fuel_and_labor <- vessel_years_to_include %>% 
+  left_join(fuel_costs %>% dplyr::select(ssvid, year, total_fuel_consumption_low, total_fuel_consumption_high, total_fuel_cost_low, total_fuel_cost_high, co2_emissions_low, co2_emissions_high, c_value_low, c_value_high, c_value_low_infl, c_value_high_infl), by = c("ssvid", "year")) %>%
+  left_join(labor_costs %>% dplyr::select(ssvid, year, length_class, labor_cost), by = c("ssvid", "year")) %>%
   mutate(gear_code = case_when(gear_group %in% c("TD") ~ "DRB",
                                gear_group == "BT" ~ "TBB", 
                                gear_group == "OT" ~ "DTS")) %>%
@@ -80,9 +80,7 @@ nor_fraction_total_costs <- nor_dat %>%
 
 ## EU
 
-All costs from the EU Annual Economic Report including: energy costs, other variable costs, other non-variable costs, crew wages, unpaid labor costs, repair & maintenance costs, and rights costs (value of quota and other fishing rights)
-
-*Note - This doesn't include depreciation costs nor opportunity costs of capital for EU vessels.*
+All costs from the EU Annual Economic Report including: energy costs, other variable costs, other non-variable costs, crew wages, unpaid labor costs, repair & maintenance costs, and rights costs (value of quota and other fishing rights). Note - this doesn't include depreciation costs nor opportunity costs of capital for EU vessels.
 
 ```{r eu-fraction-total-costs, message=F, warning=F}
 eu_fraction_total_costs <- eu_dat %>%
@@ -150,64 +148,65 @@ We use the following ranked system of gapfilling to apply our calculated fractio
 ```{r}
 frac_total_costs_isl <- fuel_and_labor %>% 
   left_join(isl_fraction_total_costs, by = c("year", "flag")) %>%
-  dplyr::filter(!is.na(fraction_fuel_and_labor))
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 435
 
-frac_total_costs_out <- frac_total_costs_isl # 580
+frac_total_costs_out <- frac_total_costs_isl 
 ```
 
 ```{r}
 frac_total_costs_nor <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% 
   left_join(nor_fraction_total_costs, by = c("year", "flag")) %>%
-  dplyr::filter(!is.na(fraction_fuel_and_labor))
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 585
 
 frac_total_costs_out <- frac_total_costs_out %>%
-  bind_rows(frac_total_costs_nor) # 1247
+  bind_rows(frac_total_costs_nor) 
 ```
 
 ```{r}
 frac_total_costs_yflg <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_fraction_total_costs_yflg, by = c("year", "flag", "length_class", "gear_code")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 22,115
 
 frac_total_costs_out <- frac_total_costs_out %>%
-  bind_rows(frac_total_costs_yflg) # 26,376
+  bind_rows(frac_total_costs_yflg) 
 ```
 
 ```{r}
 frac_total_costs_yl <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_fraction_total_costs_yl, by = c("year", "length_class")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 4,338 
 
 frac_total_costs_out <- frac_total_costs_out %>%
-  bind_rows(frac_total_costs_yl) # 32,045
+  bind_rows(frac_total_costs_yl)
 ```
 
 ```{r}
 frac_total_costs_yf <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_fraction_total_costs_yf, by = c("year", "flag")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 11
 
 frac_total_costs_out <- frac_total_costs_out %>%
-  bind_rows(frac_total_costs_yf) # 32,063 - we're done
+  bind_rows(frac_total_costs_yf) 
 ```
 
 ```{r}
 frac_total_costs_y <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>%
   left_join(eu_fraction_total_costs_y, by = c("year")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) 
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 320
 
+# We have all 27,804 so we're good
 frac_total_costs_out <- frac_total_costs_out %>%
   bind_rows(frac_total_costs_y)
 ```
 
 # Look at outliers
 
-Did we estimate really low fractions for any fleet subsets? These would drive our estimates of total costs way up. We do have some, especially Denmark. 
+Did we estimate really low fractions for any fleet subsets? These would drive our estimates of total costs way up. We have three flag states where the fraction of total costs from fuel and labor is less than 45%: Germany, Denmark, and Spain. Germany and Spain are above 40% on average which is low, but reasonable. Denmark seems way too low as the average is about 5%... 
 
 ```{r}
 outliers <- frac_total_costs_out %>%
@@ -230,11 +229,11 @@ eu_avg <- mean(eu_fraction_total_costs_y$fraction_fuel_and_labor) # 0.65
 isl_avg <- mean(isl_fraction_total_costs$fraction_fuel_and_labor) # 0.51
 ```
 
-Let's go ahead and set any that are below 0.55 to 0.55... 
+We're therefore going to go ahead and set any that are below 0.45 to 0.45... 
 
 ```{r}
 frac_total_costs_corrected <- frac_total_costs_out %>%
-  mutate(fraction_fuel_and_labor = ifelse(fraction_fuel_and_labor < 0.55, 0.55, fraction_fuel_and_labor))
+  mutate(fraction_fuel_and_labor = ifelse(fraction_fuel_and_labor < 0.45, 0.45, fraction_fuel_and_labor))
 ```
 
 # Estimate vessel-level total_costs
@@ -251,7 +250,7 @@ total_costs %>%
   dplyr::filter(is.na(total_cost_low) | is.na(total_cost_high)) #0
 ```
 
-Average fractions made up by fuel and labor... between 61% and 63%. 
+Average fractions made up by fuel and labor... between 58% and 62%. 
 
 ```{r}
 total_costs %>%
@@ -273,7 +272,7 @@ total_costs_out <- total_costs %>%
   dplyr::rename_at(vars(total_fuel_consumption_low, total_fuel_consumption_high, total_fuel_cost_high, total_fuel_cost_low), ~str_replace(., "total_", ""))
 
 # Save
-write_rds(total_costs_out, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_total_costs_vessel_year_2021usd_v2.rds"))
+write_rds(total_costs_out, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_total_costs_include.rds"))
 ```
 
 # Summarize
@@ -294,7 +293,7 @@ total_cost_range_plot <- total_costs %>%
        y = "Avg. total fishing costs \n per year (million US$)")
 
 save_plots(total_cost_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "avg_total_costs_by_flag_all_years_v2.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "total_costs_by_flag_all_years_avg.png"),
            width_in = 6,
            height_in = 4.5)
 

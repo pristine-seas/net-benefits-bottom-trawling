@@ -1,5 +1,5 @@
 ---
-title: "Fishing Effort and MPAs (GFW)"
+title: "Trawling effort observed within MPAs"
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
