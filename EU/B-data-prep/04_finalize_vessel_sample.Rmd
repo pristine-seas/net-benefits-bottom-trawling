@@ -67,24 +67,38 @@ sum(vessel_years_sample$fishing_kwh_trawl, na.rm = T) #16235325605
 sum(vessel_years_sample_by_eez$fishing_kwh_trawl, na.rm = T) #16235325605 
 ```
 
+From this point on, we're going to move ahead using only the effort estimated from the GFW trawler model. So we'll filter out the vessel-years where we don't have estimates from that model to use to create our final vessel-years to include tables. 
+
+```{r}
+# Gives 25,848 vessel-years
+vessel_years_sample_out <- vessel_years_sample %>%
+  dplyr::filter(fishing_hours_trawl > 0)
+
+# Gives 41,176 vessel-year-eez
+vessel_years_sample_by_eez_out <- vessel_years_sample_by_eez %>%
+  dplyr::filter(fishing_hours_trawl > 0)
+```
+
+
 ```{r}
 # Save vessel sample 
-write_rds(vessel_years_sample, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
-write_rds(vessel_years_sample_by_eez, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
+write_rds(vessel_years_sample_out, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
 
-# Upload to BigQuery 
 bq_table(project = bq_project, 
          dataset = "trawling_economics_europe_paper", 
          table = "gfw_vessel_years_to_include") %>% 
-  bq_table_upload(fields = vessel_years_sample, 
-                  values = vessel_years_sample,
+  bq_table_upload(fields = vessel_years_sample_out, 
+                  values = vessel_years_sample_out,
                   write_disposition = 'WRITE_TRUNCATE')
+
+# And save vessel sample by eez area
+write_rds(vessel_years_sample_by_eez_out, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
 
 bq_table(project = bq_project, 
          dataset = "trawling_economics_europe_paper", 
          table = "gfw_vessel_years_to_include_by_eez") %>% 
-  bq_table_upload(fields = vessel_years_sample_by_eez, 
-                  values = vessel_years_sample_by_eez,
+  bq_table_upload(fields = vessel_years_sample_by_eez_out, 
+                  values = vessel_years_sample_by_eez_out,
                   write_disposition = 'WRITE_TRUNCATE')
 ```
 
