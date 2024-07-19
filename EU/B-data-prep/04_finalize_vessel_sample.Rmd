@@ -23,7 +23,6 @@ source(here::here("common.R"))
 # Plot helpers - Bounding box for study area
 sa_ll <- st_bbox(europe_eez_sf)
 sa <- st_bbox(europe_eez_sf_moll)
-
 fig_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "effort")
 ```
 
@@ -52,18 +51,26 @@ vessel_years_sample <- vessel_years_of_interest %>%
 
 # Get effort by eez for those vessels - 50315 entries
 vessel_years_sample_by_eez <- vessel_years_sample %>%
-  dplyr::select(ssvid, year, flag, gear_group) %>%
+  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw, aux_engine_power_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width_m, p_depth_m) %>%
   inner_join(eez_effort_by_vessel_year, by = c("ssvid", "year"))
 ```
 
 ```{r}
+# Check we still have the same number of vessels - good
 length(unique(vessel_years_sample$ssvid)) #5,552 vessels
 length(unique(vessel_years_sample_by_eez$ssvid)) #5,552 vessels
 ```
 
 ```{r}
+# Check we still have the same total effort - good
+sum(vessel_years_sample$fishing_kwh_trawl, na.rm = T) #16235325605
+sum(vessel_years_sample_by_eez$fishing_kwh_trawl, na.rm = T) #16235325605 
+```
+
+```{r}
 # Save vessel sample 
 write_rds(vessel_years_sample, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
+write_rds(vessel_years_sample_by_eez, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
 
 # Upload to BigQuery 
 bq_table(project = bq_project, 
@@ -71,6 +78,13 @@ bq_table(project = bq_project,
          table = "gfw_vessel_years_to_include") %>% 
   bq_table_upload(fields = vessel_years_sample, 
                   values = vessel_years_sample,
+                  write_disposition = 'WRITE_TRUNCATE')
+
+bq_table(project = bq_project, 
+         dataset = "trawling_economics_europe_paper", 
+         table = "gfw_vessel_years_to_include_by_eez") %>% 
+  bq_table_upload(fields = vessel_years_sample_by_eez, 
+                  values = vessel_years_sample_by_eez,
                   write_disposition = 'WRITE_TRUNCATE')
 ```
 
