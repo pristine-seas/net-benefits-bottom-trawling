@@ -20,8 +20,9 @@ editor_options:
 # Load helper script
 source(here::here("common.R"))
 
-# Load vessel list with protein
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "profits", "gfw_profits_vessel_year_2021usd_v2.rds"))
+# GFW effort data by year-vessel
+vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data","02-processed","catch-revenue",
+                    "vessel_year_catches_discards_subs_to_include_by_eez.rds"))
 
 # Load fraction of landings for human consumption from Eurostat - for comparison
 eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "eu_fraction_human_consumption.csv")) %>%
@@ -32,15 +33,16 @@ eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-
 # Load protein prices
 protein_prices <- read_csv(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "all_EU_protein_clean.csv"))
 ```
+
 # Estimate catches for consumption
 
 We have the estimated fraction of total trawl catch going toward human consumption for each flag-year from SAU, but we are also able to estimate these values by flag state from the official Eurostat data. However, the fractions from the Eurostat data are not trawl-specific. Nonetheless, let's see how the two sources compare before we estimate vessel-level catches going toward direct consumption. 
 
 ```{r}
-sau_frac_hc <- vessel_list %>%
-  distinct(year, flag, frac_hc) %>%
+sau_frac_hc <- vessel_years_by_eez %>%
+  distinct(year, flag, eez_id, frac_hc) %>%
   group_by(flag) %>%
-  summarize(frac_hc = mean(frac_hc))
+  summarize(frac_hc = mean(frac_hc, na.rm = T))
 ```
 
 ```{r}
@@ -60,11 +62,15 @@ save_plots(compare_frac_plot, file.path(eu_project_dir, "figures", "02-data-prep
 
 compare_frac_plot
 ```
-The fractions estimated from the SAU data are higher for most flag states, which will inflate our estimates of the value of protein provided for human consumption. But we're going to stick with these because they're trawl-specific. We suspect the lower fractions estimated from the Eurostat data for many flag states (not trawl specific) are in part a result of those states having midwater/purse seine fisheries for baitfish. 
+The fractions estimated from the SAU data are higher for most flag states, which will inflate our estimates of the value of protein provided for human consumption. But we're going to stick with these because they were estimated specifically for trawl landings where as the values from Eurostat were not. We suspect the lower fractions estimated from the Eurostat data for many flag states (not trawl specific) are in part a result of those states having midwater/purse seine fisheries for baitfish. 
 
 ```{r}
-catch_for_consumption <- vessel_list %>%
+catch_for_consumption <- vessel_years_by_eez %>%
   mutate(catch_hc = catch*frac_hc)
+
+# Check for NAs
+nas <- catch_for_consumption %>%
+  dplyr::filter(is.na(catch_hc) & !is.na())
 ```
 
 ```{r}
