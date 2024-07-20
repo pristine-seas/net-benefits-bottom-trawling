@@ -16,7 +16,7 @@ editor_options:
 
 # Introduction
 
-This script estimates fuel consumption as well as costs and emissions associated with burning fuel by vessel. These calculations are done for all activity by the vessels in our sample fishing within our study area. 
+This script estimates fuel consumption as well as costs and emissions associated with burning fuel by vessel. These calculations are done for all activity by the vessels in our sample fishing within our study area. Output is aggregated by year-vessel-eez. 
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific package
@@ -28,7 +28,7 @@ source(here::here("common.R"))
 vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
 
 # Rerun other sql? 
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Calculate fuel consumption and fuel cost
@@ -210,7 +210,7 @@ WITH
 
   fuel_cost <- bq_project_query("emlab-gcp", 
                                 sql_fuel_cost) %>% 
-    bq_table_download(n_max = Inf) # 47,274 vessel-year-eez entries. More than we had in our other table, but this is possible because we may have vessel-year-eez pairings with no fishing effort, but where we calculated fuel costs because they were active
+    bq_table_download(n_max = Inf) # 47,274 vessel-year-eez entries. More than we have in our effort table, but this is possible because we may have vessel-year-eez pairings with no fishing effort, but where we calculated fuel costs because the vessel was active there. 
 
   # Save
   write_rds(fuel_cost, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_raw_2016_2021.rds"))
@@ -329,7 +329,7 @@ fuel_costs_emissions_out <- emissions %>%
 
 ```{r}
 # Save to project drive
-write_rds(fuel_costs_emissions_out, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_and_emissions_include.rds"))
+write_rds(fuel_costs_emissions_out, file.path(eu_project_dir, "data", "02-processed", "costs", "gfw_fuel_costs_and_emissions_by_eez_include.rds"))
 ```
 
 # Summarize
