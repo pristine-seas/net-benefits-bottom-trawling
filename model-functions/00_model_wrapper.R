@@ -29,9 +29,6 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   # Direct employment
   direct_employment_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), direct_fte = NA, direct_value = NA)
   
-  # # Indirect employment
-  # indirect_employment_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), indirect_fte = NA, indirect_value = NA)
-   
   # Protein
   protein_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), food_provided = NA, protein_provided = NA, protein_value = NA)
   
@@ -44,8 +41,8 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   # Subsidies
   subsidy_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), tot_subs = NA)
   
-  # Total Utility
-  utility_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), industry_utility = NA, local_utility = NA, global_utility = NA, society_utility = NA, society_utility_credits = NA, utility = NA, utility_credits = NA)
+  # Net benefits
+  utility_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), private_net_benefits = NA, public_net_benefits = NA, public_net_benefits_with_credits = NA, net_benefits = NA, net_benefits_with_credits = NA)
   
   # Biomass
   biomass_df <- tibble(t = time, biomass = NA, BvsK = NA)
@@ -104,16 +101,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     
     direct_employment_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, direct_fte = LC$direct_fte_crew, direct_value = direct_e_value)
     
-    # ### 3. Indirect Employment -----------------------------------------------
-    # upsilon_list <- indirect_employment_f(harvest_f = profit_list$harvest,
-    #                                       frac_processing_f = fi$frac_processing,
-    #                                       kappa = fi$kappa,
-    #                                       processing_wage = fi$processing_wage)
-    # 
-    # # Save outputs
-    # indirect_employment_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, indirect_fte = upsilon_list$indirect_fte, indirect_value = upsilon_list$upsilon)
-    
-    ### 4. Protein -------------------------------------------------------------
+    ### 3. Protein -------------------------------------------------------------
     # Protein value - returns a list with 3 components ("food_provided_mt", "protein_provided_g", "protein_value_usd")
     protein <- ProteinProvisioning(harvest_mt = profits$harvest_mt,
                                    frac_consumption = fi$frac_consumption,
@@ -125,7 +113,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     # Save outputs
     protein_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, food_provided = protein$food_provided_mt, protein_provided = protein$protein_provided_g, protein_value = protein_value)
     
-    ### 5. Carbon --------------------------------------------------------------
+    ### 4. Carbon --------------------------------------------------------------
     # Carbon emitted - Returns a list with 3 components ("fuel_co2_emitted_mt", "fuel_c_emitted_mt", "fuel_c_value_usd")
     CE <- CarbonEmitted(fuel_consumed_mt = FC$fuel_consumed_mt,
                         cost_carbon_usd_mt = scc,
@@ -163,7 +151,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     # Save outputs
     carbon_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, fuel_co2_emitted = CE$fuel_co2_emitted_mt, fuel_c_emitted = CE$fuel_c_emitted_mt, fuel_c_value = CE$fuel_c_value_usd, sed_co2_emitted = CD$sed_co2_emitted_mt, sed_c_emitted = CD$sed_c_emitted_mt, sed_c_value = CD$sed_c_value_usd, tot_co2_emitted = tot_co2, tot_c_emitted = tot_c, tot_c_value = c_value, c_credit_value = c_credits)
     
-    ### 6. Discards ------------------------------------------------------------
+    ### 5. Discards ------------------------------------------------------------
     # Returns a list with 2 components ("discards_mt", "discard_value_usd")
     D <- Discards(harvest_mt = profits$harvest_mt,
                   frac_discarded = fi$frac_discarded,
@@ -173,25 +161,23 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     
     discard_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, discards = D$discards_mt, discard_value = D$discard_value_usd)
     
-    ### 7. Total Subsidies -----------------------------------------------------
+    ### 6. Total Subsidies -----------------------------------------------------
     # Subsidies borne by taxpayer - single value per fleet
     tot_subs_value <- fi$tot_subs_usd_kwh * effort
     
     subsidy_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, tot_subs = tot_subs_value)
     
     ### 7. Total Utility -------------------------------------------------------
-    industry_U <- profits_value
-    local_U <- (direct_e_value + protein_value) - (tot_subs_value + d_value)
-    global_U <- -1*(c_value)
-    society_U <- (direct_e_value + protein_value) - (tot_subs_value + d_value + c_value)
-    society_U_credits <- (direct_e_value + protein_value + c_credits) - (tot_subs_value + d_value + c_value)
+    private_U <- profits_value
+    public_U <- (direct_e_value + protein_value) - (tot_subs_value + d_value + c_value)
+    public_U_credits <- (direct_e_value + protein_value + c_credits) - (tot_subs_value + d_value + c_value)
     net_U <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + d_value + c_value)
     net_U_credits <- (profits_value + direct_e_value + protein_value + c_credits) - (tot_subs_value + d_value + c_value)
     
-    # Save
-    utility_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, industry_utility = industry_U, local_utility = local_U, global_utility = global_U, society_utility = society_U, society_utility_credits = society_U_credits, utility = net_U, utility_credits = net_U_credits)
+    # Net benefits
+    utility_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, private_net_benefits = private_U, public_net_benefits = public_U, public_net_benefits_with_credits = public_U_credits, net_benefits = net_U, net_benefits_with_credits = net_U_credits)
     
-    ### 7. Grow Stock ----------------------------------------------------------
+    ### 8. Grow Stock ----------------------------------------------------------
     B_tplus <- GrowStock(B = B, r = bi$r, K = bi$K, harvest_mt = sum(profits$harvest_mt, na.rm = T))
     
     # Save
@@ -205,7 +191,6 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   # Combine into single df
   out_df <- profit_df %>% 
     left_join(direct_employment_df, by = c("t", "fleet")) %>%
-    #left_join(indirect_employment_df, by = c("t", "fleet")) %>%
     left_join(protein_df, by = c("t", "fleet")) %>%
     left_join(carbon_df, by = c("t", "fleet")) %>%
     left_join(discard_df, by = c("t", "fleet")) %>%

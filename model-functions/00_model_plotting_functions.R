@@ -44,9 +44,9 @@ TradeoffPlot <- function(dat, var_conversion = 1e9,
     # All values
     geom_point(aes_string(x = x_var, y = y_var, size = size_var, color = color_var))+  # All effort
     
-    # BAU values
-    geom_hline(yintercept = curr$y, linetype = "dashed", color = "cyan4")+
-    geom_vline(xintercept = curr$x, linetype = "dashed", color = "cyan4")+ 
+    # # BAU values
+    # geom_hline(yintercept = curr$y, linetype = "dashed", color = "cyan4")+
+    # geom_vline(xintercept = curr$x, linetype = "dashed", color = "cyan4")+ 
     
     # Theme
     theme_basic_html()+                                                          
@@ -125,8 +125,8 @@ TradeoffPlotQuad <- function(dat, var_conversion = 1e9, vars_to_convert = c("glo
     geom_point(aes_string(x = x_var, y = y_var, size = size_var, color = color_var))+  # All effort
     
     # BAU values
-    geom_hline(yintercept = curr$y, linetype = "dashed", color = "cyan4")+
-    geom_vline(xintercept = curr$x, linetype = "dashed", color = "cyan4")+ 
+    #geom_hline(yintercept = curr$y, linetype = "dashed", color = "cyan4")+
+    #geom_vline(xintercept = curr$x, linetype = "dashed", color = "cyan4")+ 
     
     # Theme
     theme_basic_html()+                                                          
@@ -241,11 +241,11 @@ ProjectionPlots <- function(dat,
                             local_var_labels = c("Employment", "Protein", "Discards", "All subsidies"),
                             global_vars = c("fuel_c_value", "sed_c_value"),
                             global_var_labels = c("C emissions (fuel)", "C emissions (sediment)"),
-                            net_vars = c("profits", "local_utility", "global_utility"),
-                            net_var_labels = c("Fishing industry", "Society (local)", "Society (global)"),
-                            tot_var = c("utility"),
+                            net_vars = c("private_net_benefits", "public_net_benefits"),
+                            net_var_labels = c("Private net benefits", "Public net benefits"),
+                            tot_var = c("net_benefits"),
                             tot_var_label = "Net benefit",
-                            color_pal = c("darkorchid4", "aquamarine4", "yellow2"),
+                            color_pal = c("#643B9F", "#09857A"),
                             by_fleet = F # For multiple fleets, do you want plots faceted by fleet? 
                             ){
 
@@ -311,7 +311,7 @@ ProjectionPlots <- function(dat,
       geom_vline(xintercept = 1, linetype = "dashed", color = "grey", size = 1)+
       
       # Values
-      geom_line(aes_string(x = x_var, y = "value", group = "parameter"), color = color_pal[3], size = 1)+
+      geom_line(aes_string(x = x_var, y = "value", group = "parameter"), color = color_pal[2], size = 1)+
       
       # Theme
       theme_basic_html()+
