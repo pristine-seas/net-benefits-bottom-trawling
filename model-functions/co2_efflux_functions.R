@@ -2,30 +2,32 @@
 ### Functions for C efflux analysis --------------------------------------------
 ### ----------------------------------------------------------------------------
 
-# Function to get effort from the binned effort table by fleet 
+# Function to get effort from the binned effort table by area/fleet
 getFleetEffort <- function(fleet_name, 
                            df,
                            connection,
                            bq_table = "gfw_binned_effort_by_ssvid",
-                           type = "ais"){
+                           type = "ais",
+                           group_var = "flag",
+                           effort_var = "fishing_hours_trawl"){
   
-  # Get all vessel-years for that fleet
+  # Get all vessel-years for the area/fleet of interest
   fleet <- df %>%
-    {if (fleet_name!="ALL") dplyr::filter(., flag == fleet_name) else .} %>%
+    {if (fleet_name!="ALL") dplyr::filter(., !!as.symbol(group_var) == fleet_name) else .} %>%
     dplyr::select(ssvid, year, p_depth_m)
   
-  # Get all effort by year for that fleet
+  # Get all effort by year for that area/fleet
   effort <- connection %>%
     tbl(bq_table) %>%
     inner_join(fleet) %>%
-    dplyr::filter(fishing_hours > 0) %>%
+    dplyr::filter(!!as.symbol(effort_var) > 0) %>%
     group_by(year, lon_bin, lat_bin) %>%
-    summarise(area_km2 = sum(swept_area_m2, na.rm = T)/1e6, # convert m2 to km2
-              vol_km3 = sum(p_depth_m*swept_area_m2, na.rm = T)/1e9) %>% # convert m3 to km3
+    summarise(area_km2 = sum(swept_area_m2_trawl, na.rm = T)/1e6, # convert m2 to km2
+              vol_km3 = sum(p_depth_m*swept_area_m2_trawl, na.rm = T)/1e9) %>% # convert m3 to km3
     ungroup() %>%
     dplyr::select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
     collect() %>%
-    mutate(flag = fleet_name)
+    mutate(group = fleet_name)
   
   return(effort)
   
@@ -76,13 +78,13 @@ estimateSVR <- function(sv, params){
 # Estimate CO2 flux from disturbed sediment
 calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67){
   
-  # Fraction released from sediment
+  # Fraction of total organic carbon in first m of marine sediments that is remineralized to aqueous CO2 (from Sala et al. 2021):
   frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay*1))
   
-  # Magnitude of carbon released into atmosphere
+  # Amount of carbon remineralized that gets released to atmosphere (mt)
   c <- params$carbon * params$depletion_factor * frac_released * atmospheric_fraction
   
-  # Magnitude of released CO2 (mmol)
+  # Convert mt of carbon to mmol of CO2
   co2 <- c * co2_mt_to_mol * 1e3 * c_to_co2_conversion # Turns units of C into mmol of CO2
   
   # Output
@@ -93,10 +95,17 @@ calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0
 }
 
 # Function to run all of the calculations by fleet
-runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table, atmospheric_fraction = 0.55, type = "ais", 
-                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725){
+runFleetCalcs <- function(fleet_name, 
+                          df, 
+                          connection, 
+                          params, 
+                          crop_ext, 
+                          bq_table, 
+                          atmospheric_fraction = 0.55, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725,
+                          type = "ais", group_var = "flag", effort_var = "fishing_hours_trawl"){
   
-  fleet_effort_df <- getFleetEffort(fleet_name = fleet_name, df = df, connection = connection, bq_table = bq_table, type = type)
+  fleet_effort_df <- getFleetEffort(fleet_name = fleet_name, df = df, connection = connection, bq_table = bq_table, type = type, 
+                                    group_var = group_var, effort_var = effort_var)
   
   fleet_sv <- estimateSV(effort_df = fleet_effort_df)
   
@@ -147,8 +156,6 @@ runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table
     
   }
   
-  #Note - There was an error in this portion, causing the volume of CO2 emissions to be way too high. I don't think we should have been dividing by 0.277 when converting mmol of CO2 back to metric tons of CO2. This factor should have come into play in the next step, converting CO2 to C (which it was).
-  
   # And finally, summaries by year
   fleet_summary_df <- fleet_results_df_out %>%
     group_by(year, fleet) %>%
@@ -163,8 +170,7 @@ runFleetCalcs <- function(fleet_name, df, connection, params, crop_ext, bq_table
               mmol_co2 = sum(mmol_co2, na.rm = T),
               avg_svr = mean(svr, na.rm = T)) %>%
     mutate(co2_emissions_mt = round(mmol_co2/(co2_mt_to_mol*1000), 3),
-           #round(mmol_co2/(22722*1000)/0.277, 3) - ERROR FROM EARLIER, KEEPING FOR REFERENCE,
-           c_emissions_mt = co2_emissions_mt * co2_to_c_conversion) # Using CO2 to value
+           c_emissions_mt = co2_emissions_mt * co2_to_c_conversion)
   
   return(fleet_summary_df)
 }

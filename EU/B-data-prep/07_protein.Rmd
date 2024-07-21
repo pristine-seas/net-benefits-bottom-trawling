@@ -22,10 +22,10 @@ source(here::here("common.R"))
 
 # GFW effort data by year-vessel
 vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data","02-processed","catch-revenue",
-                    "vessel_year_catches_discards_subs_to_include_by_eez.rds"))
+                    "catches_discards_subs_to_include_by_eez.rds"))
 
 # Load fraction of landings for human consumption from Eurostat - for comparison
-eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "eu_fraction_human_consumption.csv")) %>%
+eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "eurostat_fraction_human_consumption.csv")) %>%
   mutate(flag = countrycode(flag_state, "country.name", "iso3c")) %>%
   dplyr::select(-flag_state) %>%
   rename(eu_frac_hc = frac_local)
@@ -56,7 +56,7 @@ compare_frac_plot <- sau_frac_hc %>%
   labs(x = "Flag state", y = "Fraction of landings for direct human consumption")+
   theme(axis.text.x = element_text(angle = 45))
 
-save_plots(compare_frac_plot, file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "sau_vs_eurostat_fraction_human_consumption.png"),
+save_plots(compare_frac_plot, file.path(eu_project_dir, "figures", "02-data-prep", "catch-revenue", "diagnostics_sau_vs_eurostat_fraction_human_consumption.png"),
            width_in = 6,
            height_in = 4)
 
@@ -68,9 +68,9 @@ The fractions estimated from the SAU data are higher for most flag states, which
 catch_for_consumption <- vessel_years_by_eez %>%
   mutate(catch_hc = catch*frac_hc)
 
-# Check for NAs
+# Check for NAs - 0
 nas <- catch_for_consumption %>%
-  dplyr::filter(is.na(catch_hc) & !is.na())
+  dplyr::filter(is.na(catch_hc))
 ```
 
 ```{r}
@@ -135,7 +135,7 @@ protein_value_out <- protein_value %>%
   dplyr::select(-cpi, -infl_rate)
 
 # Save
-write_rds(protein_value_out, file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd_v2.rds"))
+write_rds(protein_value_out, file.path(eu_project_dir, "data", "02-processed", "protein", "protein_by_eez_to_include.rds"))
 ```
 
 # Summarize
@@ -165,7 +165,7 @@ protein_value_plot <- protein_value_out %>%
        y = "Avg. protein value\n per year (million US$)")
 
 save_plots(protein_value_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "avg_protein_value_by_flag_all_years_v2.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "protein_value_by_flag_all_years_avg.png"),
            width_in = 6,
            height_in = 4.5)
 
@@ -186,7 +186,7 @@ catches_hc_plot <- protein_value_out %>%
        y = "Avg. catch \n per year (million mt)")
 
 save_plots(catches_hc_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "avg_catch_hc_by_flag_all_years_v2.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "catches_hc_by_flag_all_years_avg.png"),
            width_in = 6,
            height_in = 4.5)
 

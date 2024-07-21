@@ -1,5 +1,5 @@
 ---
-title: 'Utility Summary - Europe'
+title: 'Collect results and summarize utility'
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -14,10 +14,13 @@ editor_options:
   chunk_output_type: inline
 ---
 
+# Introduction
+
+This script loads in all of the components of our utility function, creates the main utility function, and exports the necessary data to parameterize the simulation model.  
+
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific packages
 library(scales)
-library(GGally) # Rank plot
 
 # Load helper script
 source(here::here("common.R"))
@@ -27,9 +30,15 @@ source(here::here("model-functions", "data_plotting_functions.R"))
 
 # Define plot directory
 plot_dir <- file.path(eu_project_dir, "figures", "03-main", "utility", "final")
+```
 
+# Load and wrangle data 
+
+```{r}
 # Load vessel list with all components (except sediment carbon)
-vessel_list <- read_rds(file.path(eu_project_dir, "data", "02-processed", "protein", "gfw_protein_vessel_year_2021usd_v2.rds"))
+vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "protein", "protein_by_eez_to_include.rds"))
+
+
 
 # Load CO2 efflux data (fleet-level)
 sed_emissions_fleet_year <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "gfw_sediment_emissions_by_fleet_year_v2.rds"))

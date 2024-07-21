@@ -128,18 +128,20 @@ theme_basic_map <- function(base_size = 12, base_family = "") {
           axis.text = element_blank(),
           axis.ticks = element_blank(), 
           axis.title = element_blank(),
-          panel.background = element_blank(), 
+          panel.background = element_rect(fill = "transparent",colour = NA), 
+          plot.background = element_rect(fill = "transparent",colour = NA), 
           panel.border = element_blank(),
           panel.spacing = unit(0, "lines"), 
           panel.grid = element_line(color = "transparent"),
-          plot.background = element_blank(),
-          legend.position = 'bottom', 
-          legend.text = element_text(size = 10),
-          legend.text.align = 0,
-          legend.key.height = unit(0.01, 'npc'),
-          legend.key.width = unit(0.05, 'npc'),
-          legend.background =  element_blank(),
-          legend.title = element_text(hjust = 0.5))
+          legend.position = "bottom", 
+          legend.box = "vertical", 
+          legend.key.height = unit(3, "mm"), 
+          legend.key.width = unit(20, "mm"),
+          legend.title.align = 0.5,
+          legend.text = element_text(family = "Roboto", color = "#848b9b", size = 8), 
+          legend.title = element_text(family = "Roboto Bold", color = "#363c4c", size = 8), 
+          strip.text = element_text(family = "Roboto Bold", color = "#363c4c", size = 8),
+          legend.background = element_rect(fill = "transparent",colour = NA))
           #legend.margin = margin(t = 0, r = 0, b = 0, l = 0, unit ='cm'))
 }
 

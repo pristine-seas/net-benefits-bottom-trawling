@@ -37,9 +37,9 @@ catch_by_year_flag_eez <- read_rds(file.path(eu_project_dir, "data", "02-process
 
 # SAU subsidy data by flag
 subsidies_by_flag <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_subsidies_by_flag_MAY24.rds"))
-
-# GFW effort data by year-vessel
-vessel_years <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
+# 
+# # GFW effort data by year-vessel
+# vessel_years <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
 
 # GFW effort data by year-vessel-eez
 vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
@@ -251,7 +251,7 @@ vessel_catch_subs_keep <- vessel_out %>%
 # Save
 write_rds(vessel_catch_subs_keep, 
           file.path(eu_project_dir, "data","02-processed","catch-revenue",
-                    "vessel_year_catches_discards_subs_to_include_by_eez.rds"))
+                    "catches_discards_subs_to_include_by_eez.rds"))
 ```
 
 # Summarize
@@ -288,7 +288,7 @@ est_vs_sau <- est_values_by_year %>%
   theme_basic_html()
 
 save_plots(est_vs_sau,
-           file.path(fig_dir, paste0("diagnostic_est_vs_sau_total_catches_discards_subs.png")),
+           file.path(fig_dir, paste0("diagnostics_est_vs_sau_total_catches_discards_subs.png")),
            width_in = 6,
            height_in = 8)
 
@@ -310,7 +310,7 @@ catch_plot <- vessel_catch_subs_keep %>%
   theme_basic_html() 
 
 save_plots(catch_plot,
-           file.path(fig_dir, paste0("catch_by_flag_gear_all_years_avg.png")),
+           file.path(fig_dir, paste0("catches_by_flag_gear_all_years_avg.png")),
            width_in = 6,
            height_in = 4)
 
@@ -331,7 +331,7 @@ rev_plot <- vessel_catch_subs_keep %>%
   theme_basic_html() 
 
 save_plots(rev_plot,
-           file.path(fig_dir, paste0("revenue_by_flag_gear_all_years_avg.png")),
+           file.path(fig_dir, paste0("revenues_by_flag_gear_all_years_avg.png")),
            width_in = 6,
            height_in = 4)
 
@@ -371,7 +371,7 @@ discard_value_plot <- vessel_catch_subs_keep %>%
   theme_basic_html() 
 
 save_plots(discard_value_plot,
-           file.path(fig_dir, paste0("discard_value_by_flag_gear_all_years_avg.png")),
+           file.path(fig_dir, paste0("discards_value_by_flag_gear_all_years_avg.png")),
            width_in = 6,
            height_in = 4)
 
