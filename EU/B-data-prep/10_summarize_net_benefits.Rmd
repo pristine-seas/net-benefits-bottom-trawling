@@ -85,135 +85,135 @@ year_plot_dat <- fleet_plot_dat %>%
   mutate_at(vars(c("median", "low", "high")), ~ifelse(variable_clean %in% variable_levels[c(3:5, 8:11)], .*-1, .))
 ```
 
-<!-- ### Version 1 (2021) -->
+### Version 1 (2021)
 
-<!-- ```{r} -->
-<!-- color_pal <- c("Private" = "#643B9F", "Public" = "#09857A") -->
+```{r}
+color_pal <- c("Private" = "#643B9F", "Public" = "#09857A")
 
-<!-- all_benefits_year_plot <- year_plot_dat %>% -->
-<!--   dplyr::filter(year == 2021) %>% -->
-<!--   mutate(label = case_when(median != 0 ~ as.character(round(median, 1)), -->
-<!--                            low < high ~ paste0(round(low, 1), " to ", round(high, 1)), -->
-<!--                            T ~ paste0(round(high, 1), " to ", round(low, 1))), -->
-<!--          median = ifelse(median == 0, low, median), -->
-<!--          low = ifelse(low == 0, median, low), -->
-<!--          high = ifelse(high == 0, median, high), -->
-<!--          label_pos = case_when(variable_clean %in% variable_levels[c(10:11)] ~ high-3, -->
-<!--                                variable_clean %in% variable_levels[c(2)] ~ high+2.5, -->
-<!--                                variable_clean %in% variable_levels[c(3:5,9)] ~ high-2.5, -->
-<!--                                variable_clean %in% variable_levels[c(1,6:7)] ~ high+2, -->
-<!--                                variable_clean %in% variable_levels[c(8)] ~ high-2), -->
-<!--          category = factor(category, levels = category_levels, ordered = T), -->
-<!--          variable_clean = factor(variable_clean, levels = variable_levels,  -->
-<!--                                  labels = str_replace_all(variable_levels, " ", "\n"), ordered = T), -->
-<!--          full_label = paste0(variable_clean, "\n", label)) %>% -->
-<!--   ggplot()+ -->
-<!--   geom_bar(aes(x = variable_clean, y = median, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+ -->
-<!--   geom_errorbar(aes(x = variable_clean, ymin = low, ymax = high, color = category), size = 1, alpha = 1)+ -->
-<!--   geom_text(aes(x = variable_clean, y = label_pos, label = full_label), size = 2)+ -->
-<!--   geom_hline(yintercept = 0, size = 0.75)+ -->
-<!--   theme_basic_html()+ -->
-<!--   scale_y_continuous(limits = c(-27, 10))+ -->
-<!--   labs(x = "By benefit or cost", y = "Value (billion US$)", fill = "")+ -->
-<!--   guides(color = "none")+ -->
-<!--   theme(axis.text.x = element_blank(), -->
-<!--         panel.grid.major.x = element_blank())+ -->
-<!--   scale_fill_manual(values = color_pal) + -->
-<!--   scale_color_manual(values = color_pal) -->
+all_benefits_year_plot <- year_plot_dat %>%
+  dplyr::filter(year == 2021) %>%
+  mutate(label = case_when(median != 0 ~ as.character(round(median, 1)),
+                           low < high ~ paste0(round(low, 1), " to ", round(high, 1)),
+                           T ~ paste0(round(high, 1), " to ", round(low, 1))),
+         median = ifelse(median == 0, low, median),
+         low = ifelse(low == 0, median, low),
+         high = ifelse(high == 0, median, high),
+         label_pos = case_when(variable_clean %in% variable_levels[c(10:11)] ~ high-3,
+                               variable_clean %in% variable_levels[c(2)] ~ high+2.5,
+                               variable_clean %in% variable_levels[c(3:5,9)] ~ high-2.5,
+                               variable_clean %in% variable_levels[c(1,6:7)] ~ high+2,
+                               variable_clean %in% variable_levels[c(8)] ~ high-2),
+         category = factor(category, levels = category_levels, ordered = T),
+         variable_clean = factor(variable_clean, levels = variable_levels,
+                                 labels = str_replace_all(variable_levels, " ", "\n"), ordered = T),
+         full_label = paste0(variable_clean, "\n", label)) %>%
+  ggplot()+
+  geom_bar(aes(x = variable_clean, y = median, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
+  geom_errorbar(aes(x = variable_clean, ymin = low, ymax = high, color = category), size = 1, alpha = 1)+
+  geom_text(aes(x = variable_clean, y = label_pos, label = full_label), size = 2)+
+  geom_hline(yintercept = 0, size = 0.75)+
+  theme_basic_html()+
+  scale_y_continuous(limits = c(-27, 10))+
+  labs(x = "By benefit or cost", y = "Value (billion US$)", fill = "")+
+  guides(color = "none")+
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank())+
+  scale_fill_manual(values = color_pal) +
+  scale_color_manual(values = color_pal)
 
-<!-- save_plots(all_benefits_year_plot, file.path(plot_dir, "utility_by_component_2021.png"), -->
-<!--            width_in = 6, -->
-<!--            height_in = 4.5) -->
+save_plots(all_benefits_year_plot, file.path(plot_dir, "utility_by_component_2021.png"),
+           width_in = 6,
+           height_in = 4.5)
 
-<!-- all_benefits_year_plot -->
-<!-- ``` -->
+all_benefits_year_plot
+```
 
-<!-- ```{r} -->
-<!-- # So this version is going to use high positives and low negatives -->
-<!-- all_benefits_year_category_plot <- year_plot_dat %>% -->
-<!--   dplyr::filter(year == 2021) %>% -->
-<!--   group_by(year, category) %>% -->
-<!--   summarize_at(vars(c("median", "low", "high")), ~sum(., na.rm = T)) %>% -->
-<!--   ungroup() %>% -->
-<!--   mutate(net_high = pmax((median + low), (median + high)), -->
-<!--          net_low = pmin((median + low), (median + high))) %>% -->
-<!--   mutate(bar = ifelse(net_low > 0, net_low, net_high), -->
-<!--          label = case_when(net_low == net_high ~ paste0(round(net_low, 1)), -->
-<!--                            net_low < net_high ~ paste0(round(net_low, 1), " to ", round(net_high, 1)),  -->
-<!--                            net_low > net_high ~ paste0(round(net_high, 1), " to ", round(net_low, 1))), -->
-<!--          label_pos = case_when(category == "Private" ~ net_high+2.3, -->
-<!--                                category == "Public" ~ 2.3,  -->
-<!--                                T ~ net_low-2.3), -->
-<!--          category = factor(category, levels = category_levels, ordered = T), -->
-<!--          full_label = paste0(str_replace_all(category, " ", "\n"), "\n", label)) %>% -->
-<!--   ggplot()+ -->
-<!--   geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+ -->
-<!--   geom_errorbar(aes(x = category, ymin = net_low, ymax = net_high, color = category), size = 1, alpha = 1)+ -->
-<!--   geom_text(aes(x = category, y = label_pos, label = full_label), size = 2)+ -->
-<!--   geom_hline(yintercept = 0, size = 0.75)+ -->
-<!--   theme_basic_html()+ -->
-<!--   scale_y_continuous(limits = c(-27, 10))+ -->
-<!--   labs(x = "By beneficiary", y = "Value (billion US$)", fill = "")+ -->
-<!--   guides(color = "none", fill = "none")+ -->
-<!--   theme(axis.text.x = element_blank(), -->
-<!--         panel.grid.major.x = element_blank()) + -->
-<!--   scale_fill_manual(values = color_pal) + -->
-<!--   scale_color_manual(values = color_pal) -->
+```{r}
+# So this version is going to use high positives and low negatives
+all_benefits_year_category_plot <- year_plot_dat %>%
+  dplyr::filter(year == 2021) %>%
+  group_by(year, category) %>%
+  summarize_at(vars(c("median", "low", "high")), ~sum(., na.rm = T)) %>%
+  ungroup() %>%
+  mutate(net_high = pmax((median + low), (median + high)),
+         net_low = pmin((median + low), (median + high))) %>%
+  mutate(bar = ifelse(net_low > 0, net_low, net_high),
+         label = case_when(net_low == net_high ~ paste0(round(net_low, 1)),
+                           net_low < net_high ~ paste0(round(net_low, 1), " to ", round(net_high, 1)),
+                           net_low > net_high ~ paste0(round(net_high, 1), " to ", round(net_low, 1))),
+         label_pos = case_when(category == "Private" ~ net_high+2.3,
+                               category == "Public" ~ 2.3,
+                               T ~ net_low-2.3),
+         category = factor(category, levels = category_levels, ordered = T),
+         full_label = paste0(str_replace_all(category, " ", "\n"), "\n", label)) %>%
+  ggplot()+
+  geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
+  geom_errorbar(aes(x = category, ymin = net_low, ymax = net_high, color = category), size = 1, alpha = 1)+
+  geom_text(aes(x = category, y = label_pos, label = full_label), size = 2)+
+  geom_hline(yintercept = 0, size = 0.75)+
+  theme_basic_html()+
+  scale_y_continuous(limits = c(-27, 10))+
+  labs(x = "By beneficiary", y = "Value (billion US$)", fill = "")+
+  guides(color = "none", fill = "none")+
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank()) +
+  scale_fill_manual(values = color_pal) +
+  scale_color_manual(values = color_pal)
 
-<!-- save_plots(all_benefits_year_category_plot, file.path(plot_dir, "utility_by_category_2021.png"), -->
-<!--            width_in = 6.5, -->
-<!--            height_in = 4.5) -->
+save_plots(all_benefits_year_category_plot, file.path(plot_dir, "utility_by_category_2021.png"),
+           width_in = 6.5,
+           height_in = 4.5)
 
-<!-- all_benefits_year_category_plot -->
-<!-- ``` -->
-<!-- And finally, a net plot -->
+all_benefits_year_category_plot
+```
+And finally, a net plot
 
-<!-- ```{r} -->
-<!-- # We need new data for this -->
-<!-- net_plot_dat <- all_benefits_year %>% -->
-<!--   dplyr::filter(year == 2021) %>% -->
-<!--   dplyr::select(year, net_utility_low = total_net_low, net_utility_high = total_net_high) -->
+```{r}
+# We need new data for this
+net_plot_dat <- all_benefits_year %>%
+  dplyr::filter(year == 2021) %>%
+  dplyr::select(year, net_utility_low = total_net_low, net_utility_high = total_net_high)
 
-<!-- # So this version is going to use high positives and low negatives -->
-<!-- all_benefits_year_net_plot <- net_plot_dat %>% -->
-<!--   mutate(net_low = net_utility_low/1e9, net_high = net_utility_high/1e9) %>% -->
-<!--   mutate(label = ifelse(net_low < net_high,  -->
-<!--                         paste0(round(net_low, 1), " to ", round(net_high, 1)),  -->
-<!--                         paste0(round(net_high, 1), " to ", round(net_low, 1))), -->
-<!--          label_pos = net_high+2.3, -->
-<!--          full_label = paste0("Net", "\n", label)) %>% -->
-<!--   ggplot()+ -->
-<!--   #geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+ -->
-<!--   geom_errorbar(aes(x = 1, ymin = net_low, ymax = net_high), size = 1, alpha = 1, color = "grey4")+ -->
-<!--   geom_text(aes(x = 1, y = label_pos, label = full_label), size = 2)+ -->
-<!--   geom_hline(yintercept = 0, size = 0.75)+ -->
-<!--   theme_basic_html()+ -->
-<!--   scale_y_continuous(limits = c(-27, 10))+ -->
-<!--   labs(x = "Net", y = "Value (billion US$)", fill = "")+ -->
-<!--   guides(color = "none", fill = "none")+ -->
-<!--   theme(axis.text.x = element_blank(), -->
-<!--         panel.grid.major.x = element_blank()) -->
+# So this version is going to use high positives and low negatives
+all_benefits_year_net_plot <- net_plot_dat %>%
+  mutate(net_low = net_utility_low/1e9, net_high = net_utility_high/1e9) %>%
+  mutate(label = ifelse(net_low < net_high,
+                        paste0(round(net_low, 1), " to ", round(net_high, 1)),
+                        paste0(round(net_high, 1), " to ", round(net_low, 1))),
+         label_pos = net_high+2.3,
+         full_label = paste0("Net", "\n", label)) %>%
+  ggplot()+
+  #geom_bar(aes(x = category, y = bar, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
+  geom_errorbar(aes(x = 1, ymin = net_low, ymax = net_high), size = 1, alpha = 1, color = "grey4")+
+  geom_text(aes(x = 1, y = label_pos, label = full_label), size = 2)+
+  geom_hline(yintercept = 0, size = 0.75)+
+  theme_basic_html()+
+  scale_y_continuous(limits = c(-27, 10))+
+  labs(x = "Net", y = "Value (billion US$)", fill = "")+
+  guides(color = "none", fill = "none")+
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank())
 
-<!-- all_benefits_year_net_plot -->
-<!-- ``` -->
-<!-- And let's combine to make one plot  -->
+all_benefits_year_net_plot
+```
+And let's combine to make one plot
 
-<!-- ```{r} -->
-<!-- year_benefits_plot <- ( -->
-<!--   all_benefits_year_plot +  -->
-<!--   (all_benefits_year_category_plot + theme(axis.text.y = element_blank())) + -->
-<!--   (all_benefits_year_net_plot + theme(axis.text.y = element_blank())) +  -->
-<!--   plot_layout(widths = c(3,1,0.5), axis_titles = "collect_y") -->
-<!--   ) / -->
-<!--   guide_area() +  -->
-<!--   plot_layout(heights = c(1,0.2), guides = "collect") + plot_annotation(tag_levels = "A") -->
+```{r}
+year_benefits_plot <- (
+  all_benefits_year_plot +
+  (all_benefits_year_category_plot + theme(axis.text.y = element_blank())) +
+  (all_benefits_year_net_plot + theme(axis.text.y = element_blank())) +
+  plot_layout(widths = c(3,1,0.5), axis_titles = "collect_y")
+  ) /
+  guide_area() +
+  plot_layout(heights = c(1,0.2), guides = "collect") + plot_annotation(tag_levels = "A")
 
-<!-- save_plots(year_benefits_plot, file.path(plot_dir, "utility_combo_plot_2021.png"), -->
-<!--            width_in = 7.5, -->
-<!--            height_in = 5.5) -->
+save_plots(year_benefits_plot, file.path(plot_dir, "utility_combo_plot_2021.png"),
+           width_in = 7.5,
+           height_in = 5.5)
 
-<!-- year_benefits_plot -->
-<!-- ``` -->
+year_benefits_plot
+```
 
 ### Version 2 (Annual average across all years)
 
