@@ -1,0 +1,200 @@
+---
+title: 'Process raw SAU catch and landed value files'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+# Introduction
+
+This script cleans and processes the reconstructed catch and landed value data from Sea Around Us (SAU). 
+
+A form of this data was provided to use directly by Louise Teh on 4/12/2023 (aggregated by EEZ area) which we use to estimate catch rates for our vessel-sample. 
+
+We then downloaded a different form of the data directly from the SAU website (https://www.seaaroundus.org/) on 10/19/2023 (aggregated by fishing country) which we use to estimate the portion of total subsidies by flag state going to trawlers. 
+
+This script also estimates subsidies, discards, and the fraction of landings going to human consumption by flag state. 
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+
+# Source helper file
+source(here::here("common.R"))
+
+# Load EEZ lookup 
+eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_index.Rds"))
+
+# Do we have new catch data files to process
+new_files <- F
+```
+
+# Process Data by EEZ
+
+## Load
+
+**By EEZ:** Our data is currently spread across multiple files, each containing the catches for an EEZ area. We want to aggregate by flag state for all trawl catches across our European areas of interest. So we need to start by loading and combining all of our files.  
+
+```{r, message=F, warning=F}
+if(new_files){
+# Get list of all catch files
+catch_files <- list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"), pattern='.xlsx')
+
+# We want to keep the following:
+# - EU states: Belgium, Bulgaria, Croatia, Cyprus, Denmark, Estonia, Finland, France, Germany, Greece, Ireland, Italy, Latvia, Lithuania, Malta, Netherlands, Poland, Portugal, Romania, Slovenia, Spain, Sweden
+# - EU territories: Faeroe Isl., 
+# - UK + territories: Channel Islands, UK
+# - Other: Iceland, Norway, Svalbard
+
+# We originally requested some additional files in case we decide to expand our analysis. List those here: 
+extra_areas <- c("Albania SAUP.xlsx", "Georgia SAUP.xlsx", "Greenland SAUP.xlsx", "Montenegro SAUP.xlsx", "Russia Baltic Sea.xlsx", "Russia Black Sea SAUP.xlsx", "Turkey combined SAUP.xlsx", "Ukraine SAUP.xlsx")
+
+# They also included some that we don't need: 
+bad_areas <- c("Belgium fishing entity.xlsx", "Russia Far East SAUP.xlsx", "Russia Kara Sea SAUP.xlsx", "Russia Laptev Chukchi SAUP.xlsx")
+
+# Remove the files we don't need
+catch_files_keep <- catch_files[!catch_files %in% c(extra_areas, bad_areas)]
+
+# We also need to manually add a few back in that are .csv files we had to add to the directory for areas SAU didn't send us. 
+catch_files_csv <-  list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"), pattern='.csv')
+
+# And get our final list
+catch_files_keep <- c(catch_files_keep, catch_files_csv)
+}
+```
+
+Let's quickly make a function to load and process our files
+
+```{r}
+LoadSAU <- function(file_name, file_dir, add_file_name = F){
+  
+  print(file_name)
+  
+  # Empty placeholder for landings
+  catch <- NULL
+  
+  # We have some files containing multiple areas - we need to load multiple sheets from those
+  if(grepl("combined", file_name)){
+    
+    a <- read_xlsx(file.path(file_dir, file_name),
+                 sheet = 2) %>%
+      clean_names()
+    
+    b <- read_xlsx(file.path(file_dir, file_name),
+                 sheet = 4) %>%
+      clean_names()
+    
+    catch <- catch %>%
+      bind_rows(a) %>%
+      bind_rows(b)
+    
+    # And Turkey has a third area
+    if(file_name == "Turkey combined SAUP.xlsx"){
+      
+       c <- read_xlsx(file.path(file_dir, file_name),
+                 sheet = 6) %>%
+      clean_names()
+       
+       catch <- catch %>%
+         bind_rows(c)
+    }
+    
+  # And now our simpler, non-combined files
+  }else{
+    
+    # All of our nice .csv files that only contain a single area
+    if(grepl(".csv", file_name)){
+      
+       c <- read.csv(file.path(file_dir, file_name)) %>%
+         clean_names()
+  
+      catch <- catch %>%
+        bind_rows(c)
+    
+    # The original Russian files don't have a pivot table on the first sheet
+    }else if(grepl("Russia", file_name)){
+      
+      c <- read_xlsx(file.path(file_dir, file_name),
+                 sheet = 1) %>%
+      clean_names()
+  
+      catch <- catch %>%
+        bind_rows(c)
+
+    # Everything else
+    }else{
+      
+      c <- read_xlsx(file.path(file_dir, file_name),
+                 sheet = 2) %>%
+      clean_names()
+  
+      catch <- catch %>%
+        bind_rows(c)
+      
+    }
+  }
+  
+  if(add_file_name){
+    catch <- catch %>%
+      mutate(file_name = file_name,
+             fishing_entity = trimws(str_replace(str_replace_all(str_replace(str_replace(file_name, "SAU FishingEntity", ""), "v50-1", ""), "[0-9]+", ""), ".csv", "")))
+    
+  }
+  
+  return(catch)
+  
+}
+```
+
+Now load and process these files. 
+
+```{r}
+if(new_files){
+  # Load and process files
+  catch <- map_df(catch_files_keep, LoadSAU, file_dir = paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"))
+
+  write_rds(catch, file.path(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/catches_by_eez_aggregated.rds"))
+}
+```
+
+# Process Data by Fishing Country
+
+## Load
+
+**By Fishing Country:** We also need flag-state industrial fishing totals across all areas (not just our study area) to estimate subsidies. So let's repeat the process above, but for our fishing country files. 
+
+```{r, message=F, warning=F}
+if(new_files){
+# Get list of all catch files
+catch_files_fc <- list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-flag"), pattern='.csv')
+
+# We want to keep the following:
+# - EU states: Belgium, Bulgaria, Croatia, Cyprus, Denmark, Estonia, Finland, France, Germany, Greece, Ireland, Italy, Latvia, Lithuania, Malta, Netherlands, Poland, Portugal, Romania, Slovenia, Spain, Sweden
+# - EU territories: Faeroe Isl., Azores, Madeira 
+# - UK + territories: Channel Islands, UK
+# - Other: Iceland, Norway, Svalbard
+
+# We added some additional files in case we decide to expand our analysis. List those here: 
+extra_areas_fc <- c("SAU FishingEntity 1 v50-1 Albania.csv", "SAU FishingEntity 71 v50-1 Greenland.csv", "SAU FishingEntity 194 v50-1 Montenegro.csv", "SAU FishingEntity 148 v50-1 Russia.csv", "SAU FishingEntity 178 v50-1 Turkey.csv")
+
+# Manually remove some that we don't need - not sure why these were included from SAU
+catch_files_keep_fc <- catch_files_fc[!catch_files_fc %in% c(extra_areas_fc)]
+}
+```
+
+```{r}
+if(new_files){
+  # Load and process files
+  catch_fc <- map_df(catch_files_keep_fc, LoadSAU, file_dir = paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-flag/"), add_file_name = T)
+
+  write_rds(catch_fc, file.path(eu_project_dir, "/data/01-raw/SAU/catches-by-flag/catches_by_flag_aggregated.rds"))
+}
+```

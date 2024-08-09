@@ -1,5 +1,6 @@
 ### ----------------------------------------------------------------------------
-### Run Model - Aggregate fleet
+### Test Model
+### Aggregate Fleet + Aggregate Stock
 ### ----------------------------------------------------------------------------
 
 ### ----------------------------------------------------------------------------
@@ -13,123 +14,31 @@ source(here::here("common.R"))
 sapply(list.files(here::here("model-functions"), pattern = "*.R", full.names = T), source)
 
 # Directory to save figures
-fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "final")
+fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "AUG-24")
 
 ### ----------------------------------------------------------------------------
 # Step 1: Load inputs ----------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_JUL2024.Rdata"))
-
-# Load social cost of carbon timeseries
-social_cost_c_dat <- read_csv(file.path(eu_project_dir, "data", "01-raw", "SCC", "tsd_2021_annual_unrounded.csv")) %>%
-  mutate(percent_change = `3.0%_CO2` / lag(`3.0%_CO2`)) %>%
-  mutate(percent_change = ifelse(is.na(percent_change), 1, percent_change))
-
-scc_low <- social_cost_c_dat$`3.0%_CO2`
-names(scc_low) <- social_cost_c_dat$year
-
-# Estimate timeseries for higher SCC
-social_cost_c_est <- tibble(year = seq(2020, 2050), value = NA) %>% 
-  left_join(social_cost_c_dat %>% dplyr::select(year, percent_change), by = "year")
-
-social_cost_c_est$value[1] <- 190
-
-for(i in 2:nrow(social_cost_c_est)){
-  social_cost_c_est$value[i] <- social_cost_c_est$value[i-1]*social_cost_c_est$percent_change[i]
-}
-
-scc_high <- social_cost_c_est$value
-names(scc_high) <- social_cost_c_est$year
+load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_AUG2024.Rdata"))
 
 ### ----------------------------------------------------------------------------
-# Step 2: Model test runs (2021) -----------------------------------------------
+# Step 2: Run Model (BAU)  -----------------------------------------------------
 ### ----------------------------------------------------------------------------
-# We first want to compare the outputs of our projection model to our present-day calculations to get a sense of how much the model is over- or under-estimating values
 
-# Load data used to create model inputs for comparison
-model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "utility_by_year_for_model.rds"))
-
-# For this run we used 2021 data only
-md <- model_data_raw %>%
-  dplyr::filter(year == 2021) %>%
-  dplyr::select(year, revenue = rev_usd, bad_subs = bad_subs_usd, fuel_costs = fuel_cost_usd, labor_costs = labor_cost_usd, other_costs = other_cost_usd, direct_value = employment_value_usd, discard_value = discards_value_usd, tot_subs = total_subs_usd, protein_value = protein_value_usd, fuel_c_value_low = c_value_fuel_low_usd, fuel_c_value_high = c_value_fuel_high_usd, sed_c_value_low = c_value_sed_low_usd, sed_c_value_high = c_value_sed_high_usd) %>%
-  mutate(total_costs = fuel_costs + labor_costs + other_costs,
-           profits = (revenue + bad_subs) - (fuel_costs + labor_costs + other_costs)) %>%
-  mutate(private_net_benefits = profits,
-         public_net_benefits_low = (direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_high + sed_c_value_high),
-         public_net_benefits_high = (direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_low + sed_c_value_low),
-         net_benefits_low = (profits + direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_high + sed_c_value_high),
-         net_benefits_high = (profits + direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_low + sed_c_value_low))
-
-# Test runs
+# Run
 results_low <- RunModel(effort_multiplier = 1, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2050, return = "all", scc = scc_low)
+
 results_high <- RunModel(effort_multiplier = 1, fleet_input = fleet_input, bio_input = bio_input, start_year = 2021, end_year = 2050, return = "all", scc = scc_high)
-
-# Extract variables to compare from the model
-comp_vars <- c("fleet", "revenue", "bad_subs", "fuel_costs", "labor_costs", "total_costs", "direct_value", "protein_value", "discard_value", "tot_subs", "fuel_c_value", "sed_c_value", "profits", "local_utility", "global_utility", "utility")
-
-# Wrangle model data for comparison
-utility_model_low <- results_low %>%
-  dplyr::filter(t == 1) %>%
-  dplyr::select(any_of(comp_vars)) %>%
-  mutate(level = "low")
-
-utility_model_high <- results_high %>%
-  dplyr::filter(t == 1) %>%
-  dplyr::select(any_of(comp_vars)) %>%
-  mutate(level = "high")
-
-utility_model <- utility_model_low %>%
-  bind_rows(utility_model_high) %>%
-  mutate(type = "modeled") %>%
-  gather(group, value, -c(fleet, type, level)) %>%
-  pivot_wider(id_cols = c(fleet, type, group), names_from = level)
-
-# Wrangle 2021 calculated data for comparison
-utility_est <- md %>%
-  dplyr::select(any_of(contains(comp_vars))) %>%
-  mutate(type = "calculated",
-         fleet = "ALL") %>%
-  gather(group, value, -c(fleet, type)) %>%
-  mutate(level = ifelse(grepl("high", group), "high", "low"),
-         group = case_when(grepl("low", group) ~ str_replace(group, "_low", ""),
-                           grepl("high", group) ~ str_replace(group, "_high", ""),
-                           T ~ group)) %>%
-  pivot_wider(id_cols = c(fleet, type, group), names_from = level) %>%
-  mutate(high = ifelse(is.na(high), low, high))
-
-# Combine
-utility_comp <- utility_model %>%
-  bind_rows(utility_est) %>%
-  mutate(group = factor(group, levels = comp_vars, ordered = T)) %>%
-  mutate_at(vars(c("low", "high")), ~ifelse(group %in% c("fuel_costs", "labor_costs", "total_costs", "discard_value", "tot_subs", "fuel_c_value", "sed_c_value"), .*-1, .))
-
-# Plot
-utility_comp_plot <- utility_comp %>%
-  ggplot()+
-  geom_errorbar(aes(x = fct_rev(group), ymin = low/1e6, ymax = high/1e6, color = type), size = 1.5, alpha = 0.5)+
-  geom_hline(yintercept = 0)+
-  theme_basic_html()+
-  labs(x = "", y = "Value (million US$)")+
-  coord_flip()
-
-utility_comp_plot
-
-# Save
-save_plots(utility_comp_plot,
-           file.path(fig_dir, "net_benefits_modeled_vs_calculated_comparison_2021.png"),
-           width_in = 6.5,
-           height_in = 5)
 
 ### ----------------------------------------------------------------------------
 # Step 3: Utility as a function of effort (equilibrium value) ------------------
 ### ----------------------------------------------------------------------------
 
 # Get BAU sed carbon emissions
-sed_co2_l_bau <- results_low$sed_co2_emitted
-sed_co2_h_bau <- results_high$sed_co2_emitted
+sed_co2_l_bau_ref <- results_low$sed_co2_emitted
+sed_co2_h_bau_ref <- results_high$sed_co2_emitted
 
 # Effort multiplier
 effort_mult <- seq(0.01, 1, by = 0.01)

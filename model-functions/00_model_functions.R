@@ -51,17 +51,6 @@ FuelCosts <- function(E_active_kwh, frac_fishing, p_fuel_usd_mt, KW, avg_KW, avg
 ### Labor Costs/Direct Employment Value [fleet-level]
 LaborCosts <- function(E_active_kwh, KW, crew_wage_usd_h){
   
-  # V1 - wasn't yielding correct values
-  # direct_person_hours <- (E_active_kwh/KW)*crew_size
-  # 
-  # # Calculate labor utilized
-  # direct_person_days <- ((E_active_kwh/(KW*24))) * crew_size
-  # direct_fte <- direct_person_days/83 # Check on this calculation
-  # 
-  # # Calculate labor costs
-  # labor_cost <- direct_person_days * crew_wage_usd_person_day
-  
-  # V2
   labor_cost <- (E_active_kwh/KW) * crew_wage_usd_h
   
   return(list(direct_fte_crew = 0,
@@ -71,53 +60,23 @@ LaborCosts <- function(E_active_kwh, KW, crew_wage_usd_h){
 # ------------------------------------------------------------------------------
 
 ### Fisheries profits [fleet-level]
-# If version == "1", subsidies are not included in calculation
-# If version == "2", subsidies are included in calculation
-Profits <- function(q, E_active_kwh, frac_fishing, phi, total_costs, B, p_exvessel_usd_mt, bad_subs_usd_kwh = NULL, version = "2"){
+Profits <- function(q, E_active_kwh, frac_fishing, phi, total_costs, B, p_exvessel_usd_mt, bad_subs_usd_kwh = NULL){
   
   # Harvest and revenue 
   harvest <- pmax(q * (E_active_kwh * frac_fishing) * (B * phi), 0)
   revenue <- p_exvessel_usd_mt * harvest
   
+  # Subsidies
+  subsidies <- E_active_kwh * bad_subs_usd_kwh
+    
   # Profits
-  if(version == "1"){
-    
-    subsidies <- NA
-    
-    pi <- revenue - total_costs
-    
-  }else if(version == "2"){
-    
-    subsidies <- E_active_kwh * bad_subs_usd_kwh
-    
-    pi <- revenue - total_costs + subsidies
-    
-  }
+  pi <- revenue - total_costs + subsidies
   
   return(list(harvest_mt = harvest,
               revenue_usd = revenue,
               subsidies_usd = subsidies,
               profits_usd = pi))
 }
-
-# # ------------------------------------------------------------------------------
-# 
-# ### Indirect employment [fleet-level calculation]
-# # 
-# indirect_employment_f <- function(harvest_f, frac_processing_f, kappa, processing_wage){
-#   
-#   # # Stop execution if following conditions are not met:
-#   # stopifnot(length(frac_processing_f) == 1,
-#   #           length(kappa) == 1,
-#   #           length(processing_wage) == 1)   # anything other than a single value is provided 
-#   
-#   # Get value of processing sector employment
-#   indirect_fte <- (harvest_f)*frac_processing_f*kappa
-#   upsilon <- indirect_fte*processing_wage
-#   
-#   return(list(indirect_fte = indirect_fte,
-#               upsilon = upsilon))
-# }
 
 # ------------------------------------------------------------------------------
 
@@ -141,21 +100,23 @@ ProteinProvisioning <- function(harvest_mt, frac_consumption, protein_content_g_
 # ------------------------------------------------------------------------------
 
 ### Carbon Emitted [fleet-level calculation]
-CarbonEmitted <- function(fuel_consumed_mt, t, emissions_factor = 3.17, c_to_co2_conversion = 0.2725, cost_carbon_usd_mt #E_f_t, KW_f, FCR_f 
-){
+CarbonEmitted <- function(fuel_consumed_mt, t, emissions_factor = 3.17, c_to_co2_conversion = 0.2725, 
+                          cost_co2_usd_mt = c("low" = 51, "high" = 190)){
   
   # Get mt of CO2 emitted
-  co2_emitted_mt <- fuel_consumed_mt*emissions_factor
+  co2_emitted_mt <- fuel_consumed_mt * emissions_factor
   
   # Get mt of C emitted
   c_emitted_mt <- co2_emitted_mt * c_to_co2_conversion
   
   # Get total value of carbon emitted and disturbed
-  c_value_usd <-  c_emitted_mt * cost_carbon_usd_mt
+  c_value_low_usd <-  co2_emitted_mt * min(cost_co2_usd_mt)
+  c_value_high_usd <- co2_emitted_mt * max(cost_co2_usd_mt)
     
   return(list(fuel_co2_emitted_mt = co2_emitted_mt,
               fuel_c_emitted_mt = c_emitted_mt,
-              fuel_c_value_usd = c_value_usd))
+              fuel_c_value_low_usd = c_value_low_usd,
+              fuel_c_value_high_usd = c_value_high_usd))
 }
 
 # ------------------------------------------------------------------------------
@@ -178,10 +139,11 @@ SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, dist_m_kwh, W_m, A_km3
   # frac_area_swept2 <- area_swept2 / (A_km3)
   # svr2 <- frac_area_swept2 * penetration_depth_m
   
-  # Turns out that since we calculate the fishing fraction from kwh that we should use that instead of hours and get the distance trawled per kwh
+  # Turns out that since we calculate the fishing fraction from kwh it works better to use this instead of hours 
+  # So we calculate the distance trawled per kWh
   area_swept <- ((E_active_kwh * frac_fishing) * dist_m_kwh * W_m)/1e6
   frac_area_swept <- area_swept / (A_km2)
-  svr <- frac_area_swept * penetration_depth_m # penetration depth in meters is the same as the penetration depth as a fraction of the first meter
+  svr <- frac_area_swept * penetration_depth_m # penetration depth in meters = penetration depth as a fraction of the first meter
   
   return(svr)
 }
@@ -189,7 +151,9 @@ SVR <- function(E_active_kwh, frac_fishing, KW, dist_m_h, dist_m_kwh, W_m, A_km3
 # ------------------------------------------------------------------------------
 
 ### Carbon Disturbed [fleet-level]
-CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t, carbon_mt, depletion_factor, cost_carbon_usd_mt, bau_sed_co2_emitted = NA, co2_to_c_conversion = 0.2725, c_to_co2_conversion = 3.67, co2_mt_to_mol = 22722, atmospheric_factor = 0.55){
+CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_constant, t, carbon_mt, depletion_factor, 
+                            cost_co2_usd_mt = c("low" = 51, "high" = 190), bau_sed_co2_emitted = NA, co2_to_c_conversion = 0.2725, 
+                            c_to_co2_conversion = 3.67, co2_mt_to_mol = 22722, atmospheric_factor = 0.55){
   
   # Fraction released 
   frac_released <- svr * prop_resettle * prop_labile * (1-exp(-deg_rate_constant*t))
@@ -207,16 +171,20 @@ CarbonDisturbed <- function(svr, prop_resettle = 0.87, prop_labile, deg_rate_con
   c_mt = co2_mt * co2_to_c_conversion
   
   # Get C value
-  c_value <- co2_mt * cost_carbon_usd_mt
+  c_value_low <- co2_mt * min(cost_co2_usd_mt)
+  c_value_high <- co2_mt * max(cost_co2_usd_mt)
   
   # Check to see if co2 emissions are less than BAU - if so, value the difference. 
   co2_diff <- bau_sed_co2_emitted - co2_mt
-  c_credit_value <- ifelse(co2_diff > 0, co2_diff*cost_carbon_usd_mt, 0)
+  c_credit_value_low <- ifelse(co2_diff > 0, co2_diff * min(cost_co2_usd_mt), 0)
+  c_credit_value_high <- ifelse(co2_diff > 0, co2_diff * max(cost_co2_usd_mt), 0)
 
   return(list(sed_co2_emitted_mt = co2_mt,
               sed_c_emitted_mt = c_mt,
-              sed_c_value_usd = c_value,
-              c_credit_value_usd = c_credit_value))
+              sed_c_value_low_usd = c_value_low,
+              sed_c_value_high_usd = c_value_high,
+              c_credit_value_low_usd = c_credit_value_low,
+              c_credit_value_high_usd = c_credit_value_high))
 }
 
 # ------------------------------------------------------------------------------

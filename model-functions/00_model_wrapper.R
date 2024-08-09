@@ -2,7 +2,7 @@
 ### Decision making framework - Model wrapper
 ### ----------------------------------------------------------------------------
 
-RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year = 2021, end_year = 2050, return = "last", fleet_names = "ALL", bau_sed_co2_emitted = NA, scc = 51){
+RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year = 2021, end_year = 2050, return = "last", fleet_names = "ALL", bau_sed_co2_emitted = NA, scc_low = 51, scc_high = 190, bio_version = "REF", discount_rate = 0.05){
   
   ### Time 
   time <- seq(start_year, end_year, by = 1)
@@ -10,16 +10,30 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   
   ### Rename inputs for easier use
   fi <- fleet_input
-  bi <- bio_input
+  
+  if(bio_version == "ALT"){
+    bi <- list("B0" = bio_input$B0_ALT,
+               "r" = bio_input$r_ALT,
+               "K" = bio_input$K_ALT)
+  }else{
+    bi <- bio_input
+  }
+
   f <- fleet_names
   n_f <- length(fleet_names)
   effort <- fi$E_active_kwh * effort_multiplier
   
   ### Deal with SCC
-  if(length(scc) == 1){
-    scc_out = rep(scc, times = length(time))
+  if(length(scc_low) == 1){
+    scc_low_out = rep(scc_low, times = length(time))
   }else{
-    scc_out <- scc[which(names(scc) %in% time)]
+    scc_low_out <- scc_low[which(names(scc_low) %in% time)]
+  }
+  
+  if(length(scc_high) == 1){
+    scc_high_out = rep(scc_high, times = length(time))
+  }else{
+    scc_high_out <- scc_high[which(names(scc_high) %in% time)]
   }
   
   ### Set up output containers
@@ -33,7 +47,22 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   protein_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), food_provided = NA, protein_provided = NA, protein_value = NA)
   
   # Carbon
-  carbon_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), fuel_co2_emitted = NA, fuel_c_emitted = NA, fuel_c_value = NA, sed_co2_emitted = NA, sed_c_emitted = NA, sed_c_value = NA, tot_co2_emitted = NA, tot_c_emitted = NA, tot_c_value = NA, c_credit_value = NA)
+  carbon_df <- tibble(t = rep(time, each = n_f), 
+                      fleet = rep(f, times = n_years), 
+                      fuel_co2_emitted = NA, 
+                      fuel_c_emitted = NA, 
+                      fuel_c_value_low = NA, 
+                      fuel_c_value_high = NA, 
+                      sed_co2_emitted = NA, 
+                      sed_c_emitted = NA, 
+                      sed_c_value_low = NA, 
+                      sed_c_value_high = NA, 
+                      tot_co2_emitted = NA, 
+                      tot_c_emitted = NA, 
+                      tot_c_value_low = NA, 
+                      tot_c_value_high = NA, 
+                      c_credit_value_low = NA, 
+                      c_credit_value_high = NA)
   
   # Discards
   discard_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), discards = NA, discard_value = NA)
@@ -42,13 +71,15 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   subsidy_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), tot_subs = NA)
   
   # Net benefits
-  utility_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), private_net_benefits = NA, public_net_benefits = NA, public_net_benefits_with_credits = NA, net_benefits = NA, net_benefits_with_credits = NA)
+  utility_df <- tibble(t = rep(time, each = n_f), fleet = rep(f, times = n_years), private_net_benefits = NA, public_net_benefits_low = NA,
+                       public_net_benefits_high = NA, public_net_benefits_with_credits_low = NA, public_net_benefits_with_credits_high = NA,
+                       net_benefits_low = NA, net_benefits_high = NA, net_benefits_with_credits_low = NA, net_benefits_with_credits_high = NA)
   
   # Biomass
-  biomass_df <- tibble(t = time, biomass = NA, BvsK = NA)
+  biomass_df <- tibble(t = time, biomass = NA, BvK = NA)
   
   ### Biomass - will be updated throughout time
-  B <- bi$B_0
+  B <- bi$B0
   
   # Run model for time 
   for(i in 1:length(time)){
@@ -57,7 +88,8 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     bau_sed_co2 = ifelse(length(bau_sed_co2_emitted) == length(time), bau_sed_co2_emitted[i], last(bau_sed_co2_emitted))
     
     # Get social cost of carbon
-    scc <- ifelse(length(scc_out) == length(time), scc_out[i], first(scc_out))
+    scc_low <- ifelse(length(scc_low_out) == length(time), scc_low_out[i], last(scc_low_out))
+    scc_high <- ifelse(length(scc_high_out) == length(time), scc_high_out[i], last(scc_high_out))
     
     # Make a row counter to more easily combine data for multiple fleets
     re <- i*n_f
@@ -116,7 +148,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     ### 4. Carbon --------------------------------------------------------------
     # Carbon emitted - Returns a list with 3 components ("fuel_co2_emitted_mt", "fuel_c_emitted_mt", "fuel_c_value_usd")
     CE <- CarbonEmitted(fuel_consumed_mt = FC$fuel_consumed_mt,
-                        cost_carbon_usd_mt = scc,
+                        cost_co2_usd_mt = c("low" = scc_low, "high" = scc_high),
                         t = i)
     
     # Swept volume ratio - Returns a single fraction
@@ -137,19 +169,36 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
                           t = i,
                           carbon_mt = fi$carbon_stored_mt,
                           depletion_factor = fi$depletion_factor,
-                          cost_carbon_usd_mt = scc,
+                          cost_co2_usd_mt = c("low" = scc_low, "high" = scc_high),
                           bau_sed_co2_emitted = bau_sed_co2)
     
     # Carbon totals
     tot_co2 <- CE$fuel_co2_emitted_mt + CD$sed_co2_emitted_mt
     tot_c <- CE$fuel_c_emitted_mt + CD$sed_c_emitted_mt
-    c_value <- CE$fuel_c_value_usd + CD$sed_c_value_usd
+    c_value_low <- CE$fuel_c_value_low_usd + CD$sed_c_value_low_usd
+    c_value_high <- CE$fuel_c_value_high_usd + CD$sed_c_value_high_usd
     
     # Carbon credits 
-    c_credits <- CD$c_credit_value_usd
+    c_credits_low <- CD$c_credit_value_low_usd
+    c_credits_high <- CD$c_credit_value_high_usd
     
     # Save outputs
-    carbon_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, fuel_co2_emitted = CE$fuel_co2_emitted_mt, fuel_c_emitted = CE$fuel_c_emitted_mt, fuel_c_value = CE$fuel_c_value_usd, sed_co2_emitted = CD$sed_co2_emitted_mt, sed_c_emitted = CD$sed_c_emitted_mt, sed_c_value = CD$sed_c_value_usd, tot_co2_emitted = tot_co2, tot_c_emitted = tot_c, tot_c_value = c_value, c_credit_value = c_credits)
+    carbon_df[rs:re,] <- tibble(t = rep(i, n_f), 
+                                fleet = fleet_names, 
+                                fuel_co2_emitted = CE$fuel_co2_emitted_mt, 
+                                fuel_c_emitted = CE$fuel_c_emitted_mt, 
+                                fuel_c_value_low = CE$fuel_c_value_low_usd, 
+                                fuel_c_value_high = CE$fuel_c_value_high_usd,
+                                sed_co2_emitted = CD$sed_co2_emitted_mt, 
+                                sed_c_emitted = CD$sed_c_emitted_mt, 
+                                sed_c_value_low = CD$sed_c_value_low_usd, 
+                                sed_c_value_high = CD$sed_c_value_high_usd,
+                                tot_co2_emitted = tot_co2, 
+                                tot_c_emitted = tot_c, 
+                                tot_c_value_low = c_value_low, 
+                                tot_c_value_high = c_value_high,
+                                c_credit_value_low = c_credits_low, 
+                                c_credit_value_high = c_credits_high)
     
     ### 5. Discards ------------------------------------------------------------
     # Returns a list with 2 components ("discards_mt", "discard_value_usd")
@@ -169,13 +218,30 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     
     ### 7. Total Utility -------------------------------------------------------
     private_U <- profits_value
-    public_U <- (direct_e_value + protein_value) - (tot_subs_value + d_value + c_value)
-    public_U_credits <- (direct_e_value + protein_value + c_credits) - (tot_subs_value + d_value + c_value)
-    net_U <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + d_value + c_value)
-    net_U_credits <- (profits_value + direct_e_value + protein_value + c_credits) - (tot_subs_value + d_value + c_value)
+    
+    public_U_low <- (direct_e_value + protein_value) - (tot_subs_value + d_value + c_value_low)
+    public_U_low_credits <- (direct_e_value + protein_value + c_credits_low) - (tot_subs_value + d_value + c_value_low)
+    
+    public_U_high <- (direct_e_value + protein_value) - (tot_subs_value + d_value + c_value_high)
+    public_U_high_credits <- (direct_e_value + protein_value + c_credits_high) - (tot_subs_value + d_value + c_value_high)
+    
+    net_U_low <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + d_value + c_value_low)
+    net_U_low_credits <- (profits_value + direct_e_value + protein_value + c_credits_low) - (tot_subs_value + d_value + c_value_low)
+    
+    net_U_high <- (profits_value + direct_e_value + protein_value) - (tot_subs_value + d_value + c_value_high)
+    net_U_high_credits <- (profits_value + direct_e_value + protein_value + c_credits_high) - (tot_subs_value + d_value + c_value_high)
     
     # Net benefits
-    utility_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, private_net_benefits = private_U, public_net_benefits = public_U, public_net_benefits_with_credits = public_U_credits, net_benefits = net_U, net_benefits_with_credits = net_U_credits)
+    utility_df[rs:re,] <- tibble(t = rep(i, n_f), fleet = fleet_names, 
+                                 private_net_benefits = private_U, 
+                                 public_net_benefits_low = public_U_low, 
+                                 public_net_benefits_high = public_U_high,
+                                 public_net_benefits_with_credits_low = public_U_low_credits, 
+                                 public_net_benefits_with_credits_high = public_U_high_credits,
+                                 net_benefits_low = net_U_low, 
+                                 net_benefits_high = net_U_high,
+                                 net_benefits_with_credits_low = net_U_low_credits,
+                                 net_benefits_with_credits_high = net_U_high_credits)
     
     ### 8. Grow Stock ----------------------------------------------------------
     B_tplus <- GrowStock(B = B, r = bi$r, K = bi$K, harvest_mt = sum(profits$harvest_mt, na.rm = T))
@@ -209,7 +275,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     
     npv_out_df <- out_df %>% 
       dplyr::select(-harvest, -contains("fte"), -contains("provided"), -biomass, -BvsK) %>%
-      mutate_at(vars(!c(t, fleet, fleet_effort_multiplier, tot_effort_multiplier)), ~(./((1+0.05)^t))) %>%
+      mutate_at(vars(!c(t, fleet, fleet_effort_multiplier, tot_effort_multiplier)), ~(./((1+discount_rate)^t))) %>%
       dplyr::select(-t) %>%
       group_by(fleet, fleet_effort_multiplier, tot_effort_multiplier) %>%
       summarize_all(~sum(., na.rm = T)) %>%

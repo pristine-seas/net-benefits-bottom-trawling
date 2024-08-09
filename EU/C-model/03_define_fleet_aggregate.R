@@ -1,14 +1,19 @@
 ### ----------------------------------------------------------------------------
-### Define Fleets and Prep Model Inputs - Europe
-### Version 1: Aggregate Fleet + Aggregate Stock
+### Define Fleet and Prep Model Inputs
+### Aggregate Fleet + Aggregate Stock
 ### ----------------------------------------------------------------------------
 
+### ----------------------------------------------------------------------------
 # Setup ------------------------------------------------------------------------
+### ----------------------------------------------------------------------------
 
 # Source helper script
 source(here::here("common.R"))
 
-# Step 1: Wrangle fleet information --------------------------------------------
+### ----------------------------------------------------------------------------
+# Step 1: Load fleet data ------------------------------------------------------
+### ----------------------------------------------------------------------------
+
 # Load information by year - already aggregated across all flag states
 model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "utility_by_year_for_model.rds"))
 
@@ -16,13 +21,37 @@ model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "ut
 md <- model_data_raw %>%
   dplyr::filter(year == 2021)
 
-# Step 2: Load bio input -------------------------------------------------------
-bio_input <- read_rds(file.path(eu_project_dir, "data", "02-processed", "stock", "bio_input_upsides.rds"))
+### ----------------------------------------------------------------------------
+# Step 2: Load stock data ------------------------------------------------------
+### ----------------------------------------------------------------------------
 
+bio_data <- read_rds(file.path(eu_project_dir, "data", "02-processed", "stock", "bio_data_all_scenarios.rds"))
+
+# Wrangling of bio
+bio_input <- list(
+
+  ## B_0: biomass in base year (mt)
+  B0 = bio_data$biomass[bio_data$scenario == "REF"],
+  B0_ALT = bio_data$biomass[bio_data$scenario == "ALT"],
+  ## r: growth rate
+  r = bio_data$r[bio_data$scenario == "REF"],
+  r_ALT = bio_data$r[bio_data$scenario == "ALT"],
+  # K: carrying capacity (mt)
+  K = bio_data$K[bio_data$scenario == "REF"],
+  K_ALT = bio_data$K[bio_data$scenario == "ALT"]
+)
+
+### ----------------------------------------------------------------------------
 # Step 3: Estimate catchability ------------------------------------------------
-catchability <- sum(md$catch_mt)/(sum(md$tot_fishing_kwh)*bio_input$B_0)
+### ----------------------------------------------------------------------------
 
-# Step 4: Create fleet input ---------------------------------------------------
+# units of 1/kWh
+catchability <- sum(md$catch_mt)/(sum(md$tot_fishing_kwh)*bio_input$B0)
+catchability_ALT <- sum(md$catch_mt)/(sum(md$tot_fishing_kwh)*bio_input$B0_ALT)
+
+### ----------------------------------------------------------------------------
+# Step 4: Fleet input ----------------------------------------------------------
+### ----------------------------------------------------------------------------
 # We only need to create one input because we're going to add the timeseries of the social cost of carbon in the next step. 
 
 fleet_input <- list(
@@ -32,6 +61,7 @@ fleet_input <- list(
   ## Profits
   p_exvessel_usd_mt = md$rev_usd/md$catch_mt,                                   # Average ex-vessel landings price ($/mt)
   q = catchability,                                                             # Catchability (kWh^-1)
+  q_ALT = catchability_ALT,
   E_active_kwh = md$tot_active_kwh,                                             # Total effort (active kWh)
   phi = 1,                                                                      # Fraction of biomass accessible to the fleet (0-1)
   bad_subs_usd_kwh = md$bad_subs_usd/md$tot_active_kwh,                         # Operating subsidies per active kWh ($/kWh)
@@ -71,7 +101,18 @@ fleet_input <- list(
   p_discards_usd_mt = md$discards_value_usd / md$discards_mt                    # Average value of discards (usd/mt)                  
 )
 
+### ----------------------------------------------------------------------------
+# Step 5: SCC ------------------------------------------------------------------
+### ----------------------------------------------------------------------------
+
+scc_dat <- read_rds(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "scc_data_all_scenarios.rds"))
+scc_low <- scc_dat[[1]]
+scc_high <- scc_dat[[2]]
+
+### ----------------------------------------------------------------------------
+# Step 6: Output ---------------------------------------------------------------
+### ----------------------------------------------------------------------------
 #Save outputs so we can read them in the next file
-save(bio_input, fleet_input,
-     file = file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_JUL2024.Rdata"))
+save(bio_input, fleet_input, scc_low, scc_high, 
+     file = file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_AUG2024.Rdata"))
 

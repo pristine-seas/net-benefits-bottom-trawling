@@ -1,5 +1,5 @@
 ---
-title: 'Data Prep: SAU catches, landed value, and subsidies'
+title: 'Estiamte relevant SAU catches, landed value, and subsidies'
 author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
 output: 
   html_document:
@@ -16,13 +16,10 @@ editor_options:
 
 # Introduction
 
-This script cleans and processes the reconstructed catch and landed value data from Sea Around Us (SAU). A form of this data was provided to use directly by Louise Teh on 4/12/2023 (aggregated by EEZ area). We then downloaded a different form of the data directly from the SAU website (https://www.seaaroundus.org/) on 10/19/2023 (aggregated by fishing country). 
-
-This script also estimates subsidies, discards, and the fraction of landings going to human consumption by flag state. 
+This script cleans the raw data files from SAU and estimates subsidies, discards, and the fraction of landings going to human consumption by flag state. 
 
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific packages
-library(readxl) # Load .xlsx files nicely
 
 # Source helper file
 source(here::here("common.R"))
@@ -30,160 +27,23 @@ source(here::here("common.R"))
 # Load EEZ lookup 
 eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_index.Rds"))
 
-# Do we have new catch data files to process
-new_files <- F
-
 # Do we want to reprocess catch data?
 reprocess_catch <- F
-
-# Paths
-# file_dir <- file.path(eu_project_dir, "data", "02-processed", "catches-")
-# fig_dir <- file.path(eu_project_dir, )
 ```
 
-# Data cleaning and processing
-
-## By EEZ
-
-### Load
-
-**By EEZ:** Our data is currently spread across multiple files, each containing the catches for an EEZ area. We want to aggregate by flag state for all trawl catches across our European areas of interest. So we need to start by loading and combining all of our files.  
-
-```{r, message=F, warning=F}
-if(new_files){
-# Get list of all catch files
-catch_files <- list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"), pattern='.xlsx')
-
-# We want to keep the following:
-# - EU states: Belgium, Bulgaria, Croatia, Cyprus, Denmark, Estonia, Finland, France, Germany, Greece, Ireland, Italy, Latvia, Lithuania, Malta, Netherlands, Poland, Portugal, Romania, Slovenia, Spain, Sweden
-# - EU territories: Faeroe Isl., 
-# - UK + territories: Channel Islands, UK
-# - Other: Iceland, Norway, Svalbard
-
-# We originally requested some additional files in case we decide to expand our analysis. List those here: 
-extra_areas <- c("Albania SAUP.xlsx", "Georgia SAUP.xlsx", "Greenland SAUP.xlsx", "Montenegro SAUP.xlsx", "Russia Baltic Sea.xlsx", "Russia Black Sea SAUP.xlsx", "Turkey combined SAUP.xlsx", "Ukraine SAUP.xlsx")
-
-# They also included some that we don't need: 
-bad_areas <- c("Belgium fishing entity.xlsx", "Russia Far East SAUP.xlsx", "Russia Kara Sea SAUP.xlsx", "Russia Laptev Chukchi SAUP.xlsx")
-
-# Remove the files we don't need
-catch_files_keep <- catch_files[!catch_files %in% c(extra_areas, bad_areas)]
-
-# We also need to manually add a few back in that are .csv files we had to add to the directory for areas SAU didn't send us. 
-catch_files_csv <-  list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"), pattern='.csv')
-
-# And get our final list
-catch_files_keep <- c(catch_files_keep, catch_files_csv)
-}
-```
-
-Let's quickly make a function to load and process our files
-
-```{r}
-LoadSAU <- function(file_name, file_dir, add_file_name = F){
-  
-  print(file_name)
-  
-  # Empty placeholder for landings
-  catch <- NULL
-  
-  # We have some files containing multiple areas - we need to load multiple sheets from those
-  if(grepl("combined", file_name)){
-    
-    a <- read_xlsx(file.path(file_dir, file_name),
-                 sheet = 2) %>%
-      clean_names()
-    
-    b <- read_xlsx(file.path(file_dir, file_name),
-                 sheet = 4) %>%
-      clean_names()
-    
-    catch <- catch %>%
-      bind_rows(a) %>%
-      bind_rows(b)
-    
-    # And Turkey has a third area
-    if(file_name == "Turkey combined SAUP.xlsx"){
-      
-       c <- read_xlsx(file.path(file_dir, file_name),
-                 sheet = 6) %>%
-      clean_names()
-       
-       catch <- catch %>%
-         bind_rows(c)
-    }
-    
-  # And now our simpler, non-combined files
-  }else{
-    
-    # All of our nice .csv files that only contain a single area
-    if(grepl(".csv", file_name)){
-      
-    # c <- readr::read_csv(file.path(file_dir, file_name),
-    #               col_types = cols(.default = col_character(), area_name = col_character(), area_type = col_character(), year = col_integer(), scientific_name = col_character(), common_name = col_character(), functional_group = col_character(), commercial_group = col_character(), fishing_sector = col_character(), catch_type = col_character(), reporting_status = col_character(), gear_type = col_character(), end_use_type = col_character(), tonnes = col_double(), landed_value = col_double())) %>%
-    #   clean_names()
-      
-       c <- read.csv(file.path(file_dir, file_name)) %>%
-         clean_names()
-  
-      catch <- catch %>%
-        bind_rows(c)
-    
-    # The original Russian files don't have a pivot table on the first sheet
-    }else if(grepl("Russia", file_name)){
-      
-      c <- read_xlsx(file.path(file_dir, file_name),
-                 sheet = 1) %>%
-      clean_names()
-  
-      catch <- catch %>%
-        bind_rows(c)
-
-    # Everything else
-    }else{
-      
-      c <- read_xlsx(file.path(file_dir, file_name),
-                 sheet = 2) %>%
-      clean_names()
-  
-      catch <- catch %>%
-        bind_rows(c)
-      
-    }
-  }
-  
-  if(add_file_name){
-    catch <- catch %>%
-      mutate(file_name = file_name,
-             fishing_entity = trimws(str_replace(str_replace_all(str_replace(str_replace(file_name, "SAU FishingEntity", ""), "v50-1", ""), "[0-9]+", ""), ".csv", "")))
-    
-  }
-  
-  return(catch)
-  
-}
-```
-
-Now load and process these files. 
-
-```{r}
-if(new_files){
-  # Load and process files
-  catch <- map_df(catch_files_keep, LoadSAU, file_dir = paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/"))
-
-  write_rds(catch, file.path(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/catches_by_eez_aggregated.rds"))
-}
-```
-
-Let's start by extracting the data for the most years. The data goes through 2019, so let's keep data from 2010-2019. Let's also assign ISO codes to our fishing entities and EEZ codes to fishing areas so we can do some more filtering later, denote the gears that should be considered to be bottom trawl gears, and remove non-industrial fishing. 
-
-### Process
+# Clean Data by EEZ
 
 ```{r}
 if(reprocess_catch){
-  
   # Load data
   catch <- read_rds(file.path(eu_project_dir, "/data/01-raw/SAU/catches-by-eez/catches_by_eez_aggregated.rds"))
+}
+```
+
+We first need to clean our catch, landed value, and discard data aggregated by EEZ area. We'll start by defining the gear types that should be inlcuded in this analysis, and then create a lookup table matching area names from SAU to EEZ IDs from Marine Regions. 
+
+```{r}
+if(reprocess_catch){
   
   # Define gear types that should be included in our analysis
   trawl_gears <- c("bottom trawl", "shrimp trawl", "beam trawl", "otter trawl", "dredge")
@@ -213,12 +73,9 @@ if(reprocess_catch){
                             area_name == "Norway" ~ 5686,
                             area_name == "Poland" ~ 5687,
                             area_name == "Portugal (mainland)" ~ 5688,
-                            #area_name == "Madeira Isl. (Portugal)" ~ 8363,
-                            #area_name == "Azores Isl. (Portugal)" ~ 8361,
                             area_name == "Romania" ~ 5689,
                             area_name == "Slovenia" ~ 5692,
                             area_name %in% c("Spain (mainland, Med and Gulf of Cadiz)", "Spain (Northwest)", "Balearic Islands (Spain)") ~ 5693,
-                            #area_name == "Canary Isl. (Spain)" ~ 8364,
                             area_name %in% c("Sweden (West Coast)", "Sweden (Baltic)") ~ 5694,
                             area_name == "United Kingdom (UK)" ~ 5696,
                             area_name == "Jan Mayen Isl. (Norway)" ~ 8437,
@@ -228,8 +85,11 @@ if(reprocess_catch){
 }
 ```
 
+And then, only keep the most recent years, match to our EEZ ID lookup table, and rename some fishing entities. 
+
 ```{r}
 if(reprocess_catch){
+  
   # And some final wrangling 
   catch_dat_out <- catch %>%
     dplyr::filter(year >= 2010 & year <= 2019) %>%
@@ -242,22 +102,23 @@ if(reprocess_catch){
     dplyr::filter(fishing_sector == "Industrial") # remove non-industrial fishing
 }
 ```
-Let's do a quick test on this dataset before we export it to make sure that units are correct. 
 
-Iceland: From the SAU website, the total value of industrial catches in the waters of Iceland in 2018 should have been 1680.13 million and in 2019 should be 1715.52 million US dollars (both in real 2010 value). These appear to be correct.
+Let's do a quick test on this data before we export it to make sure that units are correct. 
+
+*Iceland:* From the SAU website, the total value of industrial catches in the waters of Iceland in 2018 should have been 1680.13 million and in 2019 should be 1715.52 million US dollars (both in real 2010 value). These appear to be correct.
 
 ```{r}
 if(reprocess_catch){
   catch_dat_out %>%
     dplyr::filter(eez_id == 5680 & year %in% c(2018, 2019)) %>% # Iceland
     group_by(year) %>%
-    summarize(value_mill = sum(landed_value, na.rm = T)/1e6) 
+    summarize(value_mill = round(sum(landed_value, na.rm = T)/1e6, 2)) 
 }
 ```
 
-### Missing bottom trawl catches for certain flag states
+## Adjust gear types
 
-We already specified the gears we believe to be applicable to the vessels in our sample, but after further analysis, it appears that we're missing trawl catch data for a couple of flag states that we have effort for. These are Finland, Latvia, and Poland. Let's see if there's a different gear type for these flags that we should include instead. 
+We already specified the gears we believe to be applicable to the vessels in our sample, but after further analysis, it appears that we're missing trawl catch data for a couple of flag states that we have effort for. These are Finland, Latvia, and Poland. Let's see if there are different gear type(s) for these flag states that we should include instead. 
 
 ```{r}
 if(reprocess_catch){
@@ -280,11 +141,9 @@ if(reprocess_catch){
 }
 ```
 
-### Species relevant to bottom trawling
+## Species relevant to bottom trawling
 
-*Note (May 2024) - Added this to think more about the species that should be considered to be from fisheries included in our study.*
-
-Let's first look at how catches shake out across all flag states within our study area. 
+Before exporting our clean data set, let's look more at how catches shake out across all flag states within our study area to think about the species relevant to bottom trawling. 
 
 ```{r}
 if(reprocess_catch){
@@ -302,8 +161,8 @@ if(reprocess_catch){
   geom_bar(aes(x = fct_reorder(commercial_group, catch), y = catch/1e6, fill = commercial_group, alpha = is_bottom_trawl), stat = "identity")+
   coord_flip()+
   theme_basic_html()+
-  labs(y = "Avg. catch per year (million mt)", x = "Commercial group")+
-  guides(fill = "none")+
+  labs(y = "Avg. catch per year (million mt)", x = "Commercial group", alpha = "From bottom trawling?")+
+  guides(fill = "none", alpha = guide_legend(reverse = T))+
   scale_fill_manual(values = commercial_group_pal)
 
 save_plots(species_group_plot, file_name = file.path(eu_project_dir, "figures", "01-exploratory", "SAU", "SAU_catches_by_commercial_group_2016_2019.png"), width_in = 6, height_in = 5)
@@ -312,8 +171,12 @@ species_group_plot
 }
 ```
 
+By weight, cod-like species represent the greatest portion of catches across our study area by our flag states of interest, both total, and just for bottom trawlers. Herring-like species, and perch-like species are 2nd and 3rd overall, but a much smaller portion of those catches are coming from bottom trawlers. Other fihses and inverts, flatfishes, and crustaceans make up more of the bottom trawl catches. 
+
+
 ```{r}
 if(reprocess_catch){
+  
 top_species_plot <- catch_dat_adjust %>%
   dplyr::filter(year >= 2016 & year <= 2019) %>%
   group_by(commercial_group, common_name, is_bottom_trawl) %>%
@@ -328,17 +191,19 @@ top_species_plot <- catch_dat_adjust %>%
   geom_bar(aes(x = fct_reorder(common_name, catch), y = catch/1e6, fill = commercial_group, alpha = is_bottom_trawl), stat = "identity")+
   coord_flip()+
   theme_basic_html()+
-  labs(y = "Avg. catch per year (million mt)", x = "Species")+
-  guides(fill = "none")+
+  labs(y = "Avg. catch per year (million mt)", x = "Species", alpha = "From bottom trawling?")+
+  guides(fill = "none", alpha = guide_legend(reverse = T))+
   scale_fill_manual(values = commercial_group_pal)
 
 save_plots(top_species_plot, file_name = file.path(eu_project_dir, "figures", "01-exploratory", "SAU", "SAU_catches_by_species_top_40_2016_2019.png"), width_in = 6, height_in = 10)
 
 top_species_plot
+
 }
 ```
 ```{r}
 if(reprocess_catch){
+  
 top_species_bt_plot <- catch_dat_adjust %>%
   dplyr::filter(year >= 2016 & year <= 2019 & is_bottom_trawl) %>%
   group_by(commercial_group, common_name) %>%
@@ -350,19 +215,20 @@ top_species_bt_plot <- catch_dat_adjust %>%
   geom_bar(aes(x = fct_reorder(common_name, catch), y = catch/1e6, fill = commercial_group), stat = "identity")+
   coord_flip()+
   theme_basic_html()+
-  labs(y = "Avg. catch per year (million mt)", x = "Species")+
-  guides(fill = "none")+
+  labs(y = "Avg. catch per year (million mt)", x = "Species", alpha = "From bottom trawling?")+
+  guides(fill = "none", alpha = guide_legend(reverse = T))+
   scale_fill_manual(values = commercial_group_pal)
 
 save_plots(top_species_bt_plot, file_name = file.path(eu_project_dir, "figures", "01-exploratory", "SAU", "SAU_catches_by_species_top_40_2016_2019_bottom_trawl_only.png"), width_in = 6, height_in = 10)
 
 top_species_bt_plot
+
 }
 ```
 
-Let's take another look at the catches of species we've associated with relevant fisheries. Of the 20 species groups with the greatest landings, Atlantic herring, European sprat, and Atlantic mackerel stick out as perhaps not being relevant to bottom trawl fisheries. These are generally species caught with mid-water trawls, pelagic trawls, or purse seines. It is worth noting that SAU only estimates a very small portion of these catches relative to the total to be coming from bottom trawling, but it's worth making note that we may need to look further into these. 
+Let's take another look at the catches of species we've associated with relevant fisheries. Of the 20 species groups with the greatest landings, Atlantic herring, European sprat, and Atlantic mackerel stick out as perhaps not being relevant to bottom trawl fisheries. These are generally species caught with mid-water trawls, pelagic trawls, or purse seines. It is worth noting that SAU only estimates a very small portion of these catches relative to the total to be coming from bottom trawling. 
 
-Our grouping seems to think that Poland, Norway, Sweden, Latvia, and France, Germany, Finland, and Iceland are catching herring with gears that we've considered to be bottom trawl gears. Do we have any evidence to support or refute this? 
+Our grouping seems to think that Poland, Norway, Sweden, Latvia, and France, Germany, Finland, and Iceland are catching herring with gears that we've considered to be bottom trawl gears.
 
 ```{r}
 catch_dat_adjust %>%
@@ -376,10 +242,12 @@ catch_dat_adjust %>%
   pivot_wider(names_from = is_bottom_trawl, values_from = tonnes) %>%
   arrange(desc(`TRUE`))
 ```
+
 It's a similar breakdown of flag states for sprat... Poland, Latvia, Norway, the Netherlands, Sweden, Greece and SVN. 
 
 MSC fisheries: 
-- Norway sandeel and North Sea sprat: includes Blue whiting, European sprat, Lesser sand-eel, and Norway pout and some units use bottom trawls. 
+- Norway sandeel and North Sea sprat: includes Blue whiting, European sprat, Lesser sand-eel, and Norway pout and some units use bottom trawls.
+
 ```{r}
 catch_dat_adjust %>%
   dplyr::filter(common_name == "European sprat") %>%
@@ -414,7 +282,7 @@ It appears from looking at MSC's fishery database, most fisheries certified (or 
 
 Therefore, we're going to leave these species in our bottom trawl catches for now. 
 
-### Save
+## Save
 
 ```{r}
 if(reprocess_catch){
@@ -423,41 +291,9 @@ write_csv(catch_dat_adjust, file.path(eu_project_dir, "data", "02-processed", "c
 }
 ```
 
-## By Fishing Country
+# Clean Data by Fishing Country
 
-### Load
-
-**By Fishing Country:** In the course of the analysis, we realized that we probably should have been working with the files aggregated by fishing country instead of those by EEZ because we need flag-state industrial fishing totals across all areas (not just our study area) to estimate subsidies. So let's repeat the process above, but for our fishing country files. 
-
-```{r, message=F, warning=F}
-if(new_files){
-# Get list of all catch files
-catch_files_fc <- list.files(path=paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-flag"), pattern='.csv')
-
-# We want to keep the following:
-# - EU states: Belgium, Bulgaria, Croatia, Cyprus, Denmark, Estonia, Finland, France, Germany, Greece, Ireland, Italy, Latvia, Lithuania, Malta, Netherlands, Poland, Portugal, Romania, Slovenia, Spain, Sweden
-# - EU territories: Faeroe Isl., Azores, Madeira 
-# - UK + territories: Channel Islands, UK
-# - Other: Iceland, Norway, Svalbard
-
-# We added some additional files in case we decide to expand our analysis. List those here: 
-extra_areas_fc <- c("SAU FishingEntity 1 v50-1 Albania.csv", "SAU FishingEntity 71 v50-1 Greenland.csv", "SAU FishingEntity 194 v50-1 Montenegro.csv", "SAU FishingEntity 148 v50-1 Russia.csv", "SAU FishingEntity 178 v50-1 Turkey.csv")
-
-# Manually remove some that we don't need - not sure why these were included from SAU
-catch_files_keep_fc <- catch_files_fc[!catch_files_fc %in% c(extra_areas_fc)]
-}
-```
-
-```{r}
-if(new_files){
-  # Load and process files
-  catch_fc <- map_df(catch_files_keep_fc, LoadSAU, file_dir = paste0(eu_project_dir, "/data/01-raw/SAU/catches-by-flag/"), add_file_name = T)
-
-  write_rds(catch_fc, file.path(eu_project_dir, "/data/01-raw/SAU/catches-by-flag/catches_by_flag_aggregated.rds"))
-}
-```
-
-### Process
+We apply the same process to this data. 
 
 ```{r}
 if(reprocess_catch){
@@ -483,12 +319,13 @@ write_csv(catch_dat_out_fc, file.path(eu_project_dir, "data", "02-processed", "c
 }
 ```
 
-### QA/QC
+## QA/QC
 
-Now for QA/QC, let's summarize both data files by fishing entity for 2018 for our area of interest and see if tonnes and landed value match. 
+As a quick QA/QC check, let's summarize both the EEZ and fishing entity data files for 2018 across our area of interest and see if tonnes and landed value match. 
 
 ```{r}
 if(reprocess_catch){
+  
 # First the EEZ data
 fc_tot_from_eez <- catch_dat_adjust %>%
   dplyr::filter(year == 2018 & is_bottom_trawl) %>% 
@@ -509,18 +346,21 @@ fc_tot_from_eez %>%
   left_join(fc_tot_from_flag, by = "flag_iso3") %>%
   mutate(t_diff = round(tonnes.x - tonnes.y, 2),
          l_diff = round(landed_value.x - landed_value.y, 2))
+
 }
 ```
 
-For most, they do... However, for Spain and Italy landed value differs between the two sources by a fair amount even though tonnage doesn't. I suspect this is a data issue that occurred when SAU created the fishing country tables... Let's see whether the values we have match those on the website for starters. The values do seem to match those on the website however... So it's not a parsing issue... Since it's the fishing country files that estimate a larger landed value we're not going to worry about it since we'll be using the more conservative values.
+For most, they do... However, for Spain and Italy landed value differs between the two sources by a fair amount even though tonnage doesn't. I suspect this is a data issue that occurred when SAU created the fishing country tables... Let's see whether the values we have match those on the website for starters. The values do seem to match those on the website however... So it's not a parsing issue. Since it's the fishing country files that estimate a larger landed value for both states, we're not going to worry about it since we'll be using the more conservative values to estimate catch and landed value rates
 
 ```{r}
+if(reprocess_catch){
 catch_dat_out_fc %>%
   dplyr::filter(year == 2018) %>% 
   group_by(flag_iso3) %>%
   dplyr::filter(flag_iso3 %in% c("ESP", "ITA")) %>%
   summarize(tonnes = sum(tonnes, na.rm = T),
             landed_value = sum(landed_value, na.rm = T))
+}
 ```
 
 # Summarize by year, flag state, and EEZ
