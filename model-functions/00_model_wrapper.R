@@ -2,7 +2,13 @@
 ### Decision making framework - Model wrapper
 ### ----------------------------------------------------------------------------
 
-RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year = 2021, end_year = 2050, return = "last", fleet_names = "ALL", bau_sed_co2_emitted = NA, scc_low = 51, scc_high = 190, bio_version = "REF", discount_rate = 0.05){
+RunModel <- function(effort_multiplier = 1, r_alt = NULL, K_alt = NULL, B0_alt = NULL, BvK_alt = NULL,
+                     fleet_input, fleet_names = "ALL",
+                     bio_input, bio_version = "REF",
+                     start_year = 2021, end_year = 2050, 
+                     return = "last", bau_sed_co2_emitted = NA, 
+                     scc_low = 51, scc_high = 190,
+                     discount_rate = 0.05, bio_param_sensitivity = F){
   
   ### Time 
   time <- seq(start_year, end_year, by = 1)
@@ -10,6 +16,9 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   
   ### Rename inputs for easier use
   fi <- fleet_input
+  f <- fleet_names
+  n_f <- length(fleet_names)
+  effort <- fi$E_active_kwh * effort_multiplier
   
   if(bio_version == "ALT"){
     bi <- list("B0" = bio_input$B0_ALT,
@@ -18,10 +27,22 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   }else{
     bi <- bio_input
   }
-
-  f <- fleet_names
-  n_f <- length(fleet_names)
-  effort <- fi$E_active_kwh * effort_multiplier
+  
+  # Update parameter estimates if doing sensitivity 
+  if(bio_param_sensitivity){
+    
+    bi <- list("B0" = ifelse(!is.null(B0_alt), B0_alt, bi$B0),
+               "r" = ifelse(!is.null(r_alt), r_alt, bi$r),
+               "K" = ifelse(!is.null(K_alt), K_alt, bi$K))
+    
+    bi$BvK_start <- bi$B0/bi$K
+    
+    if(!is.null(BvK_alt)){
+      bi$B0 <- bi$K*BvK_alt
+      bi$BvK_start <- BvK_alt
+    }
+    
+  }
   
   ### Deal with SCC
   if(length(scc_low) == 1){
@@ -247,7 +268,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     B_tplus <- GrowStock(B = B, r = bi$r, K = bi$K, harvest_mt = sum(profits$harvest_mt, na.rm = T))
     
     # Save
-    biomass_df[i,] <- tibble(t = i, biomass = B_tplus, BvsK = B_tplus/bi$K)
+    biomass_df[i,] <- tibble(t = i, biomass = B_tplus, BvK = B_tplus/bi$K)
     
     # Reset stock size
     B <- B_tplus
@@ -266,6 +287,14 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
     mutate(fleet_effort_multiplier = rep(effort_multiplier, times = n_years),
            tot_effort_multiplier = sum(effort_multiplier))
   
+  if(bio_param_sensitivity){
+    out_df <- out_df %>%
+      mutate(B0 = bi$B0,
+             r = bi$r,
+             K= bi$K,
+             BvK_start = bi$BvK_start)
+  }
+  
   # Return
   if(return == "last"){
     
@@ -274,7 +303,7 @@ RunModel <- function(effort_multiplier = 1, fleet_input, bio_input, start_year =
   }else if (return == "npv"){ # Remove other non-value variables... 
     
     npv_out_df <- out_df %>% 
-      dplyr::select(-harvest, -contains("fte"), -contains("provided"), -biomass, -BvsK) %>%
+      dplyr::select(-harvest, -contains("fte"), -contains("provided"), -biomass, -BvK) %>%
       mutate_at(vars(!c(t, fleet, fleet_effort_multiplier, tot_effort_multiplier)), ~(./((1+discount_rate)^t))) %>%
       dplyr::select(-t) %>%
       group_by(fleet, fleet_effort_multiplier, tot_effort_multiplier) %>%

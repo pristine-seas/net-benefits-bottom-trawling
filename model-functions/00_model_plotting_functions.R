@@ -2,20 +2,40 @@
 ### Tradeoff plot --------------------------------------------------------------
 # This plot creaets the tradeoff curves between different model outputs
 TradeoffPlot <- function(dat, var_conversion = 1e9, 
-                         x_var = "global_utility", y_var = "industry_utility", size_var = "tot_effort_multiplier", color_var = "utility", 
+                         x_var = "public_net_benefits", y_var = "private_net_benefits", 
+                         size_var = "tot_effort_multiplier", color_var = "net_benefits", 
                          x_lim = c(-2,0), y_lim = c(-4,1), size_lim = c(0,2), color_lim = c(-2,2), 
-                         x_lab = "Public benefit (billion US$)", y_lab = "Industry benefit (billion US$)", size_lab = "Effort relative to BAU", 
-                         color_lab = "Net benefit (billion US$)", subtitle = "Low", width_in = 6, height_in = 6, show_best = T,
+                         x_lab = "Public net benefit (billion US$)", 
+                         y_lab = "Private net benefit (billion US$)", 
+                         size_lab = "Effort relative to BAU", 
+                         color_lab = "Net benefit (billion US$)", subtitle = "", width_in = 6, height_in = 6, 
+                         show_best = T,
+                         mult_SCC = T,
                          save_path){
   
+  if(mult_SCC){
+    
   # Plot data
   p_dat <- dat %>%
-    mutate_at(vars(any_of(c(x_var, y_var, color_var))), ~./var_conversion)
+    dplyr::select(any_of(contains(c(size_var, x_var, y_var, color_var)))) |>
+    dplyr::select(-contains("credits")) |>
+    mutate_at(vars(-size_var), ~./var_conversion) |>
+    gather("variable", "value", c(contains("low"), contains("high"))) |>
+    mutate(SCC = case_when(grepl("low", variable) ~ "low", 
+                           grepl("high", variable) ~ "high"),
+           variable = case_when(grepl("low", variable) ~ str_replace(variable, "_low", ""), 
+                                grepl("high", variable) ~ str_replace(variable, "_high", ""))) |>
+    arrange(SCC, size_var)
   
+  curr_x <- p_dat 
   # Get current values
   curr <- p_dat %>%
     dplyr::filter(get(size_var) == 1) %>%
-    dplyr::select(x = any_of(x_var), y = any_of(y_var))
+    dplyr::select(x = any_of(contains(x_var)), y = any_of(contains(y_var)))
+  
+  browser()
+  
+  }
   
   if(show_best){ 
     # Get best values
@@ -231,7 +251,8 @@ RelativePlot <- function(dat,
 
 ProjectionPlots <- function(dat,
                             x_var = "tot_effort_multiplier", x_lab = "Effort relative to BAU",
-                            y_lab = "Value (billion US$)", y_conversion = 1e9, # Do you want your y value divided by any amount (input 1 if no)
+                            y_lab = "Value (billion US$)", 
+                            y_conversion = 1e9, # Do you want your y value divided by any amount (input 1 if no)
                             subtitle = "", save_path = NULL, width_in = 6, height_in = 6,
                             
                             # Ideally, don't mess with the following parameters, but they're there if we need to change this later
@@ -239,12 +260,13 @@ ProjectionPlots <- function(dat,
                             fishing_var_labels = c("Revenues", "Operating subsidies", "Fuel costs", "Labor costs", "Other costs"),
                             local_vars = c("direct_value", "protein_value", "discard_value", "tot_subs"),
                             local_var_labels = c("Employment", "Protein", "Discards", "All subsidies"),
-                            global_vars = c("fuel_c_value", "sed_c_value"),
-                            global_var_labels = c("C emissions (fuel)", "C emissions (sediment)"),
-                            net_vars = c("private_net_benefits", "public_net_benefits"),
-                            net_var_labels = c("Private net benefits", "Public net benefits"),
-                            tot_var = c("net_benefits"),
-                            tot_var_label = "Net benefit",
+                            global_vars = c("fuel_c_value_low", "fuel_c_value_high", "sed_c_value_low", "sed_c_value_high"),
+                            global_var_labels = c("C emissions (fuel) - Low SCC", "C emissions (fuel) - High SCC", 
+                                                  "C emissions (sediment) - Low SCC", "C emissions (sediment) - High SCC"),
+                            net_vars = c("private_net_benefits", "public_net_benefits_low", "public_net_benefits_high"),
+                            net_var_labels = c("Private net benefits", "Public net benefits - Low SCC", "Public net benefits - High SCC"),
+                            tot_var = c("net_benefits_low", "net_benefits_high"),
+                            tot_var_labels = c("Net benefits - Low SCC", "Net benefits - High SCC"),
                             color_pal = c("#643B9F", "#09857A"),
                             by_fleet = F # For multiple fleets, do you want plots faceted by fleet? 
                             ){
@@ -258,10 +280,10 @@ ProjectionPlots <- function(dat,
       mutate_at(vars(contains("costs"), "discard_value", "tot_subs", contains("c_value")), ~.*-1) %>%
       dplyr::select(-fleet, -t) %>%
       group_by_at(vars(all_of(x_var))) %>%
-      summarize_if(is.numeric, ~ifelse(. == "BvsK", mean(.), sum(.)/y_conversion)) %>%
+      summarize_if(is.numeric, ~ifelse(. == "BvK", mean(.), sum(.)/y_conversion)) %>%
       gather(parameter, value, -all_of(x_var))
   
-    ### Industry (benefits/costs)
+    ### Private (benefits/costs)
     p_fi <- p_dat %>%
       dplyr::filter(parameter %in% fishing_vars) %>%
       mutate(parameter = factor(parameter, levels = fishing_vars, labels = fishing_var_labels, ordered = T)) %>%
@@ -334,7 +356,7 @@ ProjectionPlots <- function(dat,
       
       # Theme
       theme_basic_html()+
-      scale_color_manual(values = color_pal) %>%
+      scale_color_manual(values = c(color_pal, color_pal[2])) +
       labs(x = "", y = y_lab)+
       facet_wrap(~parameter, ncol = 3, scales = "free_y")+
       guides(color = "none")
@@ -342,7 +364,7 @@ ProjectionPlots <- function(dat,
     ### Overall net benefit
     p_tot <- p_dat %>%
       dplyr::filter(parameter %in% tot_var) %>%
-      mutate(parameter = factor(parameter, levels = tot_var, labels = tot_var_label, ordered = T)) %>%
+      mutate(parameter = factor(parameter, levels = tot_var, labels = tot_var_labels, ordered = T)) %>%
       ggplot()+
       
       # 0 Lines
@@ -356,12 +378,12 @@ ProjectionPlots <- function(dat,
       # Theme
       theme_basic_html()+
       labs(x = "", y = y_lab)+
-      facet_wrap(~parameter, ncol = 1, scales = "free_y")
+      facet_wrap(~parameter, ncol = 2, scales = "free_y")
     
     ### Combine and arrange
     p_combined <- plot_grid(
       # Top plot
-      plot_grid(NULL, p_tot, NULL, rel_widths = c(0.5,1,0.5), nrow = 1),
+      plot_grid(NULL, p_tot, NULL, rel_widths = c(0.25,1,0.25), nrow = 1),
         
       # Second row
       p_net, 
@@ -370,7 +392,7 @@ ProjectionPlots <- function(dat,
       # Third row
       plot_grid(p_fi,
                 plot_grid(p_local, NULL, ncol = 1, rel_heights = c(4.1, 1)),
-                plot_grid(p_global, NULL, ncol = 1, rel_heights = c(2.2, 3)),
+                plot_grid(p_global, NULL, ncol = 1, rel_heights = c(4.1, 1)),
                 ncol = 3),
       
       # Overall
