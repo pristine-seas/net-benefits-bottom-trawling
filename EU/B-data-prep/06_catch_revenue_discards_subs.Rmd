@@ -37,9 +37,6 @@ catch_by_year_flag_eez <- read_rds(file.path(eu_project_dir, "data", "02-process
 
 # SAU subsidy data by flag
 subsidies_by_flag <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_subsidies_by_flag_MAY24.rds"))
-# 
-# # GFW effort data by year-vessel
-# vessel_years <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
 
 # GFW effort data by year-vessel-eez
 vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
