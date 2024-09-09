@@ -39,7 +39,7 @@ $C_{i,j}~=~P_{i}~x~SFC_{i}~x~LF_{i,j}$
 
 where $P$ is the engine power (in kilowatts), $SFC$ is the specific fuel consumption (in grams per kilowatt-hour), and $LF$ (in percentage) is the load factor, representing the engine loading relative to its maximum continuous rate. This gives the fuel consumption in grams per hour. To get the total fuel consumption in tons, we also multiply the fuel consumption at each position by the time spent in that position (in hours) and convert grams to tons. Fuel consumption is calculated for both the main and auxiliary engines. 
 
-To get total fuel cost, multiply the fuel consumption (in tons) by the global annual average price of fuel (USD / ton). Fuel costs are calculated for 2016-2018. We're only calculating fuel consumption, costs, and emissions for positions that fall within our study area. However, vessels in our sample may have fished or been active in other areas and the costs associated with those aren't included here.
+To get total fuel cost, multiply the fuel consumption (in tons) by the global annual average price of fuel (USD / ton). Fuel costs are calculated for 2016-2021. We're only calculating fuel consumption, costs, and emissions for positions that fall within our study area. However, vessels in our sample may have fished or been active in other areas and the costs associated with those aren't included here.
 
 ```{r sql-fuel-cost, eval=F}
 if(rerun_sql){
@@ -380,28 +380,6 @@ save_plots(fuel_cost_range_plot,
 fuel_cost_range_plot
 ```
 
-```{r}
-# Let's also look at average fuel costs per day... These appear to be really high for the Faroe Islands... 
-fuel_cost_per_day_range_plot <- fuel_costs_emissions_out %>% 
-  group_by(flag) %>% 
-  summarise(fuel_cost_low = mean(avg_fuel_cost_per_day_low, na.rm = T),
-            fuel_cost_high = mean(avg_fuel_cost_per_day_high, na.rm = T)) %>%
-  ggplot()+
-  geom_errorbar(aes(x = flag, ymin = fuel_cost_low, ymax = fuel_cost_high))+
-  theme_basic_html()+
-  theme(axis.text.x = element_text(angle = 45))+
-  scale_y_continuous(labels = scales::comma)+
-  labs(x = "Flag state",
-       y = "Avg. fuel cost per day (US$)")
-
-save_plots(fuel_cost_per_day_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "costs", "fuel_costs_per_day_by_flag_all_years_avg.png"),
-           width_in = 6,
-           height_in = 4.5)
-
-fuel_cost_per_day_range_plot
-```
-
 ### Emissions from fuel
 
 ```{r emissions-summary, message=F, warning=F}
@@ -461,17 +439,17 @@ fuel_emission_value_range_plot
 ### Combo plot 
 
 ```{r}
-figS11 <- fuel_consumption_range_plot /
+figS8 <- fuel_consumption_range_plot /
   fuel_cost_range_plot / 
   fuel_emission_value_range_plot /
   guide_area() + plot_annotation(tag_levels = "A") + plot_layout(heights = c(1,1,1, 0.3))
   
-save_plots(figS11,
-           file.path(eu_project_dir, "figures", "03-main", "paper", "figS11.png"),
+save_plots(figS8,
+           file.path(eu_project_dir, "figures", "03-main", "paper", "figS8.png"),
            width_in = 5,
            height_in = 8.5)
 
-figS11
+figS8
 ```
 
 ## Tables

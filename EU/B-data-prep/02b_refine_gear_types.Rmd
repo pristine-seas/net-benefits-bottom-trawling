@@ -345,7 +345,7 @@ check_na <- vessels_years_of_interest_adjusted %>%
                   is.na(flag) | is.na(tonnage_gt) | is.na(gear_group)) # 169 vessel-years
 
 # Tidy list of vessel characteristics
-initial_vessel_list <- vessels_years_of_interest_adjusted %>% 
+initial_vessel_list <- vessels_years_of_interest_adj6usted %>% 
   anti_join(check_na %>% dplyr::select(ssvid, year), by = c("ssvid", "year"))
 ```
 

@@ -24,10 +24,10 @@ source(here::here("common.R"))
 eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_index.Rds"))
 
 # Did our vessel list change and we need to requery postions? 
-new_vessel_list <- T
+new_vessel_list <- F
 
 # Rerun other sql? 
-rerun_sql <- T
+rerun_sql <- F
 
 # Directories
 file_dir <- file.path(eu_project_dir, "data", "02-processed", "effort")
@@ -38,7 +38,7 @@ fig_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "effort")
 
 Generate a table of AIS positions for all vessel-years where vessels are moving and the position has an nnet_score. This table will be used to calculate fishing effort, but also to calculate fuel consumption and fuel cost. This query is 10+ TB, takes about 6 minutes, and costs ~ $20 to run. **DO NOT RERUN UNLESS VESSEL LIST HAS BEEN UPDATED.** This includes all positions for our vessel-years of interest, not just those in our study area.   
 
-*Note - Last rerun on July 18 for list of 29,392 vessel-years of interest between 2016-2021*
+*Note - Last rerun on July 18, 2024 for list of 29,392 vessel-years of interest between 2016-2021*
 
 ```{r eval=F}
 if(new_vessel_list & rerun_sql){
@@ -120,7 +120,7 @@ bq_project_query(bq_project,
 }
 ```
 
-This next query is a new addition as of October 2023 and adds the output of GFW's new trawler model to the relevant AIS positions so that we have another metric by which to calculate effort. This query is also quite large, takes about 8 minutes, and costs ~ $20 to run. **DO NOT RERUN UNLESS VESSEL LIST HAS BEEN UPDATED.**
+This next query is a new addition as of October 2023 and adds the output of GFW's new trawler model to the relevant AIS positions so that we have another metric by which to calculate effort. This query is also quite large and takes about 8 minutes. **DO NOT RERUN UNLESS VESSEL LIST HAS BEEN UPDATED.**
 
 ```{r}
 if(new_vessel_list & rerun_sql){
@@ -335,6 +335,7 @@ bq_project_query(bq_project,
                  sql_effort_original)
 }
 ```
+
 # Effort by EEZ area 
 
 Let's now summarize effort by EEZ area for each vessel-year.    

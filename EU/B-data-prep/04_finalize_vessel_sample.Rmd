@@ -20,18 +20,24 @@ editor_options:
 # Soruce helper script
 source(here::here("common.R"))
 
+# Rerun sql? 
+rerun_sql <- F
+
 # Plot helpers - Bounding box for study area
 sa_ll <- st_bbox(europe_eez_sf)
 sa <- st_bbox(europe_eez_sf_moll)
-fig_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "effort")
+
+# Directories 
+fig_dir_effort <- file.path(eu_project_dir, "figures", "02-data-prep", "effort")
+fig_dir_vc <- file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics")
 ```
 
-# Vessel Sample
+# Finalize vessel sample
 
-Now that we have estimated effort from within our study area for all vessels of interest, we can finalize our vessel list. We will remove any potential vessels of interest from our list if we do not observe any fishing effort for them in our study area. We're also going to remove hydraulic dredges from this analyis because these are not included in the GFW trawl effort model and we don't have good information on their benthic footprints. 
+Now that we have estimated effort from within our study area for all vessels of interest, we can finalize our vessel list. We will remove any potential vessels of interest from our list if we do not observe any fishing effort for them in our study area. We're also going to remove hydraulic dredges from this analysis because these are not included in the GFW trawl effort model and we don't have good information on the benthic footprint of this gear. 
 
 ```{r}
-# Load list of all vessel-years of interest with characteristics - 29,392
+# Load list of all vessel-years of interest with characteristics - 29,368
 vessel_years_of_interest <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_of_interest_2016_2021_final.rds"))
 
 # Load total effort by vessel-year - 28,333
@@ -74,36 +80,200 @@ From this point on, we're going to move ahead using only the effort estimated fr
 vessel_years_sample_out <- vessel_years_sample %>%
   dplyr::filter(fishing_hours_trawl > 0)
 
+# From 5,141 vessels
+length(unique(vessel_years_sample_out$ssvid))
+
 # Gives 41,176 vessel-year-eez
 vessel_years_sample_by_eez_out <- vessel_years_sample_by_eez %>%
   dplyr::filter(fishing_hours_trawl > 0)
 ```
 
+# Output
 
 ```{r}
 # Save vessel sample 
 write_rds(vessel_years_sample_out, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_2016_2021.rds"))
 
+if(rerun_sql){
 bq_table(project = bq_project, 
          dataset = "trawling_economics_europe_paper", 
          table = "gfw_vessel_years_to_include") %>% 
   bq_table_upload(fields = vessel_years_sample_out, 
                   values = vessel_years_sample_out,
                   write_disposition = 'WRITE_TRUNCATE')
+}
 
 # And save vessel sample by eez area
 write_rds(vessel_years_sample_by_eez_out, file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
 
+if(rerun_sql){
 bq_table(project = bq_project, 
          dataset = "trawling_economics_europe_paper", 
          table = "gfw_vessel_years_to_include_by_eez") %>% 
   bq_table_upload(fields = vessel_years_sample_by_eez_out, 
                   values = vessel_years_sample_by_eez_out,
                   write_disposition = 'WRITE_TRUNCATE')
+}
 ```
 
-# Compare Effort 
+# Summarize vessel characteristics
 
+## By gear group
+
+Let's first summarize the total number of vessels by year and gear group in our sample. This is Table S1. 
+
+```{r}
+vessel_years_sample_out |>
+  group_by(year, gear_group) |>
+  summarize(n_vessels = n_distinct(ssvid)) |>
+  pivot_wider(names_from = gear_group, values_from = n_vessels) |>
+  mutate(total = BT + OT + TD)
+```
+```{r}
+vessel_years_sample_out |>
+  group_by(gear_group) |>
+  summarize(n_vessels = n_distinct(ssvid)) |>
+  pivot_wider(names_from = gear_group, values_from = n_vessels) |>
+  mutate(total = BT + OT + TD)
+```
+
+Now let's summarize the average vessel characteristics by gear group. 
+
+```{r}
+vessel_years_sample_out |>
+  group_by(gear_group) |>
+  summarize_at(vars(c("length_m", "tonnage_gt", "engine_power_kw", "aux_engine_power_kw", "crew_size", "design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m", "p_depth_m")), ~mean(., na.rm = T)) |>
+  gather(variable, value, -gear_group) |>
+  mutate(value = case_when(variable %in% c("p_depth_m") ~ round(value, 3),
+                           variable %in% c("design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m") ~ round(value, 1),
+                           T ~ round(value, 0))) |>
+  pivot_wider(names_from = variable, values_from = value)
+```
+
+```{r}
+vessel_years_sample_out |>
+  summarize_at(vars(c("length_m", "tonnage_gt", "engine_power_kw", "aux_engine_power_kw", "crew_size", "design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m", "p_depth_m")), ~mean(., na.rm = T)) |>
+  gather(variable, value) |>
+  mutate(value = case_when(variable %in% c("p_depth_m") ~ round(value, 3),
+                           variable %in% c("design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m") ~ round(value, 1),
+                           T ~ round(value, 0))) |>
+  pivot_wider(names_from = variable, values_from = value)
+```
+
+And now let's plot the distribution of different characteristics by gear group. 
+
+```{r}
+char_vars <- c("length_m", "tonnage_gt", "engine_power_kw", "aux_engine_power_kw", "crew_size", "design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m", "p_depth_m")
+char_var_names <- c("Length (m)", "Tonnage (gt)", "Main engine power (kW)", "Aux. engine power (kW)", "Crew size (persons)", "Design speed (knots)", "SFC - high (g/kWh)", "SFC - low (g/kWh)", "Gear width (m)", "Penetration depth (m)")
+```
+
+```{r}
+characteristics_plot <- vessel_years_sample_out |>
+  dplyr::select(any_of(c("gear_group", char_vars))) |>
+  gather(variable, value, -c(gear_group)) |>
+  mutate(variable = factor(variable, levels = char_vars, labels = char_var_names, ordered = T)) |>
+  ggplot() +
+  geom_density(aes(x = value, fill = gear_group)) +
+  theme_basic_html() +
+  facet_wrap(~variable, ncol = 2, scales = "free")+
+  labs(x = "Value", y = "", fill = "Gear group")+
+  theme(axis.text.y = element_blank())
+
+save_plots(characteristics_plot, file.path(fig_dir_vc, "vessel_characteristics_distribution_by_gear.png"),  width_in = 7.5, height_in = 9)
+
+characteristics_plot
+```
+
+And finally, let's see how total effort differs by gear group. 
+
+```{r}
+vessel_years_sample_out |>
+  group_by(gear_group) |>
+  summarize_at(vars(c("fishing_hours_nn", "fishing_kwh_nn", "fishing_hours_trawl", "fishing_kwh_trawl")), ~sum(., na.rm = T)/6) |>
+  gather(variable, value, -gear_group) |>
+  mutate(value = case_when(variable %in% c("fishing_hours_nn", "fishing_hours_trawl") ~ round(value/1e3, 1),
+                           T ~ round(value/1e6, 0))) |>
+  pivot_wider(names_from = variable, values_from = value)
+```
+
+## By flag state
+
+Now let's repeat, but by flag state. This is Table S2. 
+
+```{r}
+vessel_years_sample_out |>
+  group_by(flag, gear_group) |>
+  summarize(n_vessels = n_distinct(ssvid)) |>
+  pivot_wider(names_from = gear_group, values_from = n_vessels) |>
+  mutate_at(vars(c("BT", "OT", "TD")), ~ifelse(is.na(.), 0, .)) |>
+  mutate(country = countrycode(flag, "iso3c", "country.name")) |>
+  arrange(country) |>
+  relocate(country, .before = flag) |>
+  mutate(total = BT + OT + TD)
+```
+
+```{r}
+vessel_years_sample_out |>
+  group_by(gear_group) |>
+  summarize(n_vessels = n_distinct(ssvid)) |>
+  pivot_wider(names_from = gear_group, values_from = n_vessels) |>
+  mutate_at(vars(c("BT", "OT", "TD")), ~ifelse(is.na(.), 0, .)) |>
+  mutate(total = BT + OT + TD)
+```
+
+Now let's summarize the average vessel characteristics by gear group. This is Table S4. 
+
+```{r}
+vc_by_flag <- vessel_years_sample_out |>
+  group_by(flag) |>
+  summarize_at(vars(c("length_m", "tonnage_gt", "engine_power_kw", "aux_engine_power_kw", "crew_size", "design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m", "p_depth_m")), ~mean(., na.rm = T)) |>
+  gather(variable, value, -flag) |>
+  mutate(value = case_when(variable %in% c("p_depth_m") ~ round(value, 3),
+                           variable %in% c("design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m") ~ round(value, 1),
+                           T ~ round(value, 0))) |>
+  pivot_wider(names_from = variable, values_from = value) |>
+  mutate(country = countrycode(flag, "iso3c", "country.name")) |>
+  arrange(country) |>
+  relocate(country, .before = flag)
+
+write_csv(vc_by_flag, file.path(fig_dir_vc, "vessel_characteristics_summary_by_flag.csv"))
+
+vc_by_flag
+```
+
+```{r}
+vessel_years_sample_out |>
+  summarize_at(vars(c("length_m", "tonnage_gt", "engine_power_kw", "aux_engine_power_kw", "crew_size", "design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m", "p_depth_m")), ~mean(., na.rm = T)) |>
+  gather(variable, value) |>
+  mutate(value = case_when(variable %in% c("p_depth_m") ~ round(value, 3),
+                           variable %in% c("design_speed_knots", "main_sfc", "main_sfc_low", "gear_width_m") ~ round(value, 1),
+                           T ~ round(value, 0))) |>
+  pivot_wider(names_from = variable, values_from = value)
+```
+
+And finally, let's see how total effort differs by gear group. 
+
+```{r}
+vessel_years_sample_out |>
+  group_by(flag) |>
+  summarize_at(vars(c("fishing_hours_nn", "fishing_kwh_nn", "fishing_hours_trawl", "fishing_kwh_trawl")), ~sum(., na.rm = T)/6) |>
+  gather(variable, value, -flag) |>
+  mutate(value = case_when(variable %in% c("fishing_hours_nn", "fishing_hours_trawl") ~ round(value/1e3, 1),
+                           T ~ round(value/1e6, 1))) |>
+  pivot_wider(names_from = variable, values_from = value) |>
+  mutate(country = countrycode(flag, "iso3c", "country.name")) |>
+  relocate(country, .before = flag) |>
+  arrange(country)
+```
+
+```{r}
+vessel_years_sample_out |>
+  summarize_at(vars(c("fishing_hours_nn", "fishing_kwh_nn", "fishing_hours_trawl", "fishing_kwh_trawl")), ~sum(., na.rm = T)/6) |>
+  gather(variable, value) |>
+  mutate(value = case_when(variable %in% c("fishing_hours_nn", "fishing_hours_trawl") ~ round(value/1e3, 1),
+                           T ~ round(value/1e6, 1))) |>
+  pivot_wider(names_from = variable, values_from = value)
+```
 <!-- ## By Year -->
 
 <!-- Overall, estimates of effort from the two methods are quite similar. There's not a clear pattern as to one method estimating more effort than the other year to year though.   -->

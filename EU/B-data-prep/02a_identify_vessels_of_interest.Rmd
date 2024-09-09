@@ -21,7 +21,7 @@ editor_options:
 source(here::here("common.R"))
 
 # Reruen SQL
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Identify vessels of interest from AIS
@@ -30,7 +30,7 @@ For the EU, we don't have access to VMS data so we will rely entirely on AIS dat
 
 ## Vessel registries 
 
-We restrict our list of vessels of interest to those included on 
+We restrict our list of vessels of interest to those listed on official registries from the EU, Spain, the Faroe Islands, Iceland, and Norway. 
 
 ```{r}
 # This query looks at which vessel registries GFW draws information from to identify those we want to keep
@@ -75,7 +75,7 @@ registries_keep <- paste0("'", paste0(c("ESP", "ESP2", "ESP3", "EU", "FRO", "ISL
 
 To identify potential vessels of interest for this analysis, we're going to remove transmissions from known bad mmsi numbers, things likely to be gear, only including vessels designated as "trawlers" or "dredges", and match to GFW's best fishing list, and filter to only include vessels flagged to our states of interest. 
 
-*Note - This list includes trawlers flagged to our states of interest fishing anywhere, not only in Europe*
+*Note - This list includes trawlers flagged to our states of interest fishing anywhere, not only in Europe.*
 
 ```{r}
 if(rerun_sql){

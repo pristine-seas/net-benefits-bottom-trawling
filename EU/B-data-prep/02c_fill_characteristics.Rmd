@@ -29,10 +29,10 @@ library(vip)
 source(here::here("common.R"))
 
 # Rerun sql? 
-rerun_sql <- T
+rerun_sql <- F
 ```
 
-# Extract initial vessel characteristics 
+# Initial vessel characteristics 
 
 Some of the vessel characteristics (engine, tonnage, length, flag) come from the `vi_ssvid_byyear_v` and were downloaded for each vessel of interest as part of the creation of the initial list. We already removed any vessels from our list that were missing these characteristics, so we'll just pull out those characteristics and map them to the finalized gear groups. 
 
@@ -51,7 +51,76 @@ initial_characteristics %>%
   dplyr::filter(n > 1)
 ```
 
-# Add additional vessel characteristics 
+Before moving on, let's look at some of these characteristics to make sure we don't have any crazy outliers that will skew estimation of other characteristics. 
+
+## Length
+
+Let's start by looking at percentiles of our length data... looks like 80% of vessels are less than 40 m in length and 90% of vessels are less than 91 m in length, but our maximum length is nearly 493 m. That seems quite large. We might need to do something about this. 
+
+```{r}
+quantile(initial_characteristics$length_m, probs = seq(0, 1, 0.1))
+```
+
+```{r}
+initial_characteristics |>
+  ggplot() +
+  geom_density(aes(x = length_m, fill = gear_group))
+```
+
+Let's look more closely at the outliers above 200 m in length... 
+
+```{r}
+# Actually only 4 vessels and they're all flagged to Italy. 3 are OT, 1 is TD. There appear to be some strange things going on with these 4 in terms of lengths vs. tonnage vs. engine power. We might want to exclude these. 
+outliers_length <- initial_characteristics |>
+  dplyr::filter(length_m > 200)
+
+# We're going to remove these. 
+initial_characteristics <- initial_characteristics |>
+  dplyr::filter(length_m <= 200)
+```
+
+## Tonnage
+
+Let's do the same with tonnage... looks like 80% of vessels are less than 177 gt and 90% of vessels are less than 320 gt, but our maximum tonnage is 9538 gt. That seems quite large. Again, we might need to remove some outliers. 
+
+```{r}
+quantile(initial_characteristics$tonnage_gt, probs = seq(0, 1, 0.1))
+```
+
+```{r}
+initial_characteristics |>
+  ggplot() +
+  geom_density(aes(x = tonnage_gt, fill = gear_group))
+```
+Let's look more closely at the the vessels with tonnages above 3000 gt. 
+
+```{r}
+# There are 41 vessels with tonnages of 3000 gt or more. They are actually all quite large boats so these could potentially be realistic. 
+outliers_tonnage <- initial_characteristics |>
+  dplyr::filter(tonnage_gt > 3000)
+```
+
+## Main engine power
+
+And finally, engine power... looks like 80% of vessels have a main engine power of less than 475 kW and 90% of vessels are less than 735 gt, but our maximum main engine power is 7700 kW. 
+
+```{r}
+quantile(initial_characteristics$engine_kw, probs = seq(0, 1, 0.1))
+```
+
+```{r}
+initial_characteristics |>
+  ggplot() +
+  geom_density(aes(x = engine_kw, fill = gear_group))
+```
+
+```{r}
+# There are 62 vessels with main engine powers of 4000 gt or more. They are actually all quite large boats so these could potentially be realistic. 
+outliers_engine_power <- initial_characteristics |>
+  dplyr::filter(engine_kw > 4000)
+```
+
+# Additional vessel characteristics 
 
 In addition to the characteristics mentioned above, other characteristics need to be added including:
  - Auxiliary engine (vessel_database + RF to fill gaps)  
@@ -162,13 +231,12 @@ ggplot() +
 ggplot() + 
   geom_histogram(data = vd_aux_mult, aes(x = engine_diff_med), bins = 20)
 
-# Extract those with differences in mean or median > 100 kW - 10 vessels.
+# Extract those with differences in mean or median > 100 kW
+# 10 vessels have large differences between the listed aux engine power and the mean or median auxiliary engine power. We're going to continue using the median for now.
 large_aux_diff <- vd_aux_mult %>%
   dplyr::filter(abs(engine_diff_avg) > 100 | abs(engine_diff_med) > 100) %>%
   distinct(ssvid)
 ```
-
-*Note - 10 vessels have large differences between the listed aux engine power and the mean or median auxiliary engine power. We're going to continue using the median for now.*
 
 ```{r}
 # Output
@@ -408,6 +476,7 @@ aux_filled %>%
   mutate(aux_main_ratio = rf_aux_engine_kw/engine_kw) %>%
   summarize(avg = mean(aux_main_ratio))
 ```
+
 From the RF gap filled data, we find an average ratio of 0.374, suggesting we might be slightly underestimating auxiliary engine power, but it looks reasonable. 
 
 ```{r check-aux-engine-estimates}
@@ -448,7 +517,7 @@ engine_vs_aux_engine
 ```
 
 ```{r}
-# Finalize aux engine power estimates - 5,752 vessels still
+# Finalize aux engine power estimates - 5,748 vessels still
 add_aux <- compare_aux %>% 
   dplyr::select(-known_aux_engine_kw, -rf_aux_engine_kw)
 ```
@@ -457,7 +526,7 @@ add_aux <- compare_aux %>%
 
 Next is crew size. We'll repeat a very similar process.  
 
-### Data from vessel database
+### Extract data from vessel database
 
 ```{r}
 if(rerun_sql){
@@ -554,18 +623,18 @@ nrow(vd_nn_crew_out) # 3,114
 ```
 
 ```{r}
-# Prep model data
+# Prep model data - 3112
 model_crew_data <- vd_nn_crew_out %>% 
   inner_join(initial_characteristics, by = "ssvid") %>% 
   mutate(flag = as.factor(flag)) %>%
   dplyr::select(ssvid, engine_kw, flag, gear_group, length_m, tonnage_gt, crew_size)
 ```
 
-### Gap fill missing data with RF
+### Gap fill missing values
 
-Conditional inference random forest to gap fill crew data. Randomly split the sample into training (70%, 4,798 vessels) and testing sets. Sala et al. (2018) used a similar approach and trained their first random forest on vessel length, flag, tonnage, and gear type. We're going to try a first model just using length, gear group, and tonnage. We'll then try a second model using length, gear group, tonnage, and flag. The models will all be run with 500 trees, 10-fold cross validation resampling with 5 repeats, and using the RMSE to tune the `mtry` parameter and select the optimal model.  
+Conditional inference random forest to gap fill crew data. Randomly split the sample into training (70%) and testing (30%) sets. Sala et al. (2018) used a similar approach and trained their first random forest on vessel length, flag, tonnage, and gear type. We're going to try a first model just using length, gear group, and tonnage. We'll then try a second model using length, gear group, tonnage, and flag. The models will all be run with 500 trees, 10-fold cross validation resampling with 5 repeats, and using the RMSE to tune the `mtry` parameter and select the optimal model.  
 
-#### Model preparation
+#### Model setup
 
 ```{r}
 set.seed(456)
@@ -585,7 +654,7 @@ rf_crew_model <- rand_forest(mtry = tune(),
 
 #### Model 1: crew ~ length + tonnage + gear_group
 
-```{r rf-crew-size-model1}
+```{r}
 # Create recipe - want to retain ssvid as an ID column 
 crew_rec <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group, data = crew_train) %>% 
   update_role(ssvid, new_role = 'ID')
@@ -609,7 +678,7 @@ crew_tune_results <- crew_workflow %>%
 
 # Inspect tuning results
 crew_tune_results %>% 
-  collect_metrics() #lowest mtry = 1; RMSE = 11.64; std_error = 0.49
+  collect_metrics() #lowest mtry = 1; RMSE = 12.27; std_error = 0.51
 ```
 
 ```{r}
@@ -626,7 +695,7 @@ last_crew_fit <- crew_final_workflow %>%
   last_fit(crew_split)
 
 crew_fit_1 <- last_crew_fit %>% 
-  collect_metrics() #RMSE = 11.60; R2 = 0.27 (low)
+  collect_metrics() #RMSE = 10.21; R2 = 0.29 (low)
 
 crew_fit_1
 ```
@@ -654,9 +723,9 @@ save_plots(plot_name = compare_known_vs_predicted_crew_model1,
 compare_known_vs_predicted_crew_model1
 ```
 
-### Model 2: crew ~ length + tonnage + gear group + flag
+#### Model 2: crew ~ length + tonnage + gear group + flag
 
-```{r rf-crew-size-model2}
+```{r}
 # Create the new recipe - want to retain ssvid as an ID column 
 crew_rec_2 <- recipe(crew_size ~ ssvid + length_m + tonnage_gt + gear_group + flag, data = crew_train) %>% 
   update_role(ssvid, new_role = 'ID')
@@ -676,7 +745,7 @@ crew_tune_results_2 <- crew_workflow_2 %>%
 
 # Inspect tuning results
 crew_tune_results_2 %>% 
-  collect_metrics() #lowest mtry = 1; RMSE = 11.18; std err = 0.52
+  collect_metrics() #lowest mtry = 1; RMSE = 11.88; std err = 0.53
 ```
 
 ```{r}
@@ -693,7 +762,7 @@ last_crew_fit_2 <- crew_final_workflow_2 %>%
   last_fit(crew_split)
 
 crew_fit_2 <- last_crew_fit_2 %>% 
-  collect_metrics() #RMSE = 11.4; R2 = 0.296 - better than the other one
+  collect_metrics() #RMSE = 9.74; R2 = 0.35 - better than the other one
 
 crew_fit_2
 ```
@@ -720,6 +789,7 @@ save_plots(plot_name = compare_known_vs_predicted_crew_model2,
 
 compare_known_vs_predicted_crew_model2
 ```
+#### Compare
 
 The model that includes flag state performs a tiny bit better. 
 
@@ -761,7 +831,7 @@ missing_crew_data <- initial_characteristics %>%
   dplyr::filter(!ssvid %in% model_crew_data$ssvid) %>%
   dplyr::filter(!flag %in% c("CYP", "ROU"))
 
-# We'll have to do this as a two-step process because we don't have any crew size estimates for vessels flagged to CYP or ROU. 
+# We'll have to do this as a two-step process because we don't have any crew size estimates for vessels flagged to CYP or ROU.
 crew_filled <- missing_crew_data %>% 
   bind_cols(predict(final_crew_model, new_data = missing_crew_data)) %>% 
   dplyr::rename(rf_crew_size = .pred)
@@ -785,8 +855,8 @@ saveRDS(crew_filled, file.path(eu_project_dir, "data", "02-processed", "vessel-c
 
 Add predictions to the other vessel characteristics  
 
-```{r add-crew-estimates}
-# Add crew estimates to other characteristics - still 5752 vessels
+```{r}
+# Add crew estimates to other characteristics - still 5748 vessels
 add_crew <- add_aux %>% 
   left_join(model_crew_data %>% dplyr::select(ssvid, crew_size), by = c("ssvid")) %>% 
   left_join(crew_filled %>% distinct(ssvid, rf_crew_size), by = c("ssvid")) %>% 
@@ -795,15 +865,22 @@ add_crew <- add_aux %>%
 ```
 
 ```{r}
-mean(add_crew$crew_size, na.rm = T)
+# Look at distribution of crew size
+add_crew |>
+  ggplot()+
+  geom_density(aes(x = crew_size))
 ```
 
-Let's quickly look at average crew size by flag state. 
+```{r}
+# Look at outliers - 102 vessels
+outliers_crew <- add_crew |>
+  dplyr::filter(crew_size > 50)
+```
 
 ```{r}
-add_crew %>%
-  group_by(flag) %>%
-  summarize(avg_crew_size = mean(crew_size))
+# Set maximum crew size to be 50 persons
+add_crew <- add_crew |>
+  mutate(crew_size = ifelse(crew_size > 50, 50, crew_size))
 ```
 
 ## Design Speed
@@ -812,16 +889,30 @@ Design speed (knots) can be calculated from engine power using the following equ
 
 $S_{design}~=~10.4818~+~(0.0012~*~Engine~Power~)~-~(3.84*10^{-8}~*~Engine~Power^{2}))$  
 
-```{r calc-design-speed}
+```{r}
 # Calculate design speed 
 add_design_speed <- add_crew %>% 
   dplyr::mutate(design_speed_knots = 10.4818 + (0.0012*engine_kw) - (3.84710*(10e-8)*(engine_kw^2)))
+```
 
+```{r}
+# Look at distribution of crew size
+add_design_speed |>
+  ggplot()+
+  geom_density(aes(x = design_speed_knots))
+```
+```{r}
+# Look at outliers - 85 vessels have quite low design speeds. I assume these are going to be our vessels with very large engine powers... And they are. 
+outliers_design_speed <- add_design_speed |>
+  dplyr::filter(design_speed_knots < 10)
+```
+
+```{r}
 # Check average
 mean(add_design_speed$design_speed_knots) #10.76 knots
 ```
 
-The average design speed for the vessels of interest is 10.76 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems reasonable.  
+The average design speed across our vessels of interest is 10.76 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems reasonable.  
 
 ## Specific Fuel Consumption
 
@@ -833,14 +924,22 @@ Are trawlers considered slow speed?? Seems like no since there are 0% of fishing
 
 We'll therefore assume the upper limit on specific fuel consumption to be 270 for all trawlers flagged to EU countries, the UK, and Iceland 250 for trawlers flagged to Norway. The lower limit will be based on the size-specific estimates. We assume the specific fuel consumption of auxiliary engines to be 217 for all vessels.
 
-```{r add-sfc}
-# Main SFC 270 (EU), 250 (NOR)
+```{r}
+# Add SFC
 add_sfc <- add_design_speed %>% 
   dplyr::mutate(main_sfc = ifelse(flag == 'NOR', 250, 270),
                 main_sfc_low = case_when(length_m < 12 ~ 240,
                                          length_m >= 12 & length_m <= 24 ~ 220,
                                          TRUE ~ 180),
                 aux_sfc = 217)
+```
+
+```{r}
+mean(add_sfc$main_sfc)
+```
+
+```{r}
+mean(add_sfc$main_sfc_low)
 ```
 
 ## Net Width
@@ -855,32 +954,35 @@ Where LOA = length overall in meters and KW is the engine power. We apply these 
 
 ```{r add-net-width}
 add_net_width <- add_sfc %>% 
-  dplyr::mutate(gear_width_m = case_when(gear_group == 'BT' ~ 0.6601*engine_kw^(0.5078),
-                                         gear_group == 'OT' ~ 10.6608*engine_kw^(0.2921),
+  dplyr::mutate(gear_width_m = case_when(gear_group == 'OT' ~ 10.6608*engine_kw^(0.2921),
+                                         gear_group == 'BT' ~ 0.6601*engine_kw^(0.5078),
                                          gear_group %in% c('TD', "HD") ~ 0.3142*length_m^(1.2454)))
 ```
 
 ```{r}
-# Check distribution of gear width
-ggplot(add_net_width)+
-  geom_density(aes(gear_width_m,  fill = gear_group)) 
+# Check distribution of gear width 
+add_net_width |>
+  ggplot()+
+  geom_density(aes(gear_width_m,  fill = gear_group))
 ```
 
 ```{r}
-# We have one major outlier with an estimated gear width greater than 500m. We have about 100 entries where the estimated gear width is more than 100m. We're going to be conservative and cap the maximum gear width at 100m for this.  
-net_width_outliers <- add_net_width %>%
-  dplyr::filter(gear_width_m > 150)
+# We have one major outlier with an estimated gear width greater than 500m. We're going to be conservative and cap the maximum gear width at 100m for OT, and 50m for all other gear types. 
+net_width_outliers <- add_net_width |>
+  dplyr::filter((gear_group == "OT" & gear_width_m > 100) | (gear_group != "OT" & gear_width_m > 50))
+```
 
-# We're going to conservatively assume maximum gear widths to be 100 m for OT, 30 m for BT, and 30 m for TD
+```{r}
+# We have one major outlier with an estimated gear width greater than 500m. We have about 100 entries where the estimated gear width is more than 100m. We're going to be conservative and cap the maximum gear width at 100m for OT, and 50m for all other gear types. 
 add_net_width <- add_net_width %>%
-  mutate(gear_width_m = case_when(gear_width_m > 100 ~ 100,
+  mutate(gear_width_m = case_when(gear_group == "OT" & gear_width_m > 100 ~ 100,
+                                  gear_group != "OT" & gear_width_m > 50 ~ 50, 
                                   T ~ gear_width_m))
 
 # Plot again
-gear_width_plot <- ggplot(add_net_width)+
-  geom_density(aes(gear_width_m,  fill = fct_rev(gear_group)), alpha = 0.6) +
-  theme_basic_html()+
-  labs(x = "Gear width (m)", y = "Density", fill = "Gear group")
+add_net_width |>
+  ggplot()+
+  geom_density(aes(gear_width_m,  fill = fct_rev(gear_group)), alpha = 0.6)
 ```
 
 ## Penetration Depth
@@ -889,7 +991,7 @@ Penetration depths were estimated as part of Sala et al. (2021) using averages r
 
  - Otter trawls (OT) = 2.44 cm  
  - Beam trawls (BT) = 2.72 cm     
- - Dredges (TD, HD) = 5.47 cm (another report gives the estimated depth for hydraulic dredges as being 5 cm so this is fine) 
+ - Dredges (TD) = 5.47 cm (another report gives the estimated depth for hydraulic dredges as being 5 cm so this is fine if these are included too) 
  
 ```{r add-penetration-depth}
 add_penetration_depth <- add_net_width %>% 
@@ -904,7 +1006,7 @@ Save the file with all vessel characteristics.
 
 ```{r save-characteristics-by-vessel}
 # Vessel characteristics out
-vessel_characteristics <- add_penetration_depth # still 5,752 vessels
+vessel_characteristics <- add_penetration_depth # still 5,748 vessels
 
 # Check for nas - nope, still same number of rows. 
 nas <- vessel_characteristics %>%
@@ -920,65 +1022,18 @@ And then let's join our table of predicted and calculated vessel characteristics
 # # Join the characteristics to the vessel-years
 vessel_years_of_interest_out <- vessel_years_of_interest %>% # 29,392 rows
   inner_join(vessel_characteristics, by = c("ssvid", "flag", "gear_group", "length_m", "tonnage_gt", "engine_kw")) %>%
-  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width_m, p_depth_m, avg_fishing_depth_m) # 29,393 rows
+  dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw = engine_kw, aux_engine_power_kw = aux_engine_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width_m, p_depth_m, avg_fishing_depth_m) # 29,368 rows
 
 # Save 
 write_rds(vessel_years_of_interest_out, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_of_interest_2016_2021_final.rds"))
 
-# Upload to BigQuery 
-bq_table(project = bq_project, 
-         dataset = "trawling_economics_europe_paper", 
-         table = "gfw_vessel_years_of_interest_final") %>% 
-  bq_table_upload(fields = vessel_years_of_interest_out, 
-                  values = vessel_years_of_interest_out,
-                  write_disposition = 'WRITE_TRUNCATE')
+if(rerun_sql){
+  # Upload to BigQuery 
+  bq_table(project = bq_project, 
+          dataset = "trawling_economics_europe_paper", 
+          table = "gfw_vessel_years_of_interest_final") %>% 
+    bq_table_upload(fields = vessel_years_of_interest_out, 
+                    values = vessel_years_of_interest_out,
+                    write_disposition = 'WRITE_TRUNCATE')
+}
 ```
-
-<!-- # Visualize -->
-
-<!-- Let's make a couple of summary tables of our vessel characteristics by gear group and flag state.  -->
-
-<!-- ## gear group -->
-
-<!-- ```{r} -->
-<!-- avg_by_gear_group <- vessel_characteristics %>% -->
-<!--   group_by(gear_group) %>% -->
-<!--   summarize_at(vars(c("length_m", "tonnage_gt", "engine_kw", "aux_engine_kw", "crew_size", "design_speed_knots", "gear_width_m", "p_depth_m")), ~mean(., na.rm = T)) %>% -->
-<!--   mutate_at(vars("length_m", "tonnage_gt", "engine_kw", "aux_engine_kw", "design_speed_knots", "gear_width_m"), ~round(., 2)) %>% -->
-<!--   mutate_at(vars("crew_size"), ~round(., 0)) %>% -->
-<!--   mutate_at(vars("p_depth_m"), ~round(., 4)) -->
-
-<!-- # And averages across all -->
-<!-- avg_all <- vessel_characteristics %>% -->
-<!--   summarize_at(vars(c("length_m", "tonnage_gt", "engine_kw", "aux_engine_kw", "crew_size", "design_speed_knots", "gear_width_m", "p_depth_m")), ~mean(., na.rm = T)) %>% -->
-<!--   mutate_at(vars("length_m", "tonnage_gt", "engine_kw", "aux_engine_kw", "design_speed_knots", "gear_width_m"), ~round(., 2)) %>% -->
-<!--   mutate_at(vars("crew_size"), ~round(., 0)) %>% -->
-<!--   mutate_at(vars("p_depth_m"), ~round(., 4)) -->
-
-<!-- avg_by_gear_group <- avg_by_gear_group %>% -->
-<!--   bind_rows(avg_all) -->
-
-<!-- # Save CSV version -->
-<!-- write_csv(avg_by_gear_group, file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawler_avg_characteristics_by_gear_v2.csv"))) -->
-
-<!-- avg_by_gear_group -->
-<!-- ``` -->
-
-<!-- ## flag -->
-
-<!-- ```{r} -->
-<!-- avg_by_flag <- vessel_characteristics %>% -->
-<!--   group_by(flag) %>% -->
-<!--   summarize_at(vars(c("length_m", "tonnage_gt", "engine_kw", "aux_engine_kw", "crew_size", "design_speed_knots", "gear_width_m", "p_depth_m")), ~mean(., na.rm = T)) %>% -->
-<!--   mutate_at(vars("length_m", "tonnage_gt", "engine_kw", "aux_engine_kw", "design_speed_knots", "gear_width_m"), ~round(., 2)) %>% -->
-<!--   mutate_at(vars("crew_size"), ~round(., 0)) %>% -->
-<!--   mutate_at(vars("p_depth_m"), ~round(., 4)) %>% -->
-<!--   mutate(flag = countrycode(flag, "iso3c", "country.name")) %>% -->
-<!--   arrange(flag) %>% -->
-<!--   bind_rows(avg_all) -->
-
-<!-- # Save CSV version -->
-<!-- write_csv(avg_by_flag, file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawler_avg_characteristics_by_flag_v2.csv"))) -->
-
-<!-- avg_by_flag -->
-<!-- ``` -->

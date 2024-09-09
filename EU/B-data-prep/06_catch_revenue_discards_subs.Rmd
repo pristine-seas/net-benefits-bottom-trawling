@@ -397,18 +397,18 @@ subs_plot
 ```
 
 ```{r}
-fig_s8 <- (catch_plot + rev_plot) /
+fig_s5 <- (catch_plot + rev_plot) /
   (discard_plot + discard_value_plot) /
   guide_area() /
   (plot_spacer() + subs_plot + plot_spacer() + plot_layout(widths = c(0.25, 0.5, 0.25)))+
   plot_layout(guides = "collect", heights = c(1,1,0.3,1), axis_titles = "collect_x") + plot_annotation(tag_levels = "A")
 
-save_plots(fig_s8,
-           file.path(eu_project_dir, "figures", "03-main", "paper", "figS8.png"),
+save_plots(fig_s5,
+           file.path(eu_project_dir, "figures", "03-main", "paper", "figS5.png"),
            width_in = 7.5,
            height_in = 8.5)
 
-fig_s8
+fig_s5
 ```
 
 ## Tables
