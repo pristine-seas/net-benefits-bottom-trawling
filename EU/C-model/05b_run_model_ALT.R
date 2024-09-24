@@ -1,5 +1,5 @@
 ### ----------------------------------------------------------------------------
-### Run Model - Alternative Case
+### Run Model - Reference Case
 ### Aggregate Fleet + Aggregate Stock
 ### ----------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ results <- RunModel(effort_multiplier = 1,
                     bio_input = bio_input, bio_version = bio_version,
                     start_year = 2021, end_year = 2050, 
                     return = "all", 
-                    scc_low = scc_low, scc_high = scc_high, )
+                    scc_low = scc_low, scc_high = scc_high)
 
 ### ----------------------------------------------------------------------------
 # Step 3: Utility as a function of effort (2050 value) -------------------------
@@ -81,9 +81,9 @@ p_dat <- rbe %>%
   arrange(desc(tot_effort_multiplier), SCC)
 
 # Where do the maximums occure? 
-p_dat |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # Current effort
-p_dat |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # 0.01 for both scenarios
-p_dat |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # 0.59 for high SCC, 0.01 for high SCC
+p_dat |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # 1
+p_dat |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # 1 low, 0.01 high
+p_dat |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # 1 for high SCC, 0.06 for high SCC
 
 # Plot - Public vs. Private benefits as a function of effort (absolute) --------
 p_abs <- p_dat %>%
@@ -139,6 +139,7 @@ p_simple <- p_dat %>%
   geom_line(aes(x = 1-tot_effort_multiplier, y = percent_change, color = panel, lty = SCC, group = SCC), size = 1)+ 
   theme_basic_html()+
   scale_y_continuous(labels = scales::percent)+
+  scale_x_continuous(labels = scales::percent)+
   scale_color_manual(values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"))+
   facet_grid(~ panel, scales = "free_y")+
   labs(x = "Decrease in effort relative to BAU", 
@@ -148,6 +149,7 @@ p_simple <- p_dat %>%
 
 ggsave(file.path(fig_dir, "private_vs_public_benefits_as_function_of_effort_2050_percent_change_simple.png"), 
        width = 8, height = 4) 
+
 
 ### Absolute net benefits vs effort plots (public vs. private) --------------------------
 p_simple_abs <- p_dat %>%
@@ -163,6 +165,7 @@ p_simple_abs <- p_dat %>%
   geom_line(aes(x = 1-tot_effort_multiplier, y = percent_change, color = panel, lty = SCC, group = SCC), size = 1)+ 
   theme_basic_html()+
   scale_color_manual(values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"))+
+  scale_x_continuous(labels = scales::percent)+
   facet_grid(~ panel, scales = "free_y")+
   labs(x = "Decrease in effort relative to BAU", 
        y = "Net benefits (billion USD)",
@@ -200,8 +203,8 @@ p_dat_npv <- rbe_npv %>%
 
 # Where do the maximums occure? 
 p_dat_npv |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # Current effort
-p_dat_npv |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # 0.01 for both scenarios
-p_dat_npv |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # 0.05 for low SCC, 0.01 for high SCC
+p_dat_npv |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # 0.04 low, 0.01 high
+p_dat_npv |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # 0.72 for low SCC, 0.01 for high SCC
 
 # Plot - Public vs. Private benefits as a function of effort (absolute) --------
 p_abs_npv <- p_dat_npv %>%
@@ -260,7 +263,7 @@ p_simple_npv <- p_dat_npv %>%
   scale_x_continuous(labels = scales::percent)+
   scale_color_manual(values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"))+
   facet_grid(~ panel, scales = "free_y")+
-  labs(x = "Decrease in effort relative to BAU (%)", 
+  labs(x = "Decrease in effort relative to BAU", 
        y = "Percent change",
        lty = "SCC")+
   guides(color = "none")
@@ -284,32 +287,10 @@ p_simple_abs <- p_dat_npv %>%
   scale_color_manual(values = c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black"))+
   scale_x_continuous(labels = scales::percent)+
   facet_grid(~ panel, scales = "free_y")+
-  labs(x = "Decrease in effort (%)", 
+  labs(x = "Decrease in effort relative to BAU", 
        y = "Net benefits (billion USD)",
        lty = "SCC")+
   guides(color = "none")
 
 ggsave(file.path(fig_dir, "private_vs_public_benefits_as_function_of_effort_10_year_npv_absolute_simple.png"), 
        width = 8, height = 4) 
-# 
-# ### Plots ----------------------------------------------------------------------
-# 
-# ### Utility tradeoff (society total vs. industry) ---
-# # Low estimate
-# x_lim_s_v_i_low_npv <- c(floor(min(rbe_l_npv$public_net_benefits))/1e9, max(ceiling(max(rbe_l_npv$public_net_benefits))/1e9, 0))
-# y_lim_s_v_i_low_npv <- c(min(floor(min(rbe_l_npv$private_net_benefits))/1e9, 0), ceiling(max(rbe_l_npv$private_net_benefits))/1e9)
-# color_lim_s_v_i_low <- c(floor(min(rbe_l_npv$net_benefits))/1e9, ceiling(max(rbe_l_npv$net_benefits))/1e9)
-# 
-# utility_tradeoff_plot_s_v_i_low_npv <- TradeoffPlot(dat = rbe_l_npv, var_conversion = 1e9,
-#                                                     x_var = "public_net_benefits", x_lim = x_lim_s_v_i_low_npv,
-#                                                     x_lab = "Public net benefits (billion US$)",
-#                                                     y_var = "private_net_benefits", y_lim = y_lim_s_v_i_low_npv,
-#                                                     y_lab = "Private net benefits (billion US$)",
-#                                                     size_var = "tot_effort_multiplier", size_lim = c(0, 2),
-#                                                     size_lab = "Effort relative to BAU",
-#                                                     color_var = "net_benefits", color_lim = color_lim_s_v_i_low,
-#                                                     color_lab = "Net benefits (billion US$)",
-#                                                     subtitle = "Low SCC (10 year NPV)", width_in = 6, height_in = 5, show_best = T,
-#                                                     save_path = file.path(fig_dir, "net_benefits_tradeoff_plot_public_vs_private_low_npv.png"))
-# 
-# utility_tradeoff_plot_s_v_i_low_npv

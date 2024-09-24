@@ -37,7 +37,7 @@ rerun_sql <- F
 Some of the vessel characteristics (engine, tonnage, length, flag) come from the `vi_ssvid_byyear_v` and were downloaded for each vessel of interest as part of the creation of the initial list. We already removed any vessels from our list that were missing these characteristics, so we'll just pull out those characteristics and map them to the finalized gear groups. 
 
 ```{r initial-vessel-characteristics}
-# Get our vessels of interest
+# Get our vessels of interest - 29,392
 vessel_years_of_interest <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_of_interest_2016_2021_adjusted.rds"))
   
 # Initial characteristics - 5,752 vessels
@@ -76,7 +76,7 @@ outliers_length <- initial_characteristics |>
 
 # We're going to remove these. 
 initial_characteristics <- initial_characteristics |>
-  dplyr::filter(length_m <= 200)
+  dplyr::filter(!(ssvid %in% outliers_length$ssvid))
 ```
 
 ## Tonnage
@@ -98,6 +98,8 @@ Let's look more closely at the the vessels with tonnages above 3000 gt.
 # There are 41 vessels with tonnages of 3000 gt or more. They are actually all quite large boats so these could potentially be realistic. 
 outliers_tonnage <- initial_characteristics |>
   dplyr::filter(tonnage_gt > 3000)
+
+# We're going to leave these for now.
 ```
 
 ## Main engine power
@@ -115,9 +117,11 @@ initial_characteristics |>
 ```
 
 ```{r}
-# There are 62 vessels with main engine powers of 4000 gt or more. They are actually all quite large boats so these could potentially be realistic. 
+# There are 32 vessels with main engine powers of 4000 gt or more. They are actually all quite large boats so these could potentially be realistic. 
 outliers_engine_power <- initial_characteristics |>
   dplyr::filter(engine_kw > 4000)
+
+# We're going to leave these for now. 
 ```
 
 # Additional vessel characteristics 
@@ -232,7 +236,7 @@ ggplot() +
   geom_histogram(data = vd_aux_mult, aes(x = engine_diff_med), bins = 20)
 
 # Extract those with differences in mean or median > 100 kW
-# 10 vessels have large differences between the listed aux engine power and the mean or median auxiliary engine power. We're going to continue using the median for now.
+# 10 vessels have large differences between the listed aux engine power and the mean or median auxiliary engine power
 large_aux_diff <- vd_aux_mult %>%
   dplyr::filter(abs(engine_diff_avg) > 100 | abs(engine_diff_med) > 100) %>%
   distinct(ssvid)
@@ -257,7 +261,7 @@ model_aux_data <- vd_aux_out %>%
   inner_join(initial_characteristics, by = "ssvid") %>% 
   mutate(gear_group = as.factor(gear_group)) %>%
   dplyr::select(ssvid, length_m, tonnage_gt, engine_kw, aux_engine_kw, gear_group) %>% 
-  distinct() # still 1109 entries
+  distinct() # 1109
 ```
 
 We use a conditional inference random forest to gap fill missing auxiliary engine power data. We randomly split the sample into training (70%) and testing (30%) sets. Sala et al. (2018) used a similar methodology and trained the first random forest on vessel length, engine power, and gear type. Gear type was missing for some vessels so a second random forest used only vessel length and engine power. Sala et al. (2018) found that the model with gear type performed best. 
@@ -338,8 +342,8 @@ compare_known_vs_predicted_aux <- collect_predictions(last_aux_fit) %>%
   geom_point() +
   stat_smooth(method = "lm", col = "green")+
   geom_abline(intercept = 0, slope = 1, color = "red") +
-  scale_x_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) + 
-  scale_y_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) +
+  scale_x_continuous(expand = c(0,0), limits = c(0,2000, by=500)) + 
+  scale_y_continuous(expand = c(0,0), limits = c(0,2000, by=500)) +
   theme_basic_html() +
   labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)",
        title = "Model 1: aux ~ length + tonnage",
@@ -376,7 +380,7 @@ aux_tune_results_2 <- aux_workflow_2 %>%
 
 # Inspect tuning results
 aux_tune_results_2 %>% 
-  collect_metrics() #lowest mtry = 1; RMSE = 185.7; std_err = 11.9
+  collect_metrics() #lowest mtry = 1; RMSE = 185.74; std_err = 11.91
 ```
 
 ```{r}
@@ -405,8 +409,8 @@ compare_known_vs_predicted_aux_2 <- collect_predictions(last_aux_fit_2) %>%
   geom_point() +
   stat_smooth(method = "lm", col = "green")+
   geom_abline(intercept = 0, slope = 1, color = "red") +
-  scale_x_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) + 
-  scale_y_continuous(expand = c(0,0), limits = c(0,4500, by=1000)) +
+  scale_x_continuous(expand = c(0,0), limits = c(0,2000, by=500)) + 
+  scale_y_continuous(expand = c(0,0), limits = c(0,2000, by=500)) +
   theme_basic_html() +
   labs(x = "known auxiliary engine power (KW)", y = "predicted auxiliary engine power (KW)",
        title = 'Model 2: aux ~ length + tonnage + gear group',
@@ -456,7 +460,7 @@ final_aux_model %>%
 Fill in values using the finalized model of length, tonnage, and engine power.   
 
 ```{r predict-missing-values}
-# Vessels that we need aux engine size for- 4,643.
+# Vessels that we need aux engine size for- 4,639
 missing_aux_data <- initial_characteristics %>% 
   dplyr::filter(!ssvid %in% model_aux_data$ssvid)
 
@@ -905,6 +909,9 @@ add_design_speed |>
 # Look at outliers - 85 vessels have quite low design speeds. I assume these are going to be our vessels with very large engine powers... And they are. 
 outliers_design_speed <- add_design_speed |>
   dplyr::filter(design_speed_knots < 10)
+
+add_design_speed <- add_design_speed |>
+  mutate(design_speed_knots = ifelse(design_speed_knots < 0, 0, design_speed_knots))
 ```
 
 ```{r}

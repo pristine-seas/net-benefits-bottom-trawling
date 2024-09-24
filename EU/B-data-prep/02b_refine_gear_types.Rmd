@@ -26,7 +26,7 @@ rerun_sql <- F
 
 # Refine gear types 
 
-In order to create an initial vessel list, the next step is to filter out mid-water trawlers by looking at characteristics of the vessels that have been matched to official registries from which we get more specificity about gear types. We're going to go ahead and do this for all potential vessels of interest, though we haven't yet filtered this list down to only include those fishing in the study area. 
+In order to create an initial vessel list, the next step is to filter out mid-water trawlers by looking at characteristics of the vessels that have been matched to official registries from which we get more specificity about gear types. We're going to go ahead and do this for all potential vessels of interest, though this will still include trawlers flagged to our states of interest fishing anywhere in the world. 
 
 ```{r}
 if(rerun_sql){
@@ -345,7 +345,7 @@ check_na <- vessels_years_of_interest_adjusted %>%
                   is.na(flag) | is.na(tonnage_gt) | is.na(gear_group)) # 169 vessel-years
 
 # Tidy list of vessel characteristics
-initial_vessel_list <- vessels_years_of_interest_adj6usted %>% 
+initial_vessel_list <- vessels_years_of_interest_adjusted %>% 
   anti_join(check_na %>% dplyr::select(ssvid, year), by = c("ssvid", "year"))
 ```
 
@@ -370,6 +370,7 @@ vessel_years_of_interest <- initial_vessel_list %>%
 # Save
 write_rds(vessel_years_of_interest, file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_of_interest_2016_2021_adjusted.rds"))
 
+if(rerun_sql){
 # And upload to BigQuery 
 bq_table(project = "emlab-gcp", 
          table = "gfw_vessel_years_of_interest_adjusted", 
@@ -377,57 +378,5 @@ bq_table(project = "emlab-gcp",
   bq_table_upload(fields = vessel_years_of_interest, 
                   values = vessel_years_of_interest,
                   write_disposition = 'WRITE_TRUNCATE')
+}
 ```
-
-<!-- # Visualize  -->
-
-<!-- ## vessels by year and gear group -->
-
-<!-- ```{r} -->
-<!-- # Make table -->
-<!-- vessels_by_year_and_gear <- vessel_years_of_interest %>% -->
-<!--   group_by(year, gear_group) %>% -->
-<!--   summarize(value = n_distinct(ssvid)) %>% -->
-<!--   pivot_wider(names_from = gear_group) -->
-
-<!-- # Bottom summary row -->
-<!-- gear_summary <- vessel_years_of_interest %>% -->
-<!--   group_by(gear_group) %>% -->
-<!--   summarize(value = n_distinct(ssvid)) %>% -->
-<!--   mutate(year = "All Years") %>% -->
-<!--   pivot_wider(names_from = gear_group) -->
-
-<!-- # Combine -->
-<!-- vessels_by_year_and_gear <- vessels_by_year_and_gear %>% -->
-<!--   mutate(year = as.character(year)) %>% -->
-<!--   bind_rows(gear_summary) %>% -->
-<!--   mutate(Total = BT+OT+TD) -->
-
-<!-- # Save CSV version -->
-<!-- write_csv(vessels_by_year_and_gear, file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawlers_by_year_and_gear_2016_2021.csv"))) -->
-
-<!-- vessels_by_year_and_gear -->
-<!-- ``` -->
-
-<!-- ## vessels by flag and gear group -->
-
-<!-- ```{r} -->
-<!-- # Number of vessels by flag and gear -->
-<!-- vessels_by_flag_and_gear <- initial_vessel_list %>%  -->
-<!--   group_by(flag, gear_group) %>%  -->
-<!--   summarize(value = n_distinct(ssvid)) %>% -->
-<!--   ungroup() %>% -->
-<!--   pivot_wider(names_from = gear_group) %>% -->
-<!--   bind_rows(gear_summary %>% rename(flag = year)) %>% -->
-<!--   rowwise() %>% -->
-<!--   mutate(Total = sum(BT,OT,TD, na.rm = T)) %>% -->
-<!--   mutate_all(~ replace_na(as.character(.x), "-")) %>% -->
-<!--   mutate(flag = countrycode(flag, "iso3c", "country.name")) %>% -->
-<!--   arrange(flag) -->
-
-<!-- # Save CSV version -->
-<!-- write_csv(vessels_by_flag_and_gear, file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics", paste0("gfw_trawlers_by_flag_and_gear_2016_2021.csv"))) -->
-
-<!-- vessels_by_flag_and_gear -->
-<!-- ``` -->
-

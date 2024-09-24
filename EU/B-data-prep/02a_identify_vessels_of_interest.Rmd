@@ -26,7 +26,7 @@ rerun_sql <- F
 
 # Identify vessels of interest from AIS
 
-For the EU, we don't have access to VMS data so we will rely entirely on AIS data identify our vessels of interest. Let's start by identifying all trawlers flagged to our European states of interest (EU Member States + Iceland + Norway + UK) that were active in AIS data between 2016-2021. 
+We don't have access to VMS data for European trawlers, so we will use AIS data identify our vessels of interest. Let's start by identifying all trawlers flagged to our European states of interest (EU Member States + Iceland + Norway + UK) that were active in AIS data between 2016-2021. 
 
 ## Vessel registries 
 
@@ -222,7 +222,7 @@ vessels_of_interest <- read_rds(file.path(eu_project_dir, "data", "02-processed"
 ```
 
 ```{r}
-# We have 32,824 vessel-years of interest - we'll refine this down further later when we filter to only include those fishing in our study area.
+# We have 32,824 vessel-years of interest - we'll refine this down further later when we filter to only include bottom trawlers fishing in our study area.
 nrow(vessels_of_interest)
 ```
 

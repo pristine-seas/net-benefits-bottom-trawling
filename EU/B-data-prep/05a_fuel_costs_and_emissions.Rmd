@@ -28,7 +28,7 @@ source(here::here("common.R"))
 vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
 
 # Rerun other sql? 
-rerun_sql <- F
+rerun_sql <- T
 ```
 
 # Calculate fuel consumption and fuel cost
@@ -113,7 +113,7 @@ WITH
       CASE
         WHEN trawling_score = 1 AND fishing_hours > 0
         THEN 0.75
-        WHEN design_speed_knots < 0
+        WHEN design_speed_knots <= 0
         THEN 0.75
         ELSE 0.9*((POW(implied_speed_knots/design_speed_knots, 3) + 0.285)/1.285)
       END 
@@ -223,7 +223,7 @@ WITH
 ```
 
 ```{r}
-# Which vessel-year-eez pairings are not in our original dataset - 6098 entries
+# Which vessel-year-eez pairings are not in our original dataset - 6096 entries
 # As expected, this explains the difference in our values. These will be removed for this analysis. 
 no_match <- fuel_cost %>%
   anti_join(vessel_years_by_eez, by = c("ssvid", "year", "flag", "eez_id"))

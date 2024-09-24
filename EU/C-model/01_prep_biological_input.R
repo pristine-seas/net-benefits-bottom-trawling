@@ -215,20 +215,8 @@ sum(species_list_out$frac_catch[!is.na(species_list_out$B)])*100
 # Aggregate Characteristics ----------------------------------------------------
 
 # We're going to create an aggregate "trawlfish" stock using this information
+# For the reference case scenario, use upsides 
 bio_data_ref <- species_list_out %>%
-  mutate(c_r = ifelse(!is.na(r), catch, NA),
-         c_BvBmsy = ifelse(!is.na(BvBmsy), catch, NA),
-         c_FvFmsy = ifelse(!is.na(FvFmsy), catch, NA)) |>
-  summarize(catch = sum(catch, na.rm = T)/0.7107,
-            biomass = sum(B, na.rm = T)/0.7107,
-            BvBmsy = weighted.mean(BvBmsy, c_BvBmsy, na.rm = T),
-            FvFmsy = weighted.mean(FvFmsy, c_FvFmsy, na.rm = T),
-            r = weighted.mean(r, c_r, na.rm = T),
-            K = sum(K, na.rm = T)/0.7107) |>
-  mutate(BvK = biomass/K) |>
-  mutate(scenario = "REF")
-
-bio_data_alt <- species_list_out %>%
   mutate(c_r = ifelse(!is.na(r_alt), catch, NA),
          c_BvBmsy = ifelse(!is.na(BvBmsy_alt), catch, NA),
          c_FvFmsy = ifelse(!is.na(FvFmsy_alt), catch, NA)) |>
@@ -238,6 +226,20 @@ bio_data_alt <- species_list_out %>%
             FvFmsy = weighted.mean(FvFmsy_alt, c_FvFmsy, na.rm = T),
             r = weighted.mean(r_alt, c_r, na.rm = T),
             K = sum(K_alt, na.rm = T)/0.7107) |>
+  mutate(BvK = biomass/K) |>
+  mutate(scenario = "REF")
+
+# For the alternative scenario, only use RAM 
+bio_data_alt <- species_list_out %>%
+  mutate(c_r = ifelse(!is.na(r), catch, NA),
+         c_BvBmsy = ifelse(!is.na(BvBmsy), catch, NA),
+         c_FvFmsy = ifelse(!is.na(FvFmsy), catch, NA)) |>
+  summarize(catch = sum(catch, na.rm = T)/0.7107,
+            biomass = sum(B, na.rm = T)/0.7107,
+            BvBmsy = weighted.mean(BvBmsy, c_BvBmsy, na.rm = T),
+            FvFmsy = weighted.mean(FvFmsy, c_FvFmsy, na.rm = T),
+            r = weighted.mean(r, c_r, na.rm = T),
+            K = sum(K, na.rm = T)/0.7107) |>
   mutate(BvK = biomass/K) |>
   mutate(scenario = "ALT")
 
@@ -298,4 +300,6 @@ kobe_combined <- (kobe_plot_ref + kobe_plot_alt) /
   plot_annotation(tag_levels = "A")
 
 ggsave(file.path(eu_project_dir, "figures", "02-data-prep", "stock", "kobe_plot_species_combined.png"), 
+       width = 8, height = 5.5)
+ggsave(file.path(eu_project_dir, "figures", "03-main", "paper", "figS16.png"), 
        width = 8, height = 5.5)

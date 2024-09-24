@@ -28,7 +28,7 @@ bq_dataset <- "trawling_economics_europe_paper"
 source(here::here("model-functions", "co2_efflux_functions.R"))
 
 # Rerun analyses? 
-rerun_aggregate <- F # Takes about 10 minutes to run
+rerun_aggregate <- T # Takes about 10 minutes to run
 rerun_fleet <- F # Takes about 3 hours to run
 
 # Fraction of aqueous CO2 released into the atmosphere
@@ -166,7 +166,7 @@ results_out %>%
 ```
 
 ```{r}
-# Check to see if we've accidentally duplicated anything - similar enough. Seems to be some rounding errors, but should be fine. 
+# Check to see if we've accidentally duplicated anything - similar enough. Seems to be some rounding errors, but differences are minor
 sed_emissions_by_eez_df_out %>% 
   group_by(year) %>% 
   summarize_at(vars(co2_emissions_mt, contains("c_value")), ~sum(., na.rm = T)/1e6)
@@ -321,7 +321,6 @@ save_maps(co2_emissions_mt_by_pixel_plot, file.path(eu_project_dir, "figures", "
 ```
 
 ```{r}
-# Make a map of carbon stores by pixel
 co2_emissions_mt_by_pixel_plot_avg <- ggplot()+
   geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
   geom_spatraster(data = co2_emissions_rast_avg/22722, na.rm = T)+
@@ -336,137 +335,137 @@ co2_emissions_mt_by_pixel_plot_avg <- ggplot()+
 save_maps(co2_emissions_mt_by_pixel_plot_avg, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_mt_per_m2_map_all_years_avg.png"))
 ```
 
-## Run analysis (by fleet)
+<!-- ## Run analysis (by fleet) -->
 
-### Defining fleets
+<!-- ### Defining fleets -->
 
-We can also run this analysis by fleet, which could be defined by flag state or gear type. Here let's use flag state. 
+<!-- We can also run this analysis by fleet, which could be defined by flag state or gear type. Here let's use flag state.  -->
 
-```{r}
-# Get fleet size by flag-year
-(fleet_size <- vessel_years_of_interest %>%
-    group_by(year, flag) %>%
-    summarize(n = n_distinct(ssvid)) %>%
-    collect())
+<!-- ```{r} -->
+<!-- # Get fleet size by flag-year -->
+<!-- (fleet_size <- vessel_years_of_interest %>% -->
+<!--     group_by(year, flag) %>% -->
+<!--     summarize(n = n_distinct(ssvid)) %>% -->
+<!--     collect()) -->
 
-fleets <- sort(unique(fleet_size$flag))
-```
+<!-- fleets <- sort(unique(fleet_size$flag)) -->
+<!-- ``` -->
 
-### Estimate efflux
+<!-- ### Estimate efflux -->
 
-Next, let's estimate CO2 sediment efflux by fleet.
+<!-- Next, let's estimate CO2 sediment efflux by fleet. -->
 
-*Note - This piece takes about 3 hours to run currently. It would be useful to rewrite code to run this more efficiently in parallel if I have time later.*
+<!-- *Note - This piece takes about 3 hours to run currently. It would be useful to rewrite code to run this more efficiently in parallel if I have time later.* -->
 
-```{r}
-if(rerun_fleet){
-  
-  results_out_ais <- map_df(fleets, runFleetCalcs, 
-                            df = vessel_years_of_interest, 
-                            connection = bq_connection,
-                            params = model_params,
-                            crop_ext = model_ext,
-                            bq_table = "gfw_binned_effort_by_ssvid",
-                            atmospheric_fraction = atmospheric_fraction)
+<!-- ```{r} -->
+<!-- if(rerun_fleet){ -->
 
-  results_fleet_out <- results_out_ais %>%
-    mutate(c_value_usd_low = co2_emissions_mt * 51, # Using CO2 to value
-           c_value_usd_high = co2_emissions_mt * 190) %>%
-    arrange(year, fleet)
+<!--   results_out_ais <- map_df(fleets, runFleetCalcs,  -->
+<!--                             df = vessel_years_of_interest,  -->
+<!--                             connection = bq_connection, -->
+<!--                             params = model_params, -->
+<!--                             crop_ext = model_ext, -->
+<!--                             bq_table = "gfw_binned_effort_by_ssvid", -->
+<!--                             atmospheric_fraction = atmospheric_fraction) -->
 
-  # Save
-  write_rds(results_fleet_out, file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment_emissions_by_fleet_to_include.rds"))
-  
-}else{
-  # Load
-  results_fleet_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment_emissions_by_fleet_to_include.rds"))
-}
-```
+<!--   results_fleet_out <- results_out_ais %>% -->
+<!--     mutate(c_value_usd_low = co2_emissions_mt * 51, # Using CO2 to value -->
+<!--            c_value_usd_high = co2_emissions_mt * 190) %>% -->
+<!--     arrange(year, fleet) -->
 
-# Summarize
+<!--   # Save -->
+<!--   write_rds(results_fleet_out, file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment_emissions_by_fleet_to_include.rds")) -->
 
-## Compare fleet-level vs. aggregate
+<!-- }else{ -->
+<!--   # Load -->
+<!--   results_fleet_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment_emissions_by_fleet_to_include.rds")) -->
+<!-- } -->
+<!-- ``` -->
 
-Let's first compare our two methods to see how similar (or not) the total estimates of CO2 emissions and value are. They're very similar, off by 0.1 tons of CO2 per year. 
+<!-- # Summarize -->
 
-```{r}
-# Look at our initial results again
-results_out %>% 
-  group_by(year) %>% 
-  summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6)
-```
+<!-- ## Compare fleet-level vs. aggregate -->
+
+<!-- Let's first compare our two methods to see how similar (or not) the total estimates of CO2 emissions and value are. They're very similar, off by 0.1 tons of CO2 per year.  -->
+
+<!-- ```{r} -->
+<!-- # Look at our initial results again -->
+<!-- results_out %>%  -->
+<!--   group_by(year) %>%  -->
+<!--   summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6) -->
+<!-- ``` -->
 
 
-```{r}
-results_fleet_out %>% 
-  group_by(year) %>% 
-  summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6)
-```
-## By year
+<!-- ```{r} -->
+<!-- results_fleet_out %>%  -->
+<!--   group_by(year) %>%  -->
+<!--   summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6) -->
+<!-- ``` -->
+<!-- ## By year -->
 
-```{r}
-# Graph by year - this is the aggregate version. Did we really have that much less effort in 2020? We must have... 
-emissions_plot_year <- results_out %>%
-  ggplot() + 
-  geom_point(aes(x=year, y=co2_emissions_mt/1e6)) + 
-  geom_line(aes(x=year, y=co2_emissions_mt/1e6)) + 
-  labs(x = "Year",
-       y = "CO2 emissions from sediment disturbance (million mt)") + 
-  theme_basic_html()
+<!-- ```{r} -->
+<!-- # Graph by year - this is the aggregate version. Did we really have that much less effort in 2020? We must have...  -->
+<!-- emissions_plot_year <- results_out %>% -->
+<!--   ggplot() +  -->
+<!--   geom_point(aes(x=year, y=co2_emissions_mt/1e6)) +  -->
+<!--   geom_line(aes(x=year, y=co2_emissions_mt/1e6)) +  -->
+<!--   labs(x = "Year", -->
+<!--        y = "CO2 emissions from sediment disturbance (million mt)") +  -->
+<!--   theme_basic_html() -->
 
-save_plots(emissions_plot_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_year.png"),
-           width_in = 6,
-           height_in = 4)
+<!-- save_plots(emissions_plot_year, -->
+<!--            file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_year.png"), -->
+<!--            width_in = 6, -->
+<!--            height_in = 4) -->
 
-emissions_plot_year
-```
+<!-- emissions_plot_year -->
+<!-- ``` -->
 
-## By fleet
+<!-- ## By fleet -->
 
-```{r}
-results_fleet_out %>% 
-  group_by(fleet) %>% 
-  summarize_at(vars(contains("emissions"), contains("c_value")), ~(sum(., na.rm = T)/6)/1e6)
-```
+<!-- ```{r} -->
+<!-- results_fleet_out %>%  -->
+<!--   group_by(fleet) %>%  -->
+<!--   summarize_at(vars(contains("emissions"), contains("c_value")), ~(sum(., na.rm = T)/6)/1e6) -->
+<!-- ``` -->
 
-```{r}
-# Graph by flag and year
-emissions_plot_fleet_year <- results_fleet_out %>%
-  ggplot() + 
-  geom_point(aes(x=year, y=co2_emissions_mt/1e6)) + 
-  geom_line(aes(x=year, y=co2_emissions_mt/1e6)) + 
-  labs(x = "Year",
-       y = "CO2 emissions from sediment disturbance (million mt)") + 
-  theme_basic_html()+
-  facet_wrap(~fleet, ncol = 4, scales = "free_y")
+<!-- ```{r} -->
+<!-- # Graph by flag and year -->
+<!-- emissions_plot_fleet_year <- results_fleet_out %>% -->
+<!--   ggplot() +  -->
+<!--   geom_point(aes(x=year, y=co2_emissions_mt/1e6)) +  -->
+<!--   geom_line(aes(x=year, y=co2_emissions_mt/1e6)) +  -->
+<!--   labs(x = "Year", -->
+<!--        y = "CO2 emissions from sediment disturbance (million mt)") +  -->
+<!--   theme_basic_html()+ -->
+<!--   facet_wrap(~fleet, ncol = 4, scales = "free_y") -->
 
-save_plots(emissions_plot_fleet_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_flag_year.png"),
-           width_in = 6,
-           height_in = 6.5)
+<!-- save_plots(emissions_plot_fleet_year, -->
+<!--            file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_flag_year.png"), -->
+<!--            width_in = 6, -->
+<!--            height_in = 6.5) -->
 
-emissions_plot_fleet_year
-```
+<!-- emissions_plot_fleet_year -->
+<!-- ``` -->
 
-```{r}
-fuel_emission_value_range_plot <- results_fleet_out %>% 
-  group_by(fleet) %>%
-  summarize(c_value_usd_low = sum(c_value_usd_low, na.rm = T)/6,
-            c_value_usd_high = sum(c_value_usd_high, na.rm = T)/6) %>%
-  ggplot()+
-  geom_errorbar(aes(x = fleet, ymin = c_value_usd_low/1e6, ymax = c_value_usd_high/1e6))+
-  theme_basic_html()+
-  theme(axis.text.x = element_text(angle = 45))+
-  scale_y_continuous(labels = scales::comma)+
-  labs(x = "Flag state",
-       y = "Avg. value of CO2 emissions from sediment \ndisturbance per year (million USD)")
+<!-- ```{r} -->
+<!-- fuel_emission_value_range_plot <- results_fleet_out %>%  -->
+<!--   group_by(fleet) %>% -->
+<!--   summarize(c_value_usd_low = sum(c_value_usd_low, na.rm = T)/6, -->
+<!--             c_value_usd_high = sum(c_value_usd_high, na.rm = T)/6) %>% -->
+<!--   ggplot()+ -->
+<!--   geom_errorbar(aes(x = fleet, ymin = c_value_usd_low/1e6, ymax = c_value_usd_high/1e6))+ -->
+<!--   theme_basic_html()+ -->
+<!--   theme(axis.text.x = element_text(angle = 45))+ -->
+<!--   scale_y_continuous(labels = scales::comma)+ -->
+<!--   labs(x = "Flag state", -->
+<!--        y = "Avg. value of CO2 emissions from sediment \ndisturbance per year (million USD)") -->
 
-save_plots(fuel_emission_value_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "sediment_emissions_value_by_flag_all_years_avg.png"),
-           width_in = 6,
-           height_in = 4)
+<!-- save_plots(fuel_emission_value_range_plot, -->
+<!--            file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "sediment_emissions_value_by_flag_all_years_avg.png"), -->
+<!--            width_in = 6, -->
+<!--            height_in = 4) -->
 
-fuel_emission_value_range_plot
-```
+<!-- fuel_emission_value_range_plot -->
+<!-- ``` -->
 

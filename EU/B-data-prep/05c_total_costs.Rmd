@@ -35,8 +35,8 @@ isl_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "
 
 # Combine fuel and labor costs
 
-```{r combine-fuel-labor-costs, message=F, warning=F}
-# Combine fuel and labor costs
+```{r}
+# Combine fuel and labor costs - 41,174 vessel years by EEZ
 fuel_and_labor <- vessel_years_to_include %>% 
   left_join(fuel_costs %>% dplyr::select(ssvid, year, eez_id, total_fuel_consumption_low, total_fuel_consumption_high, total_fuel_cost_low, total_fuel_cost_high, co2_emissions_low, co2_emissions_high, c_value_low, c_value_high, c_value_low_infl, c_value_high_infl), by = c("ssvid", "year", "eez_id")) %>%
   left_join(labor_costs %>% dplyr::select(ssvid, year, eez_id, length_class, labor_cost), by = c("ssvid", "year", "eez_id")) %>%
@@ -94,9 +94,11 @@ eu_fraction_total_costs <- eu_dat %>%
   dplyr::mutate(fraction_fuel_and_labor = (fuel_cost + labor_costs + labor_unpaid_costs) / total_costs) %>% 
   dplyr::select(flag, year, gear_code, length_class, vessels, fraction_fuel_and_labor)
 
-# Add a duplicate entry for 2021
+# Add 2021
 eu_2021 <- eu_fraction_total_costs %>%
-  dplyr::filter(year == 2020) %>%
+  group_by(flag, gear_code, length_class) |>
+  summarize(vessels = mean(vessels, na.rm = T),
+            fraction_fuel_and_labor = mean(fraction_fuel_and_labor, na.rm = T)) |>
   mutate(year = 2021)
 
 # Add back
@@ -167,7 +169,7 @@ frac_total_costs_out <- frac_total_costs_out %>%
 frac_total_costs_yflg <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_fraction_total_costs_yflg, by = c("year", "flag", "length_class", "gear_code")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 34,557
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 35,249
 
 frac_total_costs_out <- frac_total_costs_out %>%
   bind_rows(frac_total_costs_yflg) 
@@ -177,7 +179,7 @@ frac_total_costs_out <- frac_total_costs_out %>%
 frac_total_costs_yl <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_fraction_total_costs_yl, by = c("year", "length_class")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 4,693
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 3,602
 
 frac_total_costs_out <- frac_total_costs_out %>%
   bind_rows(frac_total_costs_yl)
@@ -187,7 +189,7 @@ frac_total_costs_out <- frac_total_costs_out %>%
 frac_total_costs_yf <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>% 
   left_join(eu_fraction_total_costs_yf, by = c("year", "flag")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 2
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 0
 
 frac_total_costs_out <- frac_total_costs_out %>%
   bind_rows(frac_total_costs_yf) 
@@ -197,9 +199,9 @@ frac_total_costs_out <- frac_total_costs_out %>%
 frac_total_costs_y <- fuel_and_labor %>% 
   anti_join(frac_total_costs_out, by = c("ssvid", "year")) %>%
   left_join(eu_fraction_total_costs_y, by = c("year")) %>% 
-  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 499
+  dplyr::filter(!is.na(fraction_fuel_and_labor)) # 278
 
-# We have all 41,176 so we're good
+# We have all 41,174 so we're good
 frac_total_costs_out <- frac_total_costs_out %>%
   bind_rows(frac_total_costs_y)
 ```

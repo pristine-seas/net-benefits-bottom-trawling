@@ -279,38 +279,35 @@ save_plots(protein_value_plot,
            width_in = 6,
            height_in = 4.5)
 
-protein_value_plot
-```
-```{r}
-catches_hc_plot <- protein_value_out %>% 
-  group_by(flag) %>% 
-  summarise_at(vars(catch, catch_hc), ~sum(., na.rm = T)/6/1e6) %>%
-  ungroup() %>%
-  ggplot()+
-  geom_bar(aes(x = flag, y = catch), stat = "identity", fill = "lightblue")+
-  geom_bar(aes(x = flag, y = catch_hc), stat = "identity", fill = "midnightblue")+
-  theme_basic_html()+
-  theme(axis.text.x = element_text(angle = 45))+
-  scale_y_continuous(labels = scales::comma)+
-  labs(x = "Flag state",
-       y = "Avg. catch \n per year (million mt)")
-
-save_plots(catches_hc_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "protein", "catches_hc_by_flag_all_years_avg.png"),
+save_plots(protein_value_plot,
+           file.path(eu_project_dir, "figures", "03-main", "paper", "figS10.png"),
            width_in = 6,
            height_in = 4.5)
 
-catches_hc_plot
+protein_value_plot
 ```
-```{r}
-figS13 <- catches_hc_plot /
-  protein_value_plot + plot_annotation(tag_levels = "A")
-  
-save_plots(figS13,
-           file.path(eu_project_dir, "figures", "03-main", "paper", "figS13.png"),
-           width_in = 5,
-           height_in = 6.5)
 
-figS13
-```
+<!-- ```{r} -->
+<!-- catches_hc_plot <- protein_value_out %>%  -->
+<!--   group_by(flag) %>%  -->
+<!--   summarise_at(vars(catch, catch_hc), ~sum(., na.rm = T)/6/1e6) %>% -->
+<!--   ungroup() %>% -->
+<!--   ggplot()+ -->
+<!--   geom_bar(aes(x = flag, y = catch), stat = "identity", fill = "lightblue")+ -->
+<!--   geom_bar(aes(x = flag, y = catch_hc), stat = "identity", fill = "midnightblue")+ -->
+<!--   theme_basic_html()+ -->
+<!--   theme(axis.text.x = element_text(angle = 45))+ -->
+<!--   scale_y_continuous(labels = scales::comma)+ -->
+<!--   labs(x = "Flag state", -->
+<!--        y = "Avg. catch \n per year (million mt)") -->
+
+<!-- save_plots(catches_hc_plot, -->
+<!--            file.path(eu_project_dir, "figures", "02-data-prep", "protein", "catches_hc_by_flag_all_years_avg.png"), -->
+<!--            width_in = 6, -->
+<!--            height_in = 4.5) -->
+
+<!-- catches_hc_plot -->
+<!-- ``` -->
+
+
 

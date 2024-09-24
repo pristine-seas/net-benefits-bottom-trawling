@@ -27,11 +27,10 @@ eez_index <- read_rds(file.path(eu_project_dir, "data", "02-processed", "eez_ind
 new_vessel_list <- F
 
 # Rerun other sql? 
-rerun_sql <- F
+rerun_sql <- T
 
 # Directories
 file_dir <- file.path(eu_project_dir, "data", "02-processed", "effort")
-fig_dir <- file.path(eu_project_dir, "figures", "02-data-prep", "effort")
 ```
 
 # Get AIS positions

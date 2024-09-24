@@ -28,7 +28,6 @@ sa_ll <- st_bbox(europe_eez_sf)
 sa <- st_bbox(europe_eez_sf_moll)
 
 # Directories 
-fig_dir_effort <- file.path(eu_project_dir, "figures", "02-data-prep", "effort")
 fig_dir_vc <- file.path(eu_project_dir, "figures", "02-data-prep", "vessel-characteristics")
 ```
 
@@ -40,22 +39,22 @@ Now that we have estimated effort from within our study area for all vessels of 
 # Load list of all vessel-years of interest with characteristics - 29,368
 vessel_years_of_interest <- read_rds(file.path(eu_project_dir, "data", "02-processed", "vessel-characteristics", "gfw_vessel_years_of_interest_2016_2021_final.rds"))
 
-# Load total effort by vessel-year - 28,333
+# Load total effort by vessel-year - 28,321
 total_effort_by_vessel_year <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_total_effort_by_ssvid_year.rds"))
 
-# Load eez effort by vessel-year - 51,190
+# Load eez effort by vessel-year - 51,172
 eez_effort_by_vessel_year <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_eez_effort_ssvid_by_year_2016_2021.rds"))
 ```
 
 ```{r}
-# Define the vessel sample we're going to work with - 27,804 vessel-years
+# Define the vessel sample we're going to work with - 27,793 vessel-years
 vessel_years_sample <- vessel_years_of_interest %>%
   right_join(total_effort_by_vessel_year, by = c("ssvid", "year", "flag", "gear_group")) %>%
   rename_with(~str_replace(., "total_", ""), .cols = contains("total")) %>%
   dplyr::filter(fishing_hours_nn > 0 | fishing_hours_trawl > 0) %>%
   dplyr::filter(gear_group != "HD")
 
-# Get effort by eez for those vessels - 50315 entries
+# Get effort by eez for those vessels - 50298 entries
 vessel_years_sample_by_eez <- vessel_years_sample %>%
   dplyr::select(ssvid, year, flag, gear_group, length_m, tonnage_gt, engine_power_kw, aux_engine_power_kw, crew_size, design_speed_knots, main_sfc, main_sfc_low, aux_sfc, gear_width_m, p_depth_m) %>%
   inner_join(eez_effort_by_vessel_year, by = c("ssvid", "year"))
@@ -63,27 +62,27 @@ vessel_years_sample_by_eez <- vessel_years_sample %>%
 
 ```{r}
 # Check we still have the same number of vessels - good
-length(unique(vessel_years_sample$ssvid)) #5,552 vessels
-length(unique(vessel_years_sample_by_eez$ssvid)) #5,552 vessels
+length(unique(vessel_years_sample$ssvid)) #5,550 vessels
+length(unique(vessel_years_sample_by_eez$ssvid)) #5,550 vessels
 ```
 
 ```{r}
 # Check we still have the same total effort - good
-sum(vessel_years_sample$fishing_kwh_trawl, na.rm = T) #16235325605
-sum(vessel_years_sample_by_eez$fishing_kwh_trawl, na.rm = T) #16235325605 
+sum(vessel_years_sample$fishing_kwh_trawl, na.rm = T) #16235290928
+sum(vessel_years_sample_by_eez$fishing_kwh_trawl, na.rm = T) #16235290928 
 ```
 
 From this point on, we're going to move ahead using only the effort estimated from the GFW trawler model. So we'll filter out the vessel-years where we don't have estimates from that model to use to create our final vessel-years to include tables. 
 
 ```{r}
-# Gives 25,848 vessel-years
+# Gives 25,846 vessel-years
 vessel_years_sample_out <- vessel_years_sample %>%
   dplyr::filter(fishing_hours_trawl > 0)
 
-# From 5,141 vessels
+# From 5,140 vessels
 length(unique(vessel_years_sample_out$ssvid))
 
-# Gives 41,176 vessel-year-eez
+# Gives 41,174 vessel-year-eez
 vessel_years_sample_by_eez_out <- vessel_years_sample_by_eez %>%
   dplyr::filter(fishing_hours_trawl > 0)
 ```
@@ -251,7 +250,7 @@ vessel_years_sample_out |>
   pivot_wider(names_from = variable, values_from = value)
 ```
 
-And finally, let's see how total effort differs by gear group. 
+And finally, let's see how total effort differs by flag. 
 
 ```{r}
 vessel_years_sample_out |>
@@ -274,39 +273,6 @@ vessel_years_sample_out |>
                            T ~ round(value/1e6, 1))) |>
   pivot_wider(names_from = variable, values_from = value)
 ```
-<!-- ## By Year -->
-
-<!-- Overall, estimates of effort from the two methods are quite similar. There's not a clear pattern as to one method estimating more effort than the other year to year though.   -->
-
-<!-- ```{r} -->
-<!-- vessel_years_sample %>% -->
-<!--   group_by(year) %>% -->
-<!--   summarize(across(any_of(c(contains("hours"), contains("kwh"))), ~round(sum(., na.rm = T), 0)))  -->
-<!-- ``` -->
-
-<!-- ```{r} -->
-<!-- # Percent differences in terms of fishing hours between the two methods are less than 1% for all years -->
-<!-- vessel_years_sample %>% -->
-<!--   group_by(year) %>% -->
-<!--   summarize(across(any_of(contains("fishing_hours")), ~round(sum(., na.rm = T), 0))) %>% -->
-<!--   mutate(p_diff = ((fishing_hours_nn - fishing_hours_trawl)/((fishing_hours_nn + fishing_hours_trawl)/2))*100) -->
-<!-- ``` -->
-
-<!-- ```{r} -->
-<!-- # Percent differences in terms of fishing kWh between the two methods are less than 2% for all years. Interestingly, now the trawl model always underestimates effort as compared to the NN model.  -->
-<!-- vessel_years_sample %>% -->
-<!--   group_by(year) %>% -->
-<!--   summarize(across(any_of(contains("fishing_kwh")), ~round(sum(., na.rm = T), 0))) %>% -->
-<!--   mutate(p_diff = ((fishing_kwh_nn - fishing_kwh_trawl)/((fishing_kwh_nn + fishing_kwh_trawl)/2))*100) -->
-<!-- ``` -->
-
-<!-- ## By Gear -->
-
-<!-- ```{r} -->
-<!-- vessel_years_sample %>% -->
-<!--   group_by(gear_group) %>% -->
-<!--   summarize(across(any_of(c(contains("hours"), contains("kwh"))), ~round(sum(., na.rm = T), 0)))  -->
-<!-- ``` -->
 
 <!-- ## By EEZ -->
 

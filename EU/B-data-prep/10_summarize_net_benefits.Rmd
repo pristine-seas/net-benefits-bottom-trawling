@@ -234,7 +234,8 @@ all_benefits_year_plot_v2 <- year_plot_dat_v2 %>%
          median = ifelse(median == 0, low, median),
          low = ifelse(low == 0, median, low),
          high = ifelse(high == 0, median, high),
-         label_pos = case_when(variable_clean %in% variable_levels[c(10:11)] ~ high-3,
+         label_pos = case_when(variable_clean %in% variable_levels[c(10)] ~ high-4,
+                               variable_clean %in% variable_levels[c(11)] ~ high-3,
                                variable_clean %in% variable_levels[c(2)] ~ high+2.5,
                                variable_clean %in% variable_levels[c(3:5,9)] ~ high-2.5,
                                variable_clean %in% variable_levels[c(1,6:7)] ~ high+2,
@@ -352,6 +353,12 @@ save_plots(year_benefits_plot_v2, file.path(plot_dir, "utility_combo_plot_avg_al
            height_in = 4.5)
 
 year_benefits_plot_v2
+```
+
+```{r}
+# Save individual plots so we can combine with the projection results later on to make Fig 1. 
+save(year_benefits_plot_v2,
+     file = file.path(plot_dir, "utility_combo_plot_avg_all_years.Rdata"))
 ```
 
 ### Version 3 (Annual average across 2016 - 2019)
@@ -564,15 +571,6 @@ co2_lorenz_plot <- eez_rank_co2 %>%
 
 co2_lorenz_plot
 ```
-
-```{r}
-# Can I make a little connecting plot to link the two together showing where countries match up
-eez_rank_compare_protein_co2 <- eez_rank_co2 %>%
-  dplyr::select(rank_p = rank, iso3_p = iso3) %>%
-  mutate(value = 1)
-  
-```
-
 
 <!-- ## By fleet -->
 
