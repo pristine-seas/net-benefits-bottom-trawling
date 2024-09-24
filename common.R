@@ -52,10 +52,8 @@ bq_project <-  "emlab-gcp"
 options(scipen = 20)
 
 ### Set data directories -------------------------------------------------------
-# Temp project directories until I fix the GD path issue on my computer - Kat
 ps_science_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE"
 
-gabon_project_dir <- file.path(ps_science_dir, "projects", "prj-gabon-trawl")
 eu_project_dir <- file.path(ps_science_dir, "projects", "prj-EU-trawl")
 ps_data_dir <- file.path(ps_science_dir, "datasets")
 
@@ -103,12 +101,6 @@ eez_sf <- st_read(file.path(ps_data_dir, "marine-regions", "eez_v11.gpkg")) %>%
 eez_sf_moll <- eez_sf %>%
   #rmapshaper::ms_simplify(keep_shapes = T) %>%
   sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
-
-# Extract Gabon's EEZ boundaries
-gabon_eez_sf <- eez_sf %>%
-  dplyr::filter(eez_ter1_name == "Gabon")
-
-gabon_eez_layer <- geom_sf(data = gabon_eez_sf, aes(group = mrgid), color = "black", fill = NA, size = 0.1)
 
 # Extract European EEZ boundaries of interest
 europe_eez_sf <- eez_sf %>%
