@@ -32,7 +32,7 @@ library(beepr)
 source(here::here("common.R"))
 
 # Rerun components? 
-requery_effort <- T
+requery_effort <- F
 ```
 
 # Setup
@@ -385,7 +385,7 @@ write_rds(effort_trawl_summary,  file.path(eu_project_dir, "data", "03-output", 
 How much of the total trawling effort (kWh) occured within MPAs? 
 
 ```{r}
-trawling_effort_inside <- sum(effort_trawl_summary$fishing_hours_trawl, na.rm = T)
+trawling_effort_inside <- sum(effort_trawl_summary$fishing_hours_trawl, na.rm = T) 
 
 # Stat for text
 round((trawling_effort_inside/trawling_effort)*100, 2) # 8.75%
@@ -422,6 +422,14 @@ Get CO2 efflux data by EEZ and extract France.
 sed_emissions_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment_emissions_by_eez_aggregate_to_include.rds")) |>
   dplyr::filter(eez_id == unique(eez_index$eez_id)) |>
   mutate(year = as.numeric(year))
+
+# recalculate based of France price?
+
+sed_emissions_eez <- sed_emissions_eez |> 
+  mutate(c_value_usd_low = 55.95*co2_emissions_mt)
+
+sed_emissions_eez |> # summarize means
+  summarize(across(c(co2_emissions_mt, c_value_usd_low), mean)) 
 ```
 
 And combine. 
@@ -438,7 +446,10 @@ french_eez_utility_by_year <- vessels_fishing_in_france |>
 
 ```{r}
 plot_dat <-  french_eez_utility_by_year %>%
-  dplyr::select(year, rev_usd = catch_value, bad_subs_usd = bad_subs, fuel_cost_usd = fuel_cost_high, labor_cost_usd = labor_cost, other_cost_usd = other_cost, total_subs_usd = total_subs, discards_value_usd = discards_value, protein_value_usd = protein_value, employment_value_usd = employment_value, c_value_fuel_usd = c_value_high, c_value_sed_usd = c_value_usd_low) |>
+  dplyr::select(year, rev_usd = catch_value, bad_subs_usd = bad_subs, fuel_cost_usd = fuel_cost_high, 
+                labor_cost_usd = labor_cost, other_cost_usd = other_cost, total_subs_usd = total_subs, discards_value_usd = discards_value,
+                protein_value_usd = protein_value, employment_value_usd = employment_value, c_value_fuel_usd = c_value_high, 
+                c_value_sed_usd = c_value_usd_low) |>
   gather(variable, value, -c(year)) %>%
   mutate(category = case_when(variable %in% c("rev_usd", "bad_subs_usd", "fuel_cost_usd", "labor_cost_usd", "other_cost_usd")  ~ "Private",
                               variable %in% c("total_subs_usd", "discards_value_usd", "protein_value_usd", "employment_value_usd", "c_value_fuel_usd", "c_value_fuel_high_usd", "c_value_sed_usd", "c_value_sed_high_usd") ~ "Public"),
@@ -509,5 +520,14 @@ save_plots(all_benefits_year_plot, file.path(eu_project_dir, "data", "03-output"
            height_in = 4.5)
 
 all_benefits_year_plot
+```
+
+```{r}
+year_plot_dat |> 
+  filter(!variable_clean %in% "CO2 emissions (sediment)") |> 
+  group_by(year) |> 
+  summarize(net = sum(median)) |> 
+  ungroup() |> 
+  summarize(net = mean(net)) 
 ```
 
