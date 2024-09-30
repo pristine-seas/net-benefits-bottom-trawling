@@ -431,8 +431,83 @@ And combine.
 french_eez_utility_by_year <- vessels_fishing_in_france |>
   group_by(year) |>
   summarize_at(vars(c(fishing_hours_trawl, fishing_kwh_trawl, catch_value, fuel_cost_high, co2_emissions_high, c_value_high, labor_cost, total_cost_high, discards_value, total_subs, bad_subs, protein_value)), ~sum(., na.rm = T)) |>
-  left_join(sed_emissions_eez, by = "year")
+  left_join(sed_emissions_eez, by = "year") |>
+  mutate(other_cost = total_cost_high - fuel_cost_high,
+         employment_value = labor_cost)
 ```
 
-**JUAN - CAN YOU CREATE SOME SUMMARIES FROM THIS?**
+```{r}
+plot_dat <-  french_eez_utility_by_year %>%
+  dplyr::select(year, rev_usd = catch_value, bad_subs_usd = bad_subs, fuel_cost_usd = fuel_cost_high, labor_cost_usd = labor_cost, other_cost_usd = other_cost, total_subs_usd = total_subs, discards_value_usd = discards_value, protein_value_usd = protein_value, employment_value_usd = employment_value, c_value_fuel_usd = c_value_high, c_value_sed_usd = c_value_usd_low) |>
+  gather(variable, value, -c(year)) %>%
+  mutate(category = case_when(variable %in% c("rev_usd", "bad_subs_usd", "fuel_cost_usd", "labor_cost_usd", "other_cost_usd")  ~ "Private",
+                              variable %in% c("total_subs_usd", "discards_value_usd", "protein_value_usd", "employment_value_usd", "c_value_fuel_usd", "c_value_fuel_high_usd", "c_value_sed_usd", "c_value_sed_high_usd") ~ "Public"),
+         
+         level = case_when(grepl("low", variable) ~ "low",
+                           grepl("high", variable) ~ "high",
+                           T ~ "median"),
+         
+         variable_clean = case_when(variable == "rev_usd" ~ "Revenues",
+                                    variable == "bad_subs_usd" ~ "Operating subsidies",
+                                    variable == "fuel_cost_usd" ~ "Fuel costs",
+                                    variable == "labor_cost_usd" ~ "Labor costs",
+                                    variable == "other_cost_usd" ~ "Other costs",
+                                    variable == "total_subs_usd" ~ "All subsidies",
+                                    variable == "employment_value_usd" ~ "Employment",
+                                    variable == "discards_value_usd" ~ "Discards",
+                                    variable == "protein_value_usd" ~ "Protein",
+                                    variable %in% c("c_value_sed_usd", "c_value_sed_high_usd") ~ "CO2 emissions (sediment)",
+                                    variable %in% c("c_value_fuel_usd", "c_value_fuel_high_usd") ~ "CO2 emissions (fuel)")) %>%
+  dplyr::select(-variable) %>%
+  pivot_wider(names_from = level, values_from = value, values_fn = mean)
+```
+
+Let's start by plotting this across the entire fishery by year... 
+
+```{r}
+variable_levels <- c("Revenues", "Operating subsidies", "Fuel costs", "Labor costs", "Other costs", "Protein", "Employment", "Discards", "All subsidies", "CO2 emissions (fuel)", "CO2 emissions (sediment)")
+
+category_levels <- c("Private", "Public")
+
+year_plot_dat <- plot_dat %>%
+  group_by(year, category, variable_clean) %>%
+  summarize_at(vars(c("median")), ~sum(., na.rm = T)/1e6) %>%
+  mutate_at(vars(c("median")), ~ifelse(variable_clean %in% variable_levels[c(3:5, 8:11)], .*-1, .))
+```
+
+```{r}
+color_pal <- c("Private" = "#643B9F", "Public" = "#09857A")
+
+all_benefits_year_plot <- year_plot_dat %>%
+  dplyr::filter(year == 2021) %>%
+  mutate(label = case_when(median != 0 ~ as.character(round(median, 1))),
+         label_pos = case_when(variable_clean %in% variable_levels[c(10:11)] ~ median-3,
+                               variable_clean %in% variable_levels[c(2)] ~ median+2.5,
+                               variable_clean %in% variable_levels[c(3:5,9)] ~ median-2.5,
+                               variable_clean %in% variable_levels[c(1,6:7)] ~ median+2,
+                               variable_clean %in% variable_levels[c(8)] ~ median-2),
+         category = factor(category, levels = category_levels, ordered = T),
+         variable_clean = factor(variable_clean, levels = variable_levels,
+                                 labels = str_replace_all(variable_levels, " ", "\n"), ordered = T),
+         full_label = paste0(variable_clean, "\n", label)) %>%
+  ggplot()+
+  geom_bar(aes(x = variable_clean, y = median, fill = category), stat = "identity", position = "dodge", alpha = 0.4)+
+  #geom_errorbar(aes(x = variable_clean, ymin = low, ymax = high, color = category), size = 1, alpha = 1)+
+  geom_text(aes(x = variable_clean, y = label_pos, label = full_label), size = 2)+
+  geom_hline(yintercept = 0, size = 0.75)+
+  theme_basic_html()+
+  scale_y_continuous(limits = c(-500, 500))+
+  labs(x = "By benefit or cost", y = "Value (million US$)", fill = "")+
+  guides(color = "none")+
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank())+
+  scale_fill_manual(values = color_pal) +
+  scale_color_manual(values = color_pal)
+
+save_plots(all_benefits_year_plot, file.path(eu_project_dir, "data", "03-output", "france", "utility_by_component_2021.png"),
+           width_in = 6,
+           height_in = 4.5)
+
+all_benefits_year_plot
+```
 
