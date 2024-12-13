@@ -328,19 +328,19 @@ trawling_intensity_by_eez_plot
 library(patchwork)
 
 # Supplemental Figure 
-fig_sx <- (trawled_area_by_eez_plot + trawled_area_frac_by_eez_plot + trawling_intensity_by_eez_plot +
+fig_s18 <- (trawled_area_by_eez_plot + trawled_area_frac_by_eez_plot + trawling_intensity_by_eez_plot +
              plot_layout(axes = "collect",
                          widths = c(1,1,0.4))) /
   guide_area()+
   plot_layout(guides = "collect", 
               heights = c(1,0.2))
 
-fig_sx <- fig_sx + plot_annotation(tag_levels = "A")
+fig_s18 <- fig_s18 + plot_annotation(tag_levels = "A")
 
-ggsave(file.path(eu_project_dir, "figures", "03-main", "paper", "figS15.png"),
+ggsave(file.path(eu_project_dir, "figures", "03-main", "paper", "figS18.png"),
        width = 7.5, height = 8)
 
-fig_sx
+fig_s18
 ```
 # Classify MPAS
 
