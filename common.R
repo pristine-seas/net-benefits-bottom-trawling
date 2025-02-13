@@ -52,14 +52,15 @@ bq_project <-  "emlab-gcp"
 options(scipen = 20)
 
 ### Set data directories -------------------------------------------------------
-ps_science_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE"
+ps_science_dir <- "/Users/marinedatascience/Library/CloudStorage/GoogleDrive-marine.data.science@ngs.org/My Drive/Pristine Seas/SCIENCE/"
 
 eu_project_dir <- file.path(ps_science_dir, "projects", "prj-EU-trawl")
+
 ps_data_dir <- file.path(ps_science_dir, "datasets")
 
-emLab_data_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/data-staged-for-deletion"
+#emLab_data_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/data-staged-for-deletion"
 
-emLab_projects_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/projects/current-projects"
+#emLab_projects_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/projects/current-projects"
 
 ### Analysis general settings --------------------------------------------------
 year_min <- 2016
