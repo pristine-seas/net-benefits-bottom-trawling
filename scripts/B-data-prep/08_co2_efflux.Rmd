@@ -25,10 +25,10 @@ model_ext <- terra::ext(europe_eez_sf)
 bq_dataset <- "trawling_economics_europe_paper"
 
 # Load model functions
-source(here::here("model-functions", "co2_efflux_functions.R"))
+source(here::here("model-functions", "efflux_functions.R"))
 
 # Rerun analyses? 
-rerun_aggregate <- T # Takes about 10 minutes to run
+rerun_aggregate <- F # Takes about 10 minutes to run
 rerun_fleet <- F # Takes about 3 hours to run
 
 # Fraction of aqueous CO2 released into the atmosphere

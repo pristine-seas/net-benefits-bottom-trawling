@@ -52,7 +52,7 @@ bq_project <-  "emlab-gcp"
 options(scipen = 20)
 
 ### Set data directories -------------------------------------------------------
-ps_science_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-millagek@gmail.com/.shortcut-targets-by-id/16vjFvzPNgx8MuRqNqZj-Uqc08bkAVKqX/Pristine\ Seas/SCIENCE"
+ps_science_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ngs.org/My\ Drive/Pristine\ Seas/SCIENCE"
 
 eu_project_dir <- file.path(ps_science_dir, "projects", "prj-EU-trawl")
 ps_data_dir <- file.path(ps_science_dir, "datasets")
