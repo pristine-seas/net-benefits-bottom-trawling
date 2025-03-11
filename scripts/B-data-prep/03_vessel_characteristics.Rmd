@@ -53,7 +53,6 @@ From this, we're able to filter out midwater trawlers.
 #                   values = gear_subtypes,
 #                   write_disposition = 'WRITE_TRUNCATE')
 ```
-We'll go ahead and match these to our ssvid-eez-year dataset. 
 
 While we're at it, we'll add a few additional characteristics: 
 - Gear width (m)
@@ -77,8 +76,6 @@ We'll therefore assume the upper limit on specific fuel consumption to be 250 fo
 Design speed (knots) can be calculated from engine power using the following equation taken from Sala et al. (2018):  
 
 $S_{design}~=~10.4818~+~(0.0012~*~Engine~Power~)~-~(3.84*10^{-8}~*~Engine~Power^{2}))$  
-
-**FIX NEGATIVE DESIGN SPEEDS**
 
 ```{r}
 if(rerun_sql){
@@ -219,7 +216,7 @@ vessel_characteristics |>
   arrange(desc(length_m))
 ```
 
-After doing some manual checks on these, they do appear to actually be super trawlers.
+After doing some manual checks on these, our largest vessels do appear to actually be super trawlers.
 
 ## Tonnage
 
@@ -287,7 +284,7 @@ vessel_characteristics |>
   arrange(desc(crew_size))
 ```
 
-There are immediately a number of huge outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes. 
+There are a number of crew size outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes.
 
 **HANDLE CREW SIZE OUTLIERS**
 
@@ -300,11 +297,27 @@ crew_size_bad_ssvids <- c(250388000, # 22m boat - 143 persons
 
 ### Design speed
 
+We've noticed some outliers with regards to design speed in previous analyses (i.e., design speed is estimated as being negative or basically zero). For this analysis, we're going to assume that the minimum design speed is 5 knots as most trawlers have design speeds between 7 - 15 knots. This is generally a problem in the data for our larger vessels. 
+
+Looking at AIS data for WILLEM VAN DER ZWAN, one of our largest trawlers (140+ m), it typically travels between 5 - 7 knots so this is realistic. 
+
+```{r}
+# 45 vessels in our sample have an estimated design speed of less than 7 knots. 
+vessel_characteristics |>
+  dplyr::filter(design_speed_knots < 5)
+```
+
+```{r}
+vessel_characteristics <- vessel_characteristics |>
+  dplyr::mutate(design_speed_knots = ifelse(design_speed_knots < 5, 5, design_speed_knots))
+```
+
+
 ```{r}
 mean(vessel_characteristics$design_speed_knots)
 ```
 
-The average design speed across our vessels of interest is 10.67 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems reasonable, but perhaps a little low.  
+The average design speed across our vessels of interest then ends up being 10.72 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems reasonable, but perhaps a little low.  
 
 # Estimate auxiliary engine power
 
@@ -617,7 +630,6 @@ save_plots(plot_name = aux_plots_combined,
 
 aux_plots_combined
 ```
-
 
 ```{r}
 # Extract final model for predicting
