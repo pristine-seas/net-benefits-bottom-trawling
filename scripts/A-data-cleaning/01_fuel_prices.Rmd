@@ -11,10 +11,10 @@ library(lubridate)
 # Load helper script
 source(here::here("common.R"))
 
-# Read in fuel data from high seas paper
+# Read in fuel data from 2018 high seas paper (marine diesel oil)
 fuel_juan <- read_csv(file.path(eu_project_dir, "data", "01-raw", "fuel-price", "mdo_daily_fuel_prices.csv"))
 
-# Read in Gavin's fuel data
+# Read in Bunker Index data (marine gas oil)
 fuel_mgo_global <- read_csv(file.path(eu_project_dir, "data", "01-raw", "fuel-price", "fuel-prices-bix", "bix_world_mgo_0_1_index.csv"))
 fuel_mgo_emea <- read_csv(file.path(eu_project_dir, "data", "01-raw", "fuel-price", "fuel-prices-bix", "bix_emea_mgo_0_1_index.csv"))
 ```
@@ -82,14 +82,14 @@ price_plot <- ggplot() +
        color = "Fuel type") + 
   theme_basic_html()
 
-save_plots(price_plot, file.path(eu_project_dir, "figures", "02-data-prep", "costs", "fuel_prices_daily_2013_2022.png"), width_in = 6, height_in = 4)
+save_plots(price_plot, file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fuel_prices_daily_2013_2022.png"), width_in = 6, height_in = 4)
 
 price_plot
 ```
 
 # Calculate annual average fuel price
 
-We only have a small overlapping portion of time (1 year) between the data used by Sala et al. (2018) and that downloaded, but it's clear that the MDO and MGO prices for the EMEA region track very well for that time. Therefore, we're going to use the MGO prices for the EMEA region in our analysis since it will provide a single continous dataset between 2016 and 2021. 
+We only have a small overlapping portion of time (1 year) between the data used by Sala et al. (2018) and that downloaded, but it's clear that the MDO and MGO prices for the EMEA region track very well for that time. Therefore, we're going to use the MGO prices for the EMEA region in our analysis since it will provide a single continuous dataset between 2016 and 2021. 
 
 ```{r save-mgo-data, message=F, warning=F}
 # Save average MGO price per year 2016-2019
@@ -100,11 +100,11 @@ mgo_fuel_price <- fuel_mgo_emea_comp %>%
   summarize(price_usd_mt = round(mean(price_usd_mt), 2))
 
 # Save to project folder
-write_csv(mgo_fuel_price, file.path(eu_project_dir, "data", "02-processed", "costs", "mgo_fuel_prices_2016_2021.csv"))
+write_csv(mgo_fuel_price, file.path(eu_project_dir, "data", results_version, "02-processed", "mgo_fuel_prices_2016_2021.csv"))
 
 # Write table to Bigquery for fuel cost calculation
 bq_table(project = bq_project, 
-         dataset = "trawling_economics_europe", 
-         table = "mgo_fuel_prices") %>% 
+         dataset = "prj_europe_trawling", 
+         table = "mgo_fuel_prices_2016_2021") %>% 
   bq_table_upload(fields = mgo_fuel_price, values = mgo_fuel_price, write_disposition='WRITE_TRUNCATE')
 ```

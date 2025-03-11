@@ -159,7 +159,7 @@ So now, we want to query that table to only get the information corresponding to
 if(rerun_sql){
   
 sql_ais_positions <- "CREATE OR REPLACE TABLE
-prj_europe_trawling.gfw_binned_trawling_effort_2016_2024 AS
+prj_europe_trawling.gfw_relevant_binned_trawling_effort_2016_2024 AS
 
 WITH 
 
@@ -172,7 +172,7 @@ WITH
     FROM
       `pristine-seas.GFW.binned_effort_by_ssvid_2016_2024`
     WHERE year BETWEEN 2016 AND 2024
-    AND gear_type = 'trawlers'
+    AND gear_type IN ('trawlers', 'dredge_fishing')
     AND CAST(eez As int64) IN (
       SELECT
         eez_id
@@ -203,7 +203,7 @@ Let's now get total effort by ssvid-year-eez that we'll need for the majority of
 if(rerun_sql){
   
 sql_ssvid_eez_year <- "CREATE OR REPLACE TABLE
-prj_europe_trawling.gfw_ssvid_eez_year_trawling_effort_2016_2024 AS
+prj_europe_trawling.gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024 AS
 
 WITH 
 
@@ -226,7 +226,7 @@ WITH
       SUM(fishing_hours) AS fishing_hours,
       SUM(total_trawling_distance_km) AS total_trawling_distance_km
     FROM
-      `prj_europe_trawling.gfw_binned_trawling_effort_2016_2024`
+      `prj_europe_trawling.gfw_relevant_binned_trawling_effort_2016_2024`
     GROUP BY
       eez,
       year,
@@ -241,23 +241,24 @@ WITH
   
   SELECT * FROM effort_by_vessel_year"
 
+# 90,066 rows
 effort_ssvid_eez_year <- bq_project_query(bq_project,
                                           sql_ssvid_eez_year,
                                           use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
     bq_table_download(n_max = Inf)
 
 # Save
-write_rds(effort_ssvid_eez_year, file.path(eu_project_dir, "data", results_version, "02-processed",  "gfw_ssvid_eez_year_trawling_effort_2016_2024.rds"))
+write_rds(effort_ssvid_eez_year, file.path(eu_project_dir, "data", results_version, "02-processed",  "gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024.rds"))
 
 }else{
   
-effort_ssvid_eez_year <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "gfw_ssvid_eez_year_trawling_effort_2016_2024.rds"))
+effort_ssvid_eez_year <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024.rds"))
 
 }
 ```
 
 ```{r}
-# Filter for years of interest 
+# Filter for years of interest - 61,337 rows
 effort_ssvid_eez_year <- effort_ssvid_eez_year |>
   dplyr::filter(year >= year_min & year <= year_max)
 ```
@@ -265,14 +266,14 @@ effort_ssvid_eez_year <- effort_ssvid_eez_year |>
 Total vessels: 
 
 ```{r}
-# 6,359 vessels
+# 6,789 vessels
 n_distinct(effort_ssvid_eez_year$ssvid)
 ```
 
 Total vessel-years:
 
 ```{r}
-# 30,859 vessel-years
+# 32,615 vessel-years
 effort_ssvid_eez_year |>
   distinct(ssvid, year) |>
   count()
