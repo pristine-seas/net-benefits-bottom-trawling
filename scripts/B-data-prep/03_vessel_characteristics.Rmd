@@ -1,0 +1,300 @@
+---
+title: "3. Get best vessel characteristics from GFW"
+date: March 10, 2025
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Load script specific packages
+
+# Source helper script
+source(here::here("common.R"))
+
+# Reruen SQL
+rerun_sql <- T
+```
+
+# Gear type, width, specific fuel consumption, and penetration depth
+
+Since GFW classifies vessel-types broadly ("trawlers"), we're going to refine gear types using the additional information contained on vessel registries. GFW has done some of this already. They generally classify trawlers based on three main gear types: 
+- Bottom trawlers using otter trawls (OT_MIX)
+- Midwater/pelagic trawlers using otter trawls (OT_MIX_DMF_PEL)
+- Bottom trawlers using beam trawls (TBB_DMF)
+
+From this, we're able to filter out midwater trawlers. 
+
+```{r}
+gear_subtypes <- read_csv(file.path(eu_project_dir, "data", "01-raw", "GFW", "trawler_model_gear_widths.csv"))
+
+bq_table(project = bq_project, 
+         dataset = "prj_europe_trawling", 
+         table = "trawler_model_gear_widths") %>% 
+  bq_table_upload(fields = gear_subtypes, 
+                  values = gear_subtypes,
+                  write_disposition = 'WRITE_TRUNCATE')
+```
+We'll go ahead and match these to our ssvid-eez-year dataset. 
+
+While we're at it, we'll add a few additional characteristics: 
+- Gear width (m)
+- Specific fuel consumption (g/kWh)
+- Design speed
+
+We use the vessel-size-footprint relationships reported by [Eiggard et al](https://academic.oup.com/icesjms/article/73/suppl_1/i27/2573989#supplementary-data) to estimate gear width. The relationships are as follows:  
+
+ - $W_{BT}~=~0.6601~*~KW^{0.5078}$ 
+ - $W_{OT}~=~10.6608~*~KW^{0.2921}$ 
+ - $W_{TD}~=~0.3142~*~LOA^{1.2454}$   
+ 
+Where LOA = length overall in meters and KW is the engine power.
+
+Specific fuel consumption (g/kWh) used in Sala et al. (2018) varied by country. For EU member states they used SFC = 270 and for Norway they used SFC = 250. For auxiliary engines they used the SFC estimated by the EEA (217 g/kWh). For the main engine, they used an upper bound of the country specific estimate (when available) and the size specific estimate for remaining countries. The lower bound was just size-specific. The size specific estimates used were: 0-12 SFC = 240; 12-24 SFC = 220, >24 SFC = 180.
+
+Looking at the technical guidance for MDO engines at medium-speed the range is 203 (cruising) - 223 (maneuvering) the aux engine is still 217. This matches the estimates used in the 2018 paper. A 2015 FAO technical document used the same size-specific SFC estimates (FAO, 2015).  
+
+We'll therefore assume the upper limit on specific fuel consumption to be 250 for trawlers flagged to Norway and 270 for trawlers flagged to all other states. The lower limit will be based on the size-specific estimates. We assume the specific fuel consumption of auxiliary engines to be 217 for all vessels. 
+
+Design speed (knots) can be calculated from engine power using the following equation taken from Sala et al. (2018):  
+
+$S_{design}~=~10.4818~+~(0.0012~*~Engine~Power~)~-~(3.84*10^{-8}~*~Engine~Power^{2}))$  
+
+
+```{r}
+if(rerun_sql){
+  
+sql_gear_types <- "CREATE OR REPLACE TABLE
+prj_europe_trawling.vessel_sample_2016_2021_initial AS
+
+WITH 
+
+  # Since the initial query we ran didn't include tonnage or crew size, let's add those back in here
+  missing_char AS (
+    SELECT
+      year,
+      ssvid,
+      best.best_tonnage_gt AS tonnage_gt,
+      best.best_crew_size AS crew_size
+  FROM
+    `world-fishing-827.pipe_ais_v3_published.vi_ssvid_byyear_v20250101`
+  ),
+
+  # Get gear subtype information
+  gear_types AS (
+    SELECT
+      CAST(ssvid as string) as ssvid,
+      gear_subtype AS gear_code
+    FROM
+      `pristine-seas.prj_europe_trawling.trawler_model_gear_widths`
+  ),
+
+  #########################
+  # Add gear type info
+  vessel_characteristics AS (
+    SELECT 
+      *,
+      # Define gear types
+      CASE
+      WHEN gear_code = 'OT_MIX' THEN 'OT' 
+      WHEN gear_code = 'TBB_DMF' THEN 'BT'
+      WHEN gear_code = 'OT_MIX_DMF_PEL' THEN 'MT'
+      ELSE 'OT'
+      END AS gear_subtype
+    FROM
+      (SELECT
+        *
+      FROM
+        `prj_europe_trawling.gfw_ssvid_eez_year_trawling_effort_2016_2024`
+      JOIN missing_char
+      USING(ssvid, year)
+      )
+    JOIN gear_types  
+    USING(ssvid)
+    WHERE year BETWEEN 2016 AND 2021
+    
+  ),
+
+  # Calculate gear widths, specific fuel consumption, and gear penetration depths
+  fill_characteristics AS (
+    SELECT
+      *,
+      (10.4818 + (0.0012*engine_power_kw) - (3.84710*(10e-8)*POWER(engine_power_kw,2))) AS design_speed_knots,
+      CASE
+        WHEN flag = 'NOR' THEN 250
+        ELSE 270
+      END AS main_sfc_high,
+      CASE
+        WHEN length_m < 12 THEN 240
+        WHEN length_m >= 12 AND length_m <= 24 THEN 220
+        ELSE 180
+      END AS main_sfc_low,
+      CASE
+        WHEN gear_subtype = 'OT' THEN 10.6608 * POWER(engine_power_kw, 0.2921)
+        WHEN gear_subtype = 'BT' THEN 0.6601 * POWER(engine_power_kw, 0.5078)
+        WHEN gear_subtype = 'TD' THEN 0.3142 * POWER(length_m, 1.2454)
+      END AS gear_width_m,
+      CASE
+        WHEN gear_subtype = 'OT' THEN 2.44/100
+        WHEN gear_subtype = 'BT' THEN 2.72/100
+        WHEN gear_subtype = 'TD' THEN 5.47/100
+      END AS p_depth_m
+    FROM
+      vessel_characteristics
+    WHERE gear_subtype != 'MT'
+  )
+  
+  SELECT * FROM fill_characteristics"
+
+vessel_sample <- bq_project_query(bq_project,
+                                    sql_gear_types, 
+                                    use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+# Save - 44,188 ssvid-eez-years
+write_rds(vessel_sample, file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial.rds"))
+
+}else{
+  
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial.rds"))
+
+}
+```
+
+```{r}
+# 4,364 vessels 
+n_distinct(vessel_sample$ssvid)
+```
+
+# GFW characteristics
+
+Before moving on, let's look at the vessel characteristics we got from Global Fishing Watch to make sure we don't have any crazy outliers that will skew estimation of other characteristics. 
+
+```{r}
+vessel_characteristics <- vessel_sample |>
+  distinct(ssvid, flag, gear_subtype, length_m, tonnage_gt, engine_power_kw, crew_size, design_speed_knots, main_sfc_high, main_sfc_low, gear_width_m, p_depth_m) |>
+  group_by(ssvid) |>
+  mutate(n = n()) 
+```
+
+```{r}
+# Check for missing key characteristics
+vessel_characteristics |>
+  dplyr::filter(is.na(flag) | is.na(gear_subtype) | is.na(length_m) | is.na(tonnage_gt) | is.na(engine_power_kw))
+```
+
+## Length
+
+Let's start by looking at percentiles of our length data... looks like 80% of vessels are less than 29.5 m in length and 90% of vessels are less than 42.2 m in length. Our maximum length is 144.8 m which is large, but not completely unrealistic. 
+
+```{r}
+quantile(vessel_characteristics$length_m, probs = seq(0, 1, 0.1))
+```
+
+```{r}
+# There are 17 vessels with lengths of 100m or more. 
+vessel_characteristics |>
+  dplyr::filter(length_m > 100) |>
+  arrange(desc(length_m))
+```
+
+After doing some manual checks on these, they do appear to actually be super trawlers.
+
+## Tonnage
+
+Let's do the same with tonnage... looks like 80% of vessels are less than 468 gt and 90% of vessels are less than 1337 gt. Our maximum tonnage is 14,055 gt which seems quite large though. 
+
+```{r}
+quantile(vessel_characteristics$tonnage_gt, probs = seq(0, 1, 0.1))
+```
+
+Let's look more closely at the the vessels with large tonnages. All look realistic. 
+
+```{r}
+# There are 14 vessels with tonnages of 6000 gt or more. These are the same large boats.  
+vessel_characteristics |>
+  dplyr::filter(tonnage_gt > 6000)
+```
+
+## Main engine power
+
+And finally, engine power... looks like 80% of vessels have a main engine power of less than 653 kW and 90% of vessels are less than 1425 gt, but our maximum main engine power is 13,248 kW. 
+
+```{r}
+quantile(vessel_characteristics$engine_power_kw, probs = seq(0, 1, 0.1))
+```
+
+## Crew size
+
+Next, crew size. We do have some missing values for crew size... Only 3, all flagged to Ireland.
+
+```{r}
+# No missing engine power
+vessel_characteristics |>
+  dplyr::filter(is.na(crew_size))
+```
+
+Since it's a small number of missing values and all for the same country, we're going to fill using other crew size estimates from Ireland. The median values are slightly more conservative, so we'll use those to estimate based on vessel length.  
+
+```{r}
+vessel_characteristics |>
+  dplyr::filter(flag == "IRL") |>
+  mutate(crew_per_m = crew_size/length_m, 
+         crew_per_gt = crew_size/tonnage_gt) |>
+  ungroup() |>
+  summarize(med_crew_per_m = median(crew_per_m, na.rm = T),
+            mean_crew_per_m = mean(crew_per_m, na.rm = T),
+            med_crew_per_gt = median(crew_per_gt, na.rm = T),
+            mean_crew_per_gt = mean(crew_per_gt, na.rm = T))
+```
+```{r}
+vessel_characteristics <- vessel_characteristics |>
+  dplyr::mutate(crew_size = ifelse(is.na(crew_size), length_m*0.3198364, crew_size))
+```
+
+Now let's look at this. 90% of vessels have crews of 21 persons or less. This seems much more realistic. Our maximum estimated crew size is 143 persons though. That's quite large. 
+
+```{r}
+quantile(vessel_characteristics$crew_size, probs = seq(0, 1, 0.1))
+```
+
+
+```{r}
+# There are 165 vessels with crew sizes of more than 40 persons
+vessel_characteristics |>
+  dplyr::filter(crew_size > 40) |>
+  arrange(desc(crew_size))
+```
+
+There are immediately a number of huge outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes. 
+
+**NOTE - COME BACK TO CREW SIZE AND FIX THESE**
+
+```{r}
+crew_size_bad_ssvids <- c(250388000, # 22m boat - 143 persons
+                          232012309, # 9m boat - 115 persons
+                          235040037 # 14m boat - 97 persons
+                          )
+```
+
+## Design speed
+
+```{r}
+mean(vessel_characteristics$design_speed_knots)
+```
+
+
+The average design speed across our vessels of interest is 10.67 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems reasonable, but perhaps a little low.  
+
+# Auxiliary engine power
+
+As a final step, we need to estimate auxiliary engine power and add this to our vessel sample.  
+

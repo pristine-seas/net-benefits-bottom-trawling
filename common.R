@@ -45,10 +45,10 @@ other_territories_iso3 <- c("Guernsey" = "GGY", "Jersey" = "JEY", "Svalbard and 
 ### BQ authentication ----------------------------------------------------------
 # User 
 #bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
-bq_auth_id <- bq_auth(email = "kmillage@ucsb.edu")
+bq_auth_id <- bq_auth(email = "kmillage@ngs.org")
 
 # Bigquery project for billing
-bq_project <-  "emlab-gcp"
+bq_project <-  "pristine-seas"
 
 # Solution to bigrquery error (August 5, 2020) - see https://github.com/r-dbi/bigrquery/issues/395 for details
 options(scipen = 20)
@@ -60,29 +60,18 @@ eu_project_dir <- file.path(ps_science_dir, "projects", "prj-EU-trawl")
 
 ps_data_dir <- file.path(ps_science_dir, "datasets")
 
-#emLab_data_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/data-staged-for-deletion"
-
-#emLab_projects_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/projects/current-projects"
-
 ### Analysis general settings --------------------------------------------------
 year_min <- 2016
 year_max <- 2021
 
 ### Maps -----------------------------------------------------------------------
-# Get country outlines from Natural Earth for plotting
+# Projections
+#prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
+proj_ea <- "EPSG:8857"
+
+# Get country outlines from Natural Earth for plotting and create map layer
 world <- ne_countries(scale = "medium", returnclass = "sf")
-
-# Basic map layer for plotting
 map_layer <- geom_sf(data = world, aes(group = admin), color = "black", fill = "grey60", size = 0.1)
-
-# Mollewide projection
-prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
-
-# Get natural earth data for countries
-world_moll <- world %>%
-  sf::st_transform(crs = st_crs(prj_moll))
-
-map_layer_moll <- geom_sf(data = world_moll, aes(group = admin), color = "black", fill = "grey60", size = 0.1)
 
 # Get EEZ data (Marine Regions v11)
 eez_sf <- st_read(file.path(ps_data_dir, "marine-regions", "eez_v11.gpkg")) %>%
@@ -101,19 +90,11 @@ eez_sf <- st_read(file.path(ps_data_dir, "marine-regions", "eez_v11.gpkg")) %>%
                 eez_sov3_name = sovereign3,
                 eez_area_km = area_km2)
 
-eez_sf_moll <- eez_sf %>%
-  #rmapshaper::ms_simplify(keep_shapes = T) %>%
-  sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
-
 # Extract European EEZ boundaries of interest
 europe_eez_sf <- eez_sf %>%
   dplyr::filter(eez_ter1_iso3 %in% c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3))
 
-europe_eez_sf_moll <- europe_eez_sf %>%
-  rmapshaper::ms_simplify(keep_shapes = T) %>%
-  sf::st_transform(crs = st_crs(prj_moll)) # convert to Mollewide
-
-europe_eez_layer_moll <- geom_sf(data = europe_eez_sf_moll, aes(group = mrgid), color = "black", fill = "cornflowerblue", size = 0.1)
+europe_eez_layer <- geom_sf(data = europe_eez_sf, aes(group = mrgid), color = "black", fill = "cornflowerblue", size = 0.1)
 
 # Basic mapping theme
 theme_basic_map <- function(base_size = 12, base_family = "") {
