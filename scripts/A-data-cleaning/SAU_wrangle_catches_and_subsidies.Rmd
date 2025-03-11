@@ -201,6 +201,7 @@ top_species_plot
 
 }
 ```
+
 ```{r}
 if(reprocess_catch){
   
@@ -231,6 +232,7 @@ Let's take another look at the catches of species we've associated with relevant
 Our grouping seems to think that Poland, Norway, Sweden, Latvia, and France, Germany, Finland, and Iceland are catching herring with gears that we've considered to be bottom trawl gears.
 
 ```{r}
+if(reprocess_catch){
 catch_dat_adjust %>%
   dplyr::filter(common_name == "Atlantic herring") %>%
   group_by(flag_iso3, is_bottom_trawl) %>%
@@ -241,6 +243,7 @@ catch_dat_adjust %>%
   ungroup() %>%
   pivot_wider(names_from = is_bottom_trawl, values_from = tonnes) %>%
   arrange(desc(`TRUE`))
+}
 ```
 
 It's a similar breakdown of flag states for sprat... Poland, Latvia, Norway, the Netherlands, Sweden, Greece and SVN. 
@@ -249,6 +252,7 @@ MSC fisheries:
 - Norway sandeel and North Sea sprat: includes Blue whiting, European sprat, Lesser sand-eel, and Norway pout and some units use bottom trawls.
 
 ```{r}
+if(reprocess_catch){
 catch_dat_adjust %>%
   dplyr::filter(common_name == "European sprat") %>%
   group_by(flag_iso3, is_bottom_trawl) %>%
@@ -259,6 +263,7 @@ catch_dat_adjust %>%
   ungroup() %>%
   pivot_wider(names_from = is_bottom_trawl, values_from = tonnes) %>%
   arrange(desc(`TRUE`))
+}
 ```
 For mackerel, Norway is also there, but then we start to see a different breakdown of actors. 
 
@@ -266,6 +271,7 @@ MSC fisheries:
 - Iceland mackerel (no longer in program): did include one unit that supposedly used bottom trawls. 
 
 ```{r}
+if(reprocess_catch){
 catch_dat_adjust %>%
   dplyr::filter(common_name == "Atlantic mackerel") %>%
   group_by(flag_iso3, is_bottom_trawl) %>%
@@ -276,6 +282,7 @@ catch_dat_adjust %>%
   ungroup() %>%
   pivot_wider(names_from = is_bottom_trawl, values_from = tonnes) %>%
   arrange(desc(`TRUE`))
+}
 ```
 
 It appears from looking at MSC's fishery database, most fisheries certified (or previously certified) for herring, sprat, and mackerel are largely using midwater trawls. But it does suggest that some could be caught by bottom trawlers as well. 
@@ -452,7 +459,8 @@ discards <- catch_dat %>%
 # Get 2019
 discards %>%
   dplyr::filter(year == 2019) %>%
-  summarize_at(vars(contains("trawl")), ~sum(., na.rm = T)/1e6)
+  summarize_at(vars(contains("trawl")), ~sum(., na.rm = T)/1e6) %>%
+  mutate(avg_discard_price = trawl_discards_value/trawl_discards)
 ```
 
 Let's also make a version by flag state-EEZ area pairings 

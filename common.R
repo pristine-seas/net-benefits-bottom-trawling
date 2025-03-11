@@ -16,6 +16,8 @@ library(patchwork)
 
 ### Misc. ----------------------------------------------------------------------
 
+results_version <- "2025-03-marine-policy"
+
 # And inflation information to adjust to 2021 USD
 ref_cpi <- 271.0
 
@@ -52,11 +54,7 @@ bq_project <-  "emlab-gcp"
 options(scipen = 20)
 
 ### Set data directories -------------------------------------------------------
-<<<<<<< HEAD
 ps_science_dir <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ngs.org/My\ Drive/Pristine\ Seas/SCIENCE"
-=======
-ps_science_dir <- "/Users/marinedatascience/Library/CloudStorage/GoogleDrive-marine.data.science@ngs.org/My Drive/Pristine Seas/SCIENCE/"
->>>>>>> e048653df5b56fc67dc3d8fc43f94d831f7dd8e5
 
 eu_project_dir <- file.path(ps_science_dir, "projects", "prj-EU-trawl")
 

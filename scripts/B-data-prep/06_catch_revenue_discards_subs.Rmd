@@ -42,6 +42,19 @@ subsidies_by_flag <- read_rds(file.path(eu_project_dir, "data", "02-processed", 
 vessel_years_by_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "effort", "gfw_vessel_years_to_include_by_eez_2016_2021.rds"))
 ```
 
+# Cyprus 
+
+Let's pull out some things we need for Juan's Cyprus analysis. 
+
+```{r}
+subsidies_by_flag |>
+  dplyr::filter(country_iso3 == "CYP")
+```
+```{r}
+catch_by_year_flag |>
+  dplyr::filter(flag_iso3 == "CYP")
+```
+
 # Effort totals
 
 In order to allocate catches and discards, we need to get the total fishing kWh by flag for each year and EEZ area. We're going to use fishing kWh estimated from the trawl model to do these allocations. We'll also get totals by year and flag state across all EEZs. 
@@ -88,7 +101,7 @@ catch_effort_by_year_flag_eez_no_match <- catch_effort_by_year_flag_eez %>%
 ```
 
 ```{r}
-# For those year-flag-eez pairings where we have matches, we can go ahead and calculate catch and discard rates
+# For those year-flag-eez pairings where we have matches, we can go ahead and calculate catch and discard rates (387)
 rates_out <- catch_effort_by_year_flag_eez_match %>%
   mutate_at(vars(catch, catch_value, discards, discards_value), list(per_kwh = ~./tot_eez_fishing_kwh)) %>%
   mutate_if(is.numeric, ~ifelse(is.na(.), 0, .)) %>%
@@ -103,6 +116,7 @@ avg_rates_by_flag_eez <- rates_out %>%
   ungroup() %>%
   dplyr::select(-year)
 
+# 571
 rates_fill_by_flag_eez <- catch_effort_by_year_flag_eez_no_match %>%
   dplyr::select(year, flag, eez_id) %>%
   left_join(avg_rates_by_flag_eez, by = c("flag", "eez_id"))
@@ -137,7 +151,7 @@ catch_effort_by_year_flag_no_match <- catch_effort_by_year_flag %>%
 ```
 
 ```{r}
-# For those year-flag pairings where we have matches, we can go ahead and calculate catch and discard rates
+# For those year-flag pairings where we have matches, we can go ahead and calculate catch and discard rates - 89
 rates_by_year_flag <- catch_effort_by_year_flag_match %>%
   mutate_at(vars(catch, catch_value, discards, discards_value), list(per_kwh = ~./tot_fishing_kwh)) %>%
   mutate_if(is.numeric, ~ifelse(is.na(.), 0, .)) %>%
@@ -152,7 +166,7 @@ rates_fill_by_year_flag <- rates_fill_by_flag_eez %>%
 
 ```{r}
 # To handle those that didn't match, we'll calculate average rates by flag across all years and use those to fill in the remainders
-avg_rates_by_flag <- rates_by_year_flag %>%
+avg_rates_by_flag <- rates_by_year_flag %>% # 23
   group_by(flag) %>%
   summarize_all(~mean(., na.rm = T)) %>%
   ungroup() %>%
@@ -250,6 +264,14 @@ write_rds(vessel_catch_subs_keep,
           file.path(eu_project_dir, "data","02-processed","catch-revenue",
                     "catches_discards_subs_to_include_by_eez.rds"))
 ```
+
+```{r}
+vessel_catch_subs_keep |>
+  dplyr::filter(flag == "CYP") |>
+  group_by(year, flag) |>
+  summarize_at(vars(catch, catch_value, discards, discards_value, total_subs, bad_subs), ~sum(., na.rm = T))
+```
+
 
 # Summarize
 

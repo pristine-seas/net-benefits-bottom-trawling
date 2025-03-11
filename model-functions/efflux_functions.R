@@ -100,8 +100,11 @@ runFleetCalcs <- function(fleet_name,
                           connection, 
                           params, 
                           crop_ext, 
+                          eez_raster,
                           bq_table, 
-                          atmospheric_fraction = 0.55, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725,
+                          atmospheric_fraction = 0.55, 
+                          save_dir,
+                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725,
                           type = "ais", group_var = "flag", effort_var = "fishing_hours_trawl"){
   
   fleet_effort_df <- getFleetEffort(fleet_name = fleet_name, df = df, connection = connection, bq_table = bq_table, type = type, 
@@ -123,16 +126,40 @@ runFleetCalcs <- function(fleet_name,
   
   add(fleet_results) <- fleet_svr
   
+  browser()
+  
+  # # Add EEZ info
+  # add(fleet_results) <- eez_raster
+  
   # Save as a raster
   terra::writeRaster(fleet_results,
-                     file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment-efflux", paste0(type, "_", fleet_name,"_results.tif")),
+                     file.path(save_dir, paste0("sediment_emissions_", fleet_name,".tif")),
                      overwrite = T)
+
+  # Convert to df
+  sed_emissions_by_eez_df <- sed_emissions_by_eez_rast %>%
+    terra::as.data.frame(xy = T) %>%
+    rename(lon = x,  lat = y) %>%
+    dplyr::filter(!is.na(carbon))
   
   # And convert to a dataframe
   print("Converting to data frame")
   fleet_results_df <- fleet_results %>%
     terra::as.data.frame(xy = T) %>%
-    rename(lon = x,  lat = y)
+    rename(lon = x,  lat = y) %>%
+    dplyr::filter(!is.na(carbon))
+  
+  # # Aggregate by year and EEZ and export
+  # sed_emissions_by_eez_df_out <- sed_emissions_by_eez_df %>%
+  #   group_by(layer) %>%
+  #   summarize_at(vars(c(contains("mmol"))), ~sum(., na.rm = T)) %>%
+  #   rename(eez_id = layer) %>%
+  #   dplyr::filter(!is.na(eez_id)) %>%
+  #   gather("year", "co2_emissions_mmol", -c(eez_id)) %>%
+  #   mutate(year = str_replace(year, "mmol_co2_", "")) %>%
+  #   mutate(co2_emissions_mt = round(co2_emissions_mmol/(22722*1000), 4)) %>%
+  #   mutate(c_value_usd_low = co2_emissions_mt * 51,
+  #          c_value_usd_high = co2_emissions_mt * 190)
   
   # And create cleaner version
   fleet_results_df_out <- fleet_results_df %>%
@@ -152,8 +179,8 @@ runFleetCalcs <- function(fleet_name,
   if(fleet_name == "ALL"){
     
     write_csv(fleet_results_df_out,
-              file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment-efflux", paste0(type, "_", fleet_name,"_results.csv")))
-    
+              file.path(save_dir, paste0("sediment_emissions_", fleet_name,".csv")))
+
   }
   
   # And finally, summaries by year
