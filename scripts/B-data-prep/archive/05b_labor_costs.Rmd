@@ -1,6 +1,6 @@
 ---
-title: "Estimate labor costs"
-author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+title: "5. Estimate labor costs"
+date: "March 10, 2025"
 output: 
   html_document:
     code_folding: show

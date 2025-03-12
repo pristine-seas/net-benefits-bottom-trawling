@@ -44,13 +44,12 @@ For the catch subcategory, we have the following potentially relevant tables:
 
 For the fishing vessels subcategory, we have the following potentially relevant tables: 
 - Icelandic fishing vessels by region and vessel type 1999-2022
-- Decked vessels and trawlers 1999-2022 (gives breakdown by age and GT)
+- *Decked vessels and trawlers 1999-2022 (gives breakdown by age and GT)*
 
 We downloaded all of the above files just in case they're useful for comparisons later on, but I'm going to start by only cleaning up those in bold. 
+# Operating Accounts
 
-### Revenues/Costs
-
-Let's start by doing some wrangling on the revenue/cost data ("operating accounts"). 
+This dataset has total revenues and costs by category by year. It also splits vessels into multiple categories (< 10gt, 10-200gt, 200gt+, fresh trawlers, freezer trawlers). 
 
 ```{r}
 # Load 
@@ -86,21 +85,57 @@ op_account_dat_clean <- op_account_dat %>%
   gather(group, value, -c(1:3)) %>%
   mutate(value = as.numeric(ifelse(value == ".", NA, value))) %>%
   mutate(group = str_replace_all(group, "grt", "gt")) %>%
-  mutate(year = as.numeric(year))
+  mutate(year = as.numeric(year)) |>
+  dplyr::filter(year > 2016 & year <= 2021)
 
-write_csv(op_account_dat_clean, file.path(eu_project_dir, "data", "02-processed", "costs", "isl_ref_all_1997_2022.csv"))
+# Need to convert currencies - let's convert to Euros 
+isk_to_eur <- tibble(year = c(2016, 2017, 2018, 2019, 2020, 2021),
+                     ex_rate = c(0.0075, 0.0083, 0.0079, 0.0073, 0.0065, 0.0067))
+
+op_account_dat_out <- op_account_dat_clean |>
+  left_join(isk_to_eur, by = "year") |>
+  mutate(value_eur = (value*1e6)*ex_rate) |>
+  dplyr::select(-value, -ex_rate)
 ```
 
-<!-- ## Economy Database -->
+# Trawler Fleet
 
-<!-- Within the economy database, there is a "employment and labour productivity" category that contains the following subcategories: labour productivity, employment. From the later, we downloaded the following tables: -->
-<!-- - Number of employed persons, jobs and hours worked by economic activity 1991-2022 (last updated on July 9, 2023): only the number of employed persons for the following economic activity: A: 03 Fishing and aquaculture -->
+Since the revenue/cost data doesn't have anything by which we can get average labor costs per gt, lets also load in the dataset that has the total tonnage of the trawler fleet by year. These two things together should allow us to estimate labor cost rates for the icelandic fleet. 
 
-<!-- ```{r} -->
-<!-- persons <- read_xlsx(file.path(iceland_file_dir, "SI_operating_accounts_of_fishing_1997_2021.xlsx"), sheet = 1, skip = 2) %>% -->
-<!--   rename(year = 1, value = 2) -->
-<!-- ``` -->
+```{r}
+isl_trawlers <- read_xlsx(file.path(iceland_file_dir, "SI_vessels_trawlers_1999_2024.xlsx"), sheet = 1, skip = 2) %>%
+  rename(year = 1, value = 2) |>
+  dplyr::select(-year) |>
+  rename(size_class = value) |>
+  gather(year, value, -size_class) |>
+  dplyr::filter(!is.na(size_class)) |>
+  mutate(year = ifelse(grepl("\\...", year), NA, year),
+         value = ifelse(grepl("\\..", value), 0, value)) |>
+  fill(year, .direction = "down") |>
+  mutate(year = as.numeric(year))
+
+isl_trawlers$type = rep(c(rep("Vessels", 7), rep("GT", 7)), times = length(unique(isl_trawlers$year)))
+```
 
 
+# Combine and save
 
+```{r}
+join <- isl_trawlers %>% 
+  dplyr::filter(size_class == "Total") |>
+  pivot_wider(names_from = type, values_from = value) |>
+  dplyr::select(-size_class)
+
+trawler_costs <- op_account_dat_out |>
+  dplyr::filter(group %in% c("fresh_fish_trawlers", "freezer_trawlers")) |>
+  dplyr::filter(variable_num %in% c(2, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 2.10, 2.11, 2.12, 2.13, 2.14)) |>
+  group_by(year, variable_num, variable) |>
+  mutate(value_eur = sum(value_eur, na.rm = T)) |>
+  left_join(join, by = "year")
+```
+
+
+```{r}
+write_csv(trawler_costs, file.path(eu_project_dir, "data", results_version, "02-processed", "isl_ref_trawlers_2016_2021.csv"))
+```
 

@@ -19,25 +19,6 @@ library(patchwork)
 
 results_version <- "2025-03-marine-policy"
 
-# And inflation information to adjust to 2021 USD
-ref_cpi <- 271.0
-ref_cpi_eur <- 107.78333
-
-# inflation rates 2010-2021
-rates <- data.frame(year = c(2010:2021),
-                    cpi = c(218.1, 224.9, 229.6, 233.0, 236.7, 237.0, 240.0, 245.1, 251.1, 255.7, 258.8, 271.0)) %>%
-  mutate(infl_rate = ref_cpi/cpi)
-
-# Historical exchange rates
-rates_eur <- read_csv(file.path(eu_project_dir, "data", "01-raw", "europe_cpi_monthly.csv")) |>
-  mutate(date = as_date(observation_date), 
-         year = year(date),
-         cpi = CP0000EZ19M086NEST) |>
-  group_by(year) |>
-  summarize(cpi = mean(cpi)) |>
-  dplyr::filter(year > 2010 & year < 2022) |>
-  mutate(infl_rate = ref_cpi_eur/cpi)
-
 # EU States: Austria, Belgium, Bulgaria, Croatia, Cyprus, Czech Republic, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden  
 eu_states_iso2 <- c("Austria" = "AU", "Belgium" = "BE", "Bulgaria" = "BG", "Croatia" = "HR", "Cyprus" = "CY", "Czech Republic" = "CZ", "Denmark" = "DK", "Estonia" = "EE", "Finland" = "FI", "France" = "FR", "Germany" = "DE", "Greece" = "EL", "Hungary" = "HU", "Ireland" = "IE", "Italy" = "IT", "Latvia" = "LV", "Lithuania" = "LT", "Luxembourg" = "LU", "Malta" = "MT", "Netherlands" = "NL", "Poland" = "PL", "Portugal" = "PT", "Romania" = "RO", "Slovakia" = "SK", "Slovenia" = "SI", "Spain" = "ES", "Sweden" = "SE")
 
@@ -76,6 +57,27 @@ ps_data_dir <- file.path(ps_science_dir, "datasets")
 year_min <- 2016
 year_max <- 2021
 
+### Currency conversions -------------------------------------------------------
+
+# And inflation information to adjust to 2021 USD
+ref_cpi <- 271.0
+ref_cpi_eur <- 107.78333
+
+# inflation rates 2010-2021
+rates <- data.frame(year = c(2010:2021),
+                    cpi = c(218.1, 224.9, 229.6, 233.0, 236.7, 237.0, 240.0, 245.1, 251.1, 255.7, 258.8, 271.0)) %>%
+  mutate(infl_rate = ref_cpi/cpi)
+
+# Historical exchange rates
+rates_eur <- read_csv(file.path(eu_project_dir, "data", "01-raw", "europe_cpi_monthly.csv")) |>
+  mutate(date = as_date(observation_date), 
+         year = year(date),
+         cpi = CP0000EZ19M086NEST) |>
+  group_by(year) |>
+  summarize(cpi = mean(cpi)) |>
+  dplyr::filter(year > 2010 & year < 2022) |>
+  mutate(infl_rate = ref_cpi_eur/cpi)
+
 ### Maps -----------------------------------------------------------------------
 # Projections
 #prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
@@ -107,6 +109,8 @@ europe_eez_sf <- eez_sf %>%
   dplyr::filter(eez_ter1_iso3 %in% c(eu_states_iso3, other_states_iso3, eu_territories_iso3, other_territories_iso3))
 
 europe_eez_layer <- geom_sf(data = europe_eez_sf, aes(group = mrgid), color = "black", fill = "cornflowerblue", size = 0.1)
+
+net_benefits_pal <- c("Private" = "#643B9F", "Public" = "#09857A")
 
 # Basic mapping theme
 theme_basic_map <- function(base_size = 12, base_family = "") {

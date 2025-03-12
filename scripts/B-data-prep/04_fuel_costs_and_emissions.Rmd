@@ -1,6 +1,6 @@
 ---
 title: "4. Estimate fuel costs and emissions"
-author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+date: "March 10, 2025"
 output: 
   html_document:
     code_folding: show
