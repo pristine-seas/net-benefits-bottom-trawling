@@ -20,19 +20,38 @@ editor_options:
 # Source helper script
 source(here::here("common.R"))
 
-# Read in EU and Norway labor cost data
+# Read in EU, Norway, and Iceland labor cost data
 eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_by_segment_2016_2021.csv"))
 nor_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs","nor_ref_trawls_2016_2019.csv"))
 isl_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "02-processed", "isl_ref_trawlers_2016_2021.csv"))
 
-# 
-eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
-vessel_sample <- read_rds()
+# Vessel sample: 44,204 rows
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds"))
 ```
 
-# Estimate labor costs
+# Estimate labor cost rates
 
-We first need to calculate estimates of average labor cost per vessel, per day, per employee, per unit effort, etc. Total labor costs include crew wages and the value of unpaid labor are totals across all vessels. 
+In order to estimate labor costs across our vessels, we first need to calculate estimates of average labor costs per vessel, per day, per employee, per unit effort, etc. Where it has been differentiated in the data, we're including crew wages and the value of unpaid labor. 
+
+```{r}
+# Inflation rates relative to 2021
+eur_rates <- data.frame(year = 2016:2021,
+                       cpi = c(100.23, 101.78, 103.56, 104.80, 105.06, 109.14)) %>%
+  mutate(infl_rate = cpi[year == 2021]/cpi)
+```
+
+## Iceland
+
+We've already converted values from million ISK to nominal Euros. We then need to inflate these to 2021 Euros. 
+
+For this dataset, we can calculate two rates: labor costs per vessel and labor costs per gt. 
+
+```{r}
+isl_labor <- isl_dat |>
+  left_join(eur_rates, by = "year") |>
+  
+```
+
 
 ## EU fleet 
 
@@ -41,11 +60,7 @@ All economic values are in nominal Euros and are first inflated to 2021 Euros an
 Inflation rates are based on the CPI using the formula $CPI_{2021}~/~CPI_{2015}$ and all CPI values are annual averages from [EuroStat](https://ec.europa.eu/eurostat/databrowser/view/PRC_HICP_AIND__custom_1465465/default/table?lang=en). The 2021 CPI value is not available from that source, so we used the monthly value from [YCharts](https://ycharts.com/indicators/europe_consumer_price_index) for July 2021. 
 
 ```{r}
-# Inflation rates relative to 2021
-eu_rates <- data.frame(year = 2016:2021,
-                       cpi = c(100.23, 101.78, 103.56, 104.80, 105.06, 109.14)) %>%
-  mutate(infl_rate = cpi[year == 2021]/cpi)
-# 2021 conversion: 1 EUR = 1.183 USD
+
 
 # Tidy EU data, inflate to 2021 EUR, then convert to 2021 USD
 eu_labor_cost_usd <- eu_dat %>% 
