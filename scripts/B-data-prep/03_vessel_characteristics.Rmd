@@ -29,7 +29,7 @@ library(vip)
 source(here::here("common.R"))
 
 # Reruen SQL
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Add characteristics
@@ -336,7 +336,7 @@ As a final step, we need to estimate auxiliary engine power and add this to our 
 
 ## Get registry data 
 
-```{r, eval=F}
+```{r}
 if(rerun_sql){
   
 # Query auxiliary engine estimates 
@@ -693,6 +693,8 @@ If we include the estimates obtained from the vessel registries, we find an aver
 vessel_characteristics_out <- vessel_characteristics |>
   dplyr::select(-n) |>
   left_join(fill_aux %>% dplyr::select(ssvid, aux_engine_power_kw), by = "ssvid")
+
+write_rds(vessel_characteristics_out, file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_characteristics_by_ssvid.rds"))
 ```
 
 # Outputs
