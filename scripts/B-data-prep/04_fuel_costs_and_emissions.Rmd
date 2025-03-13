@@ -42,7 +42,7 @@ To estimate fuel consumption, costs, total fishing days and active days, we need
 *Note - This query takes ~10 minutes to run and is not cheap. Only re-run in the case of a new vessel list.*
 
 ```{r}
-if(new_vessel_list){
+if(new_vessel_list & rerun_sql){
   
 position_sql <- 'CREATE OR REPLACE TABLE
 prj_europe_trawling.gfw_all_positions_for_vessels_in_sample_2016_2021 AS
@@ -130,6 +130,88 @@ bq_project_query(bq_project,
 }
 ```
 
+# Get effort totals by vessel across all EEZs
+
+For the calculation of fuel costs, we want to make sure that costs associated with transiting to/from fishing areas are represented. We therefore need to know the fraction of each vessels total fishing effort in a given year that occurred in each EEZ area. We will then allocate total fuel costs in a given year proportionally across EEZ areas based on the fraction of fishing effort that occured in each place. 
+
+This will also be relevant for the allocation of labor costs in the next step. 
+
+```{r}
+if(rerun_sql){
+  
+eez_totals_sql <- "CREATE OR REPLACE TABLE 
+prj_europe_trawling.frac_effort_by_eez_for_vessels_in_sample_2016_2021 AS
+
+WITH 
+  #########################
+  # Calculate fishing effort spent in each EEZ
+  
+  fishing_by_eez AS (
+  
+    SELECT
+      year,
+      ssvid,
+      eez,
+      SUM(hours) as eez_hours,
+      SUM(fishing_hours) as eez_fishing_hours
+    FROM 
+      `pristine-seas.prj_europe_trawling.gfw_all_positions_for_vessels_in_sample_2016_2021`
+    GROUP BY 
+      ssvid,
+      year,
+      eez
+  
+  ),
+
+  fishing_totals AS (
+  
+    SELECT
+      year,
+      ssvid,
+      SUM(hours) as hours,
+      SUM(fishing_hours) as fishing_hours
+    FROM 
+      `pristine-seas.prj_europe_trawling.gfw_all_positions_for_vessels_in_sample_2016_2021`
+    GROUP BY 
+      ssvid,
+      year
+  
+  ),
+  
+  #########################
+  # Join together and estimate EEZ-level values
+  
+  output AS (
+    SELECT
+      *,
+      CASE
+        WHEN fishing_hours = 0 THEN 0
+        ELSE(eez_fishing_hours / fishing_hours) 
+      END AS eez_frac_fishing
+    FROM
+      fishing_by_eez
+    JOIN fishing_totals
+    USING(ssvid, year)
+  )
+  
+  #########################
+  
+  SELECT * FROM output"
+
+  # 50,314 rows
+  frac_fishing_by_eez <- bq_project_query(bq_project, 
+                                     eez_totals_sql) %>% 
+    bq_table_download(n_max = Inf)
+
+  # Save
+  write_rds(frac_fishing_by_eez, file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds"))
+
+}else{
+  
+  frac_fishing_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds"))
+  
+}
+```
 # Calculate fuel consumption and fuel cost
 
 Fuel consumption (C) is estimated the same way as Sala et al. 2018 following the European Environmental Agency's (EEA) methodology for estimating emissions fromm the shipping industry. The general formula to estimate fuel consumption (C) for each vessel (i) at AIS position (j) is:  
@@ -228,9 +310,6 @@ WITH
       COUNT(DISTINCT date) AS days,
       COUNT(DISTINCT IF(fishing_hours > 0, date, NULL)) AS fishing_days,
       
-      SUM(hours) as hours,
-      SUM(fishing_hours) as fishing_hours,
-      
       SUM(main_fuel_consumption_low_mt + aux_fuel_consumption_mt) AS total_fuel_consumption_low_mt,
       SUM(main_fuel_consumption_low_mt + aux_fuel_consumption_mt)/SUM(hours) AS total_fuel_consumption_per_hour_low,
       SUM(main_fuel_cost_low_eur + aux_fuel_cost_eur) AS total_fuel_cost_low_eur,
@@ -245,40 +324,11 @@ WITH
       year
   ),
   
-  #########################
-  # Calculate fishing effort spent in each EEZ
-  
-  fishing_by_eez AS (
-  
-    SELECT
-      year,
-      ssvid,
-      eez,
-      
-      SUM(hours) as eez_hours,
-      SUM(fishing_hours) as eez_fishing_hours
-      
-    FROM 
-      fuel_consumption
-    GROUP BY 
-      ssvid,
-      year,
-      eez
-  
-  ),
-  
-  #########################
-  # Join together and estimate EEZ-level values
-  
   output AS (
     SELECT
-      *,
-      CASE
-        WHEN fishing_hours = 0 THEN 0
-        ELSE(eez_fishing_hours / fishing_hours) 
-      END AS eez_frac_fishing
+      *
     FROM
-      fishing_by_eez
+      `pristine-seas.prj_europe_trawling.frac_effort_by_eez_for_vessels_in_sample_2016_2021`
     JOIN fuel_consumption_total
     USING (ssvid, year)
   )

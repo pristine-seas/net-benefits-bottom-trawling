@@ -86,7 +86,7 @@ op_account_dat_clean <- op_account_dat %>%
   mutate(value = as.numeric(ifelse(value == ".", NA, value))) %>%
   mutate(group = str_replace_all(group, "grt", "gt")) %>%
   mutate(year = as.numeric(year)) |>
-  dplyr::filter(year > 2016 & year <= 2021)
+  dplyr::filter(year >= 2016 & year <= 2021)
 
 # Need to convert currencies - let's convert to Euros 
 isk_to_eur <- tibble(year = c(2016, 2017, 2018, 2019, 2020, 2021),
@@ -127,10 +127,11 @@ join <- isl_trawlers %>%
   dplyr::select(-size_class)
 
 trawler_costs <- op_account_dat_out |>
-  dplyr::filter(group %in% c("fresh_fish_trawlers", "freezer_trawlers")) |>
+  dplyr::filter(group %in% c("fresh_fish_trawlers", "freezer_trawlers", "pelagic_freezer_trawlers")) |>
   dplyr::filter(variable_num %in% c(2, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 2.10, 2.11, 2.12, 2.13, 2.14)) |>
   group_by(year, variable_num, variable) |>
-  mutate(value_eur = sum(value_eur, na.rm = T)) |>
+  summarize(value_eur = sum(value_eur, na.rm = T)) |>
+  ungroup() |>
   left_join(join, by = "year")
 ```
 
