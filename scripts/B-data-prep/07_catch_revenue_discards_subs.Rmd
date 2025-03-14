@@ -198,7 +198,6 @@ catches_out <- subsidy_match |>
   dplyr::select(ssvid, year, eez, flag, gear_group, catch, catch_value, discards, discards_value, total_subs, bad_subs, frac_hc)
 ```
 
-
 # Compare
 
 Before we output this, let's do some quick gut-check comparisons. 
@@ -243,14 +242,23 @@ est_vs_sau
 
 # Output
 
+Before we output, we need to convert currency. All of these values were originally in USD. We had previously converted them to 2021 USD. 
+
+```{r}
+catches_out_adj <- catches_out |>
+  mutate_at(vars(catch_value, discards_value, total_subs, bad_subs), list(eur = ~.*usd_to_eur_2021))|>
+  rename_at(vars(catch, discards), ~paste0(., "_mt"))
+```
+
+
 ```{r}
 # Save to project drive
-write_rds(catches_out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+write_rds(catches_out_adj, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
 ```
 
 ```{r}
 # Save to project drive
-catches_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+catches_out_adj <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
 ```
 
 # Summarize
@@ -258,11 +266,11 @@ catches_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-p
 ### By flag
 
 ```{r}
-catch_plot <- vessel_catch_subs_keep %>% 
+catch_plot <- catches_out_adj %>% 
   group_by(flag, gear_group) %>%
-  summarize(catch = sum(catch, na.rm = T)/6) %>% 
+  summarize(catch_mt = sum(catch_mt, na.rm = T)/n_distinct(year)) %>% 
   ggplot() + 
-  geom_col(aes(x=flag, y=catch/1e6, fill = gear_group)) + 
+  geom_col(aes(x=flag, y=catch_mt/1e6, fill = gear_group)) + 
   scale_x_discrete(guide = guide_axis(angle = 45)) + 
   labs(x = 'Flag state',
        fill = "Gear group",
@@ -270,28 +278,27 @@ catch_plot <- vessel_catch_subs_keep %>%
   theme_basic_html() 
 
 save_plots(catch_plot,
-           file.path(fig_dir, paste0("catches_by_flag_gear_all_years_avg.png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "catches_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
 catch_plot
 ```
 
-
 ```{r}
-rev_plot <- vessel_catch_subs_keep %>% 
+rev_plot <- catches_out_adj %>% 
   group_by(flag, gear_group) %>%
-  summarize(rev_usd = sum(catch_value, na.rm = T)/6) %>% 
+  summarize(rev_eur = sum(catch_value_eur, na.rm = T)/n_distinct(year)) %>% 
   ggplot() + 
-  geom_col(aes(x=flag, y=rev_usd/1e6, fill = gear_group)) + 
+  geom_col(aes(x=flag, y=rev_eur/1e6, fill = gear_group)) + 
   scale_x_discrete(guide = guide_axis(angle = 45)) + 
   labs(x = 'Flag state',
        fill = "Gear group",
-       y = 'Avg. value of bottom trawl landings \nper year (million US$)') + 
+       y = 'Avg. value of bottom trawl landings \nper year (million EUR)') + 
   theme_basic_html() 
 
 save_plots(rev_plot,
-           file.path(fig_dir, paste0("revenues_by_flag_gear_all_years_avg.png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "revenues_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -299,9 +306,9 @@ rev_plot
 ```
 
 ```{r}
-discard_plot <- vessel_catch_subs_keep %>% 
+discard_plot <- catches_out_adj %>% 
   group_by(flag, gear_group) %>%
-  summarize(discards = sum(discards, na.rm = T)/6) %>% 
+  summarize(discards = sum(discards_mt, na.rm = T)/n_distinct(year)) %>% 
   ggplot() + 
   geom_col(aes(x=flag, y=discards/1e6, fill = gear_group)) + 
   scale_x_discrete(guide = guide_axis(angle = 45)) + 
@@ -311,7 +318,7 @@ discard_plot <- vessel_catch_subs_keep %>%
   theme_basic_html() 
 
 save_plots(discard_plot,
-           file.path(fig_dir, paste0("discards_by_flag_gear_all_years_avg.png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "discards_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -319,40 +326,39 @@ discard_plot
 ```
 
 ```{r}
-discard_value_plot <- vessel_catch_subs_keep %>% 
+discard_value_plot <- catches_out_adj %>% 
   group_by(flag, gear_group) %>%
-  summarize(discards_value = sum(discards_value, na.rm = T)/6) %>% 
+  summarize(discards_value = sum(discards_value_eur, na.rm = T)/6) %>% 
   ggplot() + 
   geom_col(aes(x=flag, y=discards_value/1e6, fill = gear_group)) + 
   scale_x_discrete(guide = guide_axis(angle = 45)) + 
   labs(x = 'Flag state',
        fill = "Gear group",
-       y = 'Avg. value of bottom trawl discards \nper year (million US$)') + 
+       y = 'Avg. value of bottom trawl discards \nper year (million EUR)') + 
   theme_basic_html() 
 
 save_plots(discard_value_plot,
-           file.path(fig_dir, paste0("discards_value_by_flag_gear_all_years_avg.png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "discard_value_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
 discard_value_plot
 ```
-
 ```{r}
-subs_plot <- vessel_catch_subs_keep %>% 
+subs_plot <- catches_out_adj %>% 
   group_by(flag) %>%
-  summarize(bad_subs = sum(bad_subs, na.rm = T)/6,
-            total_subs = sum(total_subs, na.rm = T)/6) %>% 
+  summarize(bad_subs = sum(bad_subs_eur, na.rm = T)/n_distinct(year),
+            total_subs = sum(total_subs_eur, na.rm = T)/n_distinct(year)) %>% 
   ggplot() + 
   geom_col(aes(x=flag, y=total_subs/1e6), fill = "grey") + 
   geom_col(aes(x=flag, y=bad_subs/1e6), fill = "grey4") + 
   scale_x_discrete(guide = guide_axis(angle = 45)) + 
   labs(x = 'Flag state',
-       y = 'Avg. bottom trawl subsidies \nper year (million US$)') + 
+       y = 'Avg. bottom trawl subsidies \nper year (million EUR)') + 
   theme_basic_html() 
 
 save_plots(subs_plot,
-           file.path(fig_dir, paste0("subsidies_by_flag_gear_all_years_avg.png")),
+           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "subsidies_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -367,7 +373,7 @@ fig_s5 <- (catch_plot + rev_plot) /
   plot_layout(guides = "collect", heights = c(1,1,0.3,1), axis_titles = "collect_x") + plot_annotation(tag_levels = "A")
 
 save_plots(fig_s5,
-           file.path(eu_project_dir, "figures", "03-main", "paper", "figS5.png"),
+           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "catches_discards_subsidies_combined_plot.png"),
            width_in = 7.5,
            height_in = 8.5)
 
@@ -378,18 +384,18 @@ fig_s5
 
 ```{r}
 # Avg. per year
-vessel_catch_subs_keep %>% 
+catches_out_adj %>% 
   group_by(flag) %>%
-  summarize_at(vars(c("catch", "catch_value", "total_subs", "bad_subs", "discards", "discards_value")), ~sum(., na.rm = T)/6) %>%
+  summarize_at(vars(c("catch_mt", "catch_value_eur", "total_subs_eur", "bad_subs_eur", "discards_mt", "discards_value_eur")), ~sum(., na.rm = T)/6) %>%
   ungroup() %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```
 
 ```{r}
 # By year
-vessel_catch_subs_keep %>% 
+catches_out_adj %>% 
   group_by(year) %>%
-  summarize_at(vars(c("catch", "catch_value", "total_subs", "bad_subs", "discards", "discards_value")), ~sum(., na.rm = T)) %>%
+  summarize_at(vars(c("catch_mt", "catch_value_eur", "total_subs_eur", "bad_subs_eur", "discards_mt", "discards_value_eur")), ~sum(., na.rm = T)) %>%
   ungroup() %>%
   dplyr::mutate_if(is.numeric, round, 2)
 ```

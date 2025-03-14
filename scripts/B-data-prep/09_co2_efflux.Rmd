@@ -1,0 +1,503 @@
+---
+title: "CO2 fluxes from sediment disturbance"
+output: html_document
+---
+
+```{r setup, include = FALSE}
+# Script-specific packages
+library(raster)
+library(terra)
+library(DBI)
+library(tidyterra)
+#remotes::install_github("edgararuiz/connections") 
+library(connections)
+library(fasterize)
+
+# Load helper script
+source(here::here("common.R"))
+
+# Path to the CO2 paper repository
+co2_paper_path <- "/Users/kat/Library/CloudStorage/GoogleDrive-kmillage@ucsb.edu/Shared\ drives/emlab/projects/current-projects/trawling-co2"
+
+# Create cropping extent for this analysis
+model_ext <- terra::ext(europe_eez_sf)
+
+# And BQ parameters
+bq_dataset <- "prj_europe_trawling"
+
+# Load model functions
+source(here::here("model-functions", "efflux_functions.R"))
+
+# Rerun analyses? 
+rerun_aggregate <- T # Takes about 20 minutes to run
+rerun_fleet <- T # Takes about 3 hours to run
+
+# Fraction of aqueous CO2 released into the atmosphere
+atmospheric_fraction <- 0.55
+
+# Save directory
+results_dir <- file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions")
+```
+
+Let's start by getting our vessel years of interest. 
+
+```{r}
+if(rerun_aggregate | rerun_fleet){
+# Get vessel years by opening a connection to Bigquery so we don't have to work with the files locally
+bq_connection <- connections::connection_open(bigquery(),
+                                              project = bq_project,
+                                              dataset = bq_dataset,
+                                              billing = bq_project,
+                                              use_legacy_sql = FALSE,
+                                              allowLargeResults = TRUE)
+
+vessel_years_of_interest <- bq_connection %>%
+  tbl("vessel_sample_2016_2021_final") %>%
+  distinct(ssvid, year, flag, eez, p_depth_m, gear_width_m)
+}
+```
+
+# Load model parameters
+
+Let's first load in our model parameters from Atwood et al. (2024). 
+
+```{r}
+if(rerun_aggregate | rerun_fleet){
+# Load and name model parameters
+model_params <- terra::rast(c(file.path(co2_paper_path, "data-staged-for-deletion", "02_processed_data",  "carbon_raster.tif"),
+                       file.path(co2_paper_path, "data-staged-for-deletion", "02_processed_data",  "depletion_factor_updated.tif"),
+                       file.path(co2_paper_path, "data-staged-for-deletion", "02_processed_data",  "p_labile.tif"),
+                       file.path(co2_paper_path, "data-staged-for-deletion", "02_processed_data",  "k_decay.tif"),
+                       file.path(co2_paper_path, "data-staged-for-deletion", "02_processed_data",  "ocean_depth.tif"),
+                       file.path(co2_paper_path, "data-staged-for-deletion", "02_processed_data",  "cell_areas_km2.tif"),
+                       file.path(co2_paper_path, "data-staged-for-deletion", "02_processed_data",  "cell_volume_km3.tif")))
+
+names(model_params) <- c("carbon", "depletion_factor","p_labile", "k_decay","depth","cell_km2", "cell_km3")
+
+# Carbon ranges from 691 to 100372 (mt)
+model_params$carbon
+
+# Depletion factor ranges from 0.272 to 1
+model_params$depletion_factor
+
+# first-order degradation rates
+plot(model_params$k_decay)
+}
+```
+
+Let's also create a lower-bound set of model parameters. The main one we're going to adjust is the first-order degredation rate. 
+
+```{r}
+# Create lower bound parameters
+if(rerun_aggregate | rerun_fleet){
+  model_params_low <- model_params
+  model_params_low$k_decay <- model_params_low$k_decay*0.1
+}
+```
+
+# EEZ Areas
+
+Since we're interested in results by EEZ area, we need to load these and convert to a raster so we'll be able to overlay them. 
+
+```{r}
+# Load EEZ index file
+eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+
+# Extract areas of interest
+eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
+  dplyr::filter(eez_id %in% eez_index$eez_id)
+```
+
+# Run analysis (aggregate)
+
+We're first going to estimate CO2 sediment efflux in aggregate across all vessels for each year. 
+
+```{r}
+if(rerun_aggregate){
+# Get aggregate fleet effort that we're going to use here
+fleet_effort_aggregate <- bq_connection |>
+  tbl("gfw_relevant_binned_trawling_effort_2016_2024") |>
+  inner_join(distinct(vessel_years_of_interest, ssvid, year, p_depth_m, gear_width_m), by = c("ssvid", "year")) %>%
+  mutate(area_km2 = total_trawling_distance_km * (gear_width_m/1e3),
+         vol_km3 = area_km2 * (p_depth_m/1e3)) |>
+  group_by(year, lon_bin, lat_bin) |>
+  summarise(area_km2 = sum(area_km2, na.rm = T),
+            vol_km3 = sum(vol_km3, na.rm = T)) %>%
+    ungroup() %>%
+    dplyr::select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
+    collect() %>%
+    mutate(group = "ALL")
+}
+```
+
+## Estimate efflux
+
+We're going to estimate efflux for a reference case scenario (higher k values) and an alternative scenario (lower k values). 
+
+```{r}
+if(rerun_aggregate){
+  
+  ### Get the CO2 efflux results ---
+  results_ref <- runFleetCalcs(fleet_name = "ALL", 
+                               fleet_effort_df = fleet_effort_aggregate, 
+                               params = model_params, 
+                               crop_ext = model_ext, 
+                               eez_areas = eez_areas_of_interest, 
+                               atmospheric_fraction = atmospheric_fraction, 
+                               save_dir = results_dir,
+                               version = "REF") %>%
+    arrange(year)
+
+  # Apply carbon values
+  results_ref_out <- results_ref %>%
+    mutate(c_value_sediment_low = co2_emissions_mt * 51 * 0.85, # Converting to Euros
+           c_value_sediment_high = co2_emissions_mt * 190 * 0.85) |>
+    mutate(version = "REF")
+  
+  # Save
+  write_rds(results_ref_out, file.path(eu_project_dir, "data", results_version, "02-processed", "sediment_emissions_REF_summary_by_year_and_eez.rds"))
+  
+  #### Repeat with lower bound parameters ---
+  results_alt <- runFleetCalcs(fleet_name = "ALL", 
+                               fleet_effort_df = fleet_effort_aggregate, 
+                               params = model_params_low, 
+                               crop_ext = model_ext, 
+                               eez_areas = eez_areas_of_interest,  
+                               atmospheric_fraction = atmospheric_fraction, 
+                               save_dir = results_dir,
+                               version = "ALT") %>%
+    arrange(year)
+
+  # Apply carbon values
+  results_alt_out <- results_alt %>%
+    mutate(c_value_sediment_low = co2_emissions_mt * 51 * 0.85, # Converting to Euros
+           c_value_sediment_high = co2_emissions_mt * 190 * 0.85) |>
+    mutate(version = "ALT")
+  
+  # Save
+  write_rds(results_alt_out, file.path(eu_project_dir, "data", results_version, "02-processed", "sediment_emissions_ALT_summary_by_year_and_eez.rds"))
+  
+  ### Combine ---
+  results_out <- results_ref_out |>
+    bind_rows(results_alt_out)
+
+  # Save
+  write_rds(results_out, file.path(eu_project_dir, "data", results_version, "02-processed", "sediment_emissions_ALL_summary_by_year_and_eez.rds"))
+  
+
+}else{
+  # Load
+  results_ref_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment_emissions_REF_summary_by_year_and_eez.rds"))
+  
+  results_alt_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment_emissions_ALT_summary_by_year_and_eez.rds"))
+  
+  results_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment_emissions_ALL_summary_by_year_and_eez.rds"))
+}
+```
+
+```{r}
+results_out |>
+  dplyr::filter(version == "REF") |>
+  group_by(year) %>% 
+  summarize_at(vars(area_km2, co2_emissions_mt, contains("c_value")), ~sum(., na.rm = T)/1e6)
+```
+
+```{r}
+results_out |>
+  dplyr::filter(version == "ALT") |>
+  group_by(year) %>% 
+  summarize_at(vars(area_km2, co2_emissions_mt, contains("c_value")), ~sum(., na.rm = T)/1e6)
+```
+
+### Visualize
+
+Let's create some spatial visualizations related to the estimated CO2 efflux by pixel before moving on the fleet-level analysis. 
+
+```{r}
+study_area <- eez_sf_moll %>%
+  dplyr::filter(mrgid %in% eez_index$eez_id)
+
+sa <- st_bbox(study_area)
+```
+
+First, let's just plot carbon (mt/m2) by pixel. 
+
+```{r}
+carbon_mt_per_m2_rast <- sed_emissions_rast$carbon/(sed_emissions_rast$cell_km2*1e6)
+
+# Make a map of carbon stores by pixel
+carbon_mt_per_m2_by_pixel_plot <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = carbon_mt_per_m2_rast, na.rm = T)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_viridis_c(na.value = NA,
+                       limits = c(0, 0.05), oob=scales::squish,
+                       labels = c("0", "0.01", "0.02", "0.03", "0.04", "≥0.05"))+
+  theme_basic_map()+
+  labs(fill = "Organic carbon in first m \nof sediment (mt/m2)")
+
+save_maps(carbon_mt_per_m2_by_pixel_plot, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "carbon_mt_per_m2_map.png"))
+```
+
+Let's also make a second carbon map where it's mol of carbon per m2. 
+
+```{r}
+# create raster to plot
+carbon_mol_per_m2_rast <- carbon_mt_per_m2_rast*22722
+
+# Make a map of carbon stores by pixel
+carbon_per_m2_by_pixel_plot <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = carbon_mol_per_m2_rast, na.rm = T)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_viridis_c(na.value = NA, limits = c(0, 1000), oob=scales::squish,
+                       labels = c("0", "250", "500", "750", "≥1000"))+
+  theme_basic_map()+
+  labs(fill = "Organic carbon in first m \nof sediment (mol/m2)")
+
+save_maps(carbon_per_m2_by_pixel_plot, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "carbon_mol_per_m2_map.png"))
+```
+
+Then, we'll plot the depletion factor for each pixel. 
+
+```{r}
+# Make a map of carbon stores by pixel
+depletion_by_pixel_plot <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = sed_emissions_rast, na.rm = T, aes(fill = depletion_factor))+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_distiller(palette = "Oranges", direction = -1, na.value = NA, limits = c(0,1))+
+  theme_basic_map()+
+  labs(fill = "Depletion factor")
+
+save_maps(depletion_by_pixel_plot, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "depletion_factor_map.png"))
+```
+
+And the proportion of carbon in each pixel that is labile. This is based on sediment type: fine sediments: 0.7, coarse sediments: 0.286, and sandy sediments: 0.04. 
+
+```{r}
+# Make a map of carbon stores by pixel
+p_labile_by_pixel_plot <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = sed_emissions_rast, na.rm = T, aes(fill = p_labile))+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_distiller(palette = "PuRd", direction = 1, na.value = NA)+
+  theme_basic_map()+
+  labs(fill = "Prop. labile")
+
+save_maps(p_labile_by_pixel_plot, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "p_labile_map.png"))
+```
+
+Now we can plot our estimated CO2 emissions by pixel. First, mol of CO2/m2 by year. 
+
+```{r}
+co2_emissions_rast <- (sed_emissions_rast[[c("mmol_co2_2016", "mmol_co2_2017", "mmol_co2_2018", "mmol_co2_2019", "mmol_co2_2020", "mmol_co2_2021")]]/1e3)/(sed_emissions_rast$cell_km2*1e6)
+names(co2_emissions_rast) <- c("2016", "2017", "2018", "2019", "2020", "2021")
+
+# Make a map of carbon stores by pixel
+co2_emissions_by_pixel_plot <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = co2_emissions_rast, na.rm = T)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_distiller(palette = "YlOrRd", direction = 1, na.value = NA,
+                       limits = c(0, 50), oob=scales::squish,
+                       labels = c("0", "10", "20", "30", "40", "≥50"))+
+  theme_basic_map()+
+  labs(fill = "CO2 emissions (mol/m2)")+
+  facet_wrap(~lyr, ncol = 2)
+
+save_maps(co2_emissions_by_pixel_plot, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_mol_per_m2_map_2016_2021.png"))
+```
+
+Then the average annual emissions across all years in our sample. 
+
+```{r}
+co2_emissions_rast_avg <- app(co2_emissions_rast, fun=sum, na.rm = T)/6
+
+# Make a map of carbon stores by pixel
+co2_emissions_by_pixel_plot_avg <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = co2_emissions_rast_avg, na.rm = T)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_distiller(palette = "YlOrRd", direction = 1, na.value = NA,
+                       limits = c(0, 50), oob=scales::squish,
+                       labels = c("0", "10", "20", "30", "40", "≥50"))+
+  theme_basic_map()+
+  labs(fill = "CO2 emissions (mol/m2)")
+
+save_maps(co2_emissions_by_pixel_plot_avg, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_mol_per_m2_map_all_years_avg.png"))
+```
+
+And then the same, but in mt/m2. 
+
+```{r}
+co2_emissions_mt_by_pixel_plot <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = co2_emissions_rast/22722, na.rm = T)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_distiller(palette = "YlOrRd", direction = 1, na.value = NA,
+                       limits = c(0, 0.005), oob=scales::squish,
+                       labels = c("0", "0.001", "0.002", "0.003", "0.004", "≥0.005"))+
+  theme_basic_map()+
+  labs(fill = "CO2 emissions (mt/m2)")+
+  facet_wrap(~lyr, ncol = 2)
+
+save_maps(co2_emissions_mt_by_pixel_plot, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_mt_per_m2_map_2016_2021.png"))
+```
+
+```{r}
+co2_emissions_mt_by_pixel_plot_avg <- ggplot()+
+  geom_sf(data = eez_sf_moll, aes(group = mrgid), color = NA, fill = NA, size = 0.1)+
+  geom_spatraster(data = co2_emissions_rast_avg/22722, na.rm = T)+
+  map_layer_moll+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]))+
+  scale_fill_distiller(palette = "YlOrRd", direction = 1, na.value = NA,
+                       limits = c(0, 0.005), oob=scales::squish,
+                       labels = c("0", "0.001", "0.002", "0.003", "0.004", "≥0.005"))+
+  theme_basic_map()+
+  labs(fill = "CO2 emissions (mt/m2)")
+
+save_maps(co2_emissions_mt_by_pixel_plot_avg, file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_mt_per_m2_map_all_years_avg.png"))
+```
+
+## Run analysis (by fleet)
+
+### Defining fleets
+
+We can also run this analysis by fleet, which could be defined by flag state or gear type. Here let's use flag state.
+
+```{r}
+# Get fleet size by flag-year
+(fleet_size <- vessel_years_of_interest %>%
+    group_by(year, flag) %>%
+    summarize(n = n_distinct(ssvid)) %>%
+    collect())
+
+fleets <- sort(unique(fleet_size$flag))
+```
+
+### Estimate efflux
+
+Next, let's estimate CO2 sediment efflux by fleet.
+
+*Note - This piece takes about 3 hours to run currently. It would be useful to rewrite code to run this more efficiently in parallel if I have time later.*
+
+```{r}
+if(rerun_fleet){
+
+  results_out_ais <- map_df(fleets, runFleetCalcs,
+                            df = vessel_years_of_interest,
+                            connection = bq_connection,
+                            params = model_params,
+                            crop_ext = model_ext,
+                            bq_table = "gfw_binned_effort_by_ssvid",
+                            atmospheric_fraction = atmospheric_fraction)
+
+  results_fleet_out <- results_out_ais %>%
+    mutate(c_value_usd_low = co2_emissions_mt * 51, # Using CO2 to value
+           c_value_usd_high = co2_emissions_mt * 190) %>%
+    arrange(year, fleet)
+
+  # Save
+  write_rds(results_fleet_out, file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment_emissions_by_fleet_to_include.rds"))
+
+}else{
+  # Load
+  results_fleet_out <- read_rds(file.path(eu_project_dir, "data", "02-processed", "emissions", "sediment_emissions_by_fleet_to_include.rds"))
+}
+```
+
+# Summarize
+
+## Compare fleet-level vs. aggregate
+
+Let's first compare our two methods to see how similar (or not) the total estimates of CO2 emissions and value are. They're very similar, off by 0.1 tons of CO2 per year.
+
+```{r}
+# Look at our initial results again
+results_out %>%
+  group_by(year) %>%
+  summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6)
+```
+
+
+```{r}
+results_fleet_out %>%
+  group_by(year) %>%
+  summarize_at(vars(contains("emissions"), contains("c_value")), ~sum(., na.rm = T)/1e6)
+```
+## By year
+
+```{r}
+# Graph by year - this is the aggregate version. Did we really have that much less effort in 2020? We must have...
+emissions_plot_year <- results_out %>%
+  ggplot() +
+  geom_point(aes(x=year, y=co2_emissions_mt/1e6)) +
+  geom_line(aes(x=year, y=co2_emissions_mt/1e6)) +
+  labs(x = "Year",
+       y = "CO2 emissions from sediment disturbance (million mt)") +
+  theme_basic_html()
+
+save_plots(emissions_plot_year,
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_year.png"),
+           width_in = 6,
+           height_in = 4)
+
+emissions_plot_year
+```
+
+## By fleet
+
+```{r}
+results_fleet_out %>%
+  group_by(fleet) %>%
+  summarize_at(vars(contains("emissions"), contains("c_value")), ~(sum(., na.rm = T)/6)/1e6)
+```
+
+```{r}
+# Graph by flag and year
+emissions_plot_fleet_year <- results_fleet_out %>%
+  ggplot() +
+  geom_point(aes(x=year, y=co2_emissions_mt/1e6)) +
+  geom_line(aes(x=year, y=co2_emissions_mt/1e6)) +
+  labs(x = "Year",
+       y = "CO2 emissions from sediment disturbance (million mt)") +
+  theme_basic_html()+
+  facet_wrap(~fleet, ncol = 4, scales = "free_y")
+
+save_plots(emissions_plot_fleet_year,
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_flag_year.png"),
+           width_in = 6,
+           height_in = 6.5)
+
+emissions_plot_fleet_year
+```
+
+```{r}
+fuel_emission_value_range_plot <- results_fleet_out %>%
+  group_by(fleet) %>%
+  summarize(c_value_usd_low = sum(c_value_usd_low, na.rm = T)/6,
+            c_value_usd_high = sum(c_value_usd_high, na.rm = T)/6) %>%
+  ggplot()+
+  geom_errorbar(aes(x = fleet, ymin = c_value_usd_low/1e6, ymax = c_value_usd_high/1e6))+
+  theme_basic_html()+
+  theme(axis.text.x = element_text(angle = 45))+
+  scale_y_continuous(labels = scales::comma)+
+  labs(x = "Flag state",
+       y = "Avg. value of CO2 emissions from sediment \ndisturbance per year (million USD)")
+
+save_plots(fuel_emission_value_range_plot,
+           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "sediment_emissions_value_by_flag_all_years_avg.png"),
+           width_in = 6,
+           height_in = 4)
+
+fuel_emission_value_range_plot
+```
+

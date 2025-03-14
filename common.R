@@ -63,12 +63,12 @@ year_max <- 2021
 ref_cpi <- 271.0
 ref_cpi_eur <- 107.78333
 
-# inflation rates 2010-2021
+# USD inflation rates 2010-2021
 rates <- data.frame(year = c(2010:2021),
                     cpi = c(218.1, 224.9, 229.6, 233.0, 236.7, 237.0, 240.0, 245.1, 251.1, 255.7, 258.8, 271.0)) %>%
   mutate(infl_rate = ref_cpi/cpi)
 
-# Historical exchange rates
+# EUR inflation rates 2010-2021
 rates_eur <- read_csv(file.path(eu_project_dir, "data", "01-raw", "europe_cpi_monthly.csv")) |>
   mutate(date = as_date(observation_date), 
          year = year(date),
@@ -77,6 +77,9 @@ rates_eur <- read_csv(file.path(eu_project_dir, "data", "01-raw", "europe_cpi_mo
   summarize(cpi = mean(cpi)) |>
   dplyr::filter(year > 2010 & year < 2022) |>
   mutate(infl_rate = ref_cpi_eur/cpi)
+
+# 2021 USD to Eur average exchange rate (ExchangeRates.org.uk)
+usd_to_eur_2021 <- 0.8458
 
 ### Maps -----------------------------------------------------------------------
 # Projections

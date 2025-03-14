@@ -2,36 +2,36 @@
 ### Functions for C efflux analysis --------------------------------------------
 ### ----------------------------------------------------------------------------
 
-# Function to get effort from the binned effort table by area/fleet
-getFleetEffort <- function(fleet_name, 
-                           df,
-                           connection,
-                           bq_table = "gfw_binned_effort_by_ssvid",
-                           type = "ais",
-                           group_var = "flag",
-                           effort_var = "fishing_hours_trawl"){
-  
-  # Get all vessel-years for the area/fleet of interest
-  fleet <- df %>%
-    {if (fleet_name!="ALL") dplyr::filter(., !!as.symbol(group_var) == fleet_name) else .} %>%
-    dplyr::select(ssvid, year, p_depth_m)
-  
-  # Get all effort by year for that area/fleet
-  effort <- connection %>%
-    tbl(bq_table) %>%
-    inner_join(fleet) %>%
-    dplyr::filter(!!as.symbol(effort_var) > 0) %>%
-    group_by(year, lon_bin, lat_bin) %>%
-    summarise(area_km2 = sum(swept_area_m2_trawl, na.rm = T)/1e6, # convert m2 to km2
-              vol_km3 = sum(p_depth_m*swept_area_m2_trawl, na.rm = T)/1e9) %>% # convert m3 to km3
-    ungroup() %>%
-    dplyr::select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
-    collect() %>%
-    mutate(group = fleet_name)
-  
-  return(effort)
-  
-}
+# # Function to get effort from the binned effort table by area/fleet
+# getFleetEffort <- function(fleet_name, 
+#                            df,
+#                            connection,
+#                            bq_table = "gfw_binned_effort_by_ssvid",
+#                            type = "ais",
+#                            group_var = "flag",
+#                            effort_var = "fishing_hours_trawl"){
+#   
+#   # Get all vessel-years for the area/fleet of interest
+#   fleet <- df %>%
+#     {if (fleet_name!="ALL") dplyr::filter(., !!as.symbol(group_var) == fleet_name) else .} %>%
+#     dplyr::select(ssvid, year, p_depth_m)
+#   
+#   # Get all effort by year for that area/fleet
+#   effort <- connection %>%
+#     tbl(bq_table) %>%
+#     inner_join(fleet) %>%
+#     dplyr::filter(!!as.symbol(effort_var) > 0) %>%
+#     group_by(year, lon_bin, lat_bin) %>%
+#     summarise(area_km2 = sum(swept_area_m2_trawl, na.rm = T)/1e6, # convert m2 to km2
+#               vol_km3 = sum(p_depth_m*swept_area_m2_trawl, na.rm = T)/1e9) %>% # convert m3 to km3
+#     ungroup() %>%
+#     dplyr::select(year, lon_bin, lat_bin, vol_km3, area_km2) %>%
+#     collect() %>%
+#     mutate(group = fleet_name)
+#   
+#   return(effort)
+#   
+# }
 
 # Make raster of swept volume
 estimateSV <- function(effort_df, x_var = "lon_bin", y_var = "lat_bin"){
@@ -96,19 +96,22 @@ calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0
 
 # Function to run all of the calculations by fleet
 runFleetCalcs <- function(fleet_name, 
-                          df, 
-                          connection, 
+                          fleet_effort_df, 
+                          #connection, 
                           params, 
                           crop_ext, 
-                          eez_raster,
-                          bq_table, 
+                          eez_areas,
+                          #bq_table, 
                           atmospheric_fraction = 0.55, 
                           save_dir,
                           co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725,
-                          type = "ais", group_var = "flag", effort_var = "fishing_hours_trawl"){
+                          version = "REF"
+                          #group_var = "flag", 
+                          #effort_var = "fishing_hours_trawl"
+                          ){
   
-  fleet_effort_df <- getFleetEffort(fleet_name = fleet_name, df = df, connection = connection, bq_table = bq_table, type = type, 
-                                    group_var = group_var, effort_var = effort_var)
+  # fleet_effort_df <- getFleetEffort(fleet_name = fleet_name, df = df, connection = connection, bq_table = bq_table, type = type, 
+  #                                   group_var = group_var, effort_var = effort_var)
   
   fleet_sv <- estimateSV(effort_df = fleet_effort_df)
   
@@ -126,40 +129,25 @@ runFleetCalcs <- function(fleet_name,
   
   add(fleet_results) <- fleet_svr
   
-  browser()
+  # Rasterize EEZ areas of interest and add
   
-  # # Add EEZ info
-  # add(fleet_results) <- eez_raster
+   eez_index_r <- fasterize(eez_areas, raster(fleet_results), field = "eez_id", fun="first")
+   eez_index_rast <- rast(eez_index_r)
+  
+  add(fleet_results) <- eez_index_rast
   
   # Save as a raster
   terra::writeRaster(fleet_results,
-                     file.path(save_dir, paste0("sediment_emissions_", fleet_name,".tif")),
+                     file.path(save_dir, paste0("sediment_emissions_", version, "_", fleet_name,".tif")),
                      overwrite = T)
-
-  # Convert to df
-  sed_emissions_by_eez_df <- sed_emissions_by_eez_rast %>%
-    terra::as.data.frame(xy = T) %>%
-    rename(lon = x,  lat = y) %>%
-    dplyr::filter(!is.na(carbon))
   
   # And convert to a dataframe
   print("Converting to data frame")
   fleet_results_df <- fleet_results %>%
     terra::as.data.frame(xy = T) %>%
     rename(lon = x,  lat = y) %>%
-    dplyr::filter(!is.na(carbon))
-  
-  # # Aggregate by year and EEZ and export
-  # sed_emissions_by_eez_df_out <- sed_emissions_by_eez_df %>%
-  #   group_by(layer) %>%
-  #   summarize_at(vars(c(contains("mmol"))), ~sum(., na.rm = T)) %>%
-  #   rename(eez_id = layer) %>%
-  #   dplyr::filter(!is.na(eez_id)) %>%
-  #   gather("year", "co2_emissions_mmol", -c(eez_id)) %>%
-  #   mutate(year = str_replace(year, "mmol_co2_", "")) %>%
-  #   mutate(co2_emissions_mt = round(co2_emissions_mmol/(22722*1000), 4)) %>%
-  #   mutate(c_value_usd_low = co2_emissions_mt * 51,
-  #          c_value_usd_high = co2_emissions_mt * 190)
+    dplyr::filter(!is.na(carbon)) |>
+    rename(eez = layer)
   
   # And create cleaner version
   fleet_results_df_out <- fleet_results_df %>%
@@ -173,19 +161,19 @@ runFleetCalcs <- function(fleet_name,
            fleet = fleet_name) %>%
     dplyr::select(-name) %>%
     spread(variable, value) %>%
-    arrange(year, lat, lon)
+    arrange(year, eez, lat, lon)
   
   # Save .csv (aggregate fleet only)
   if(fleet_name == "ALL"){
     
     write_csv(fleet_results_df_out,
-              file.path(save_dir, paste0("sediment_emissions_", fleet_name,".csv")))
+              file.path(save_dir, paste0("sediment_emissions_", version, "_", fleet_name,".csv")))
 
   }
   
   # And finally, summaries by year
   fleet_summary_df <- fleet_results_df_out %>%
-    group_by(year, fleet) %>%
+    group_by(year, eez, fleet) %>%
     summarize(n_cells = n(),
               carbon = sum(carbon, na.rm = T),
               avg_depletion_factor = mean(depletion_factor, na.rm = T),

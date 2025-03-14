@@ -1,0 +1,286 @@
+---
+title: '8. Protein value'
+date: "March 10, 2025"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+library(rfishbase)
+
+# Load helper script
+source(here::here("common.R"))
+
+# Load fraction of landings for human consumption from Eurostat - for comparison
+eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "eurostat_fraction_human_consumption.csv")) %>%
+  mutate(flag = countrycode(flag_state, "country.name", "iso3c")) %>%
+  dplyr::select(-flag_state) %>%
+  rename(eu_frac_hc = frac_local)
+
+# Vessel sample: 44,204 rows
+catches_revenues_subsidies <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+
+# Load protein prices
+protein_prices <- read_csv(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "all_EU_protein_clean.csv"))
+
+# Load raw catch data from SAU so we can get species makup
+catch_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_industrial_catches_area_of_interest_clean_2010_2019.csv"))
+```
+
+# Fraction of catches for consumption
+
+We have the estimated fraction of total trawl catch going toward human consumption for each flag-year from SAU, but we are also able to estimate these values by flag state from the official Eurostat data. However, the fractions from the Eurostat data are not trawl-specific. Nonetheless, let's see how the two sources compare before we estimate vessel-level catches going toward direct consumption. 
+
+```{r}
+sau_frac_hc <- catches_revenues_subsidies %>%
+  distinct(year, flag, eez, frac_hc) %>%
+  group_by(flag) %>%
+  summarize(frac_hc = mean(frac_hc, na.rm = T))
+```
+
+```{r}
+compare_frac_plot <- sau_frac_hc %>%
+  left_join(eu_frac_hc, by = "flag") %>%
+  ggplot()+
+  geom_segment(aes(x = flag, xend = flag, y = eu_frac_hc, yend = frac_hc), color = "grey")+
+  geom_point(aes(x = flag, y = frac_hc), color = "midnightblue", size = 2)+
+  geom_point(aes(x = flag, y = eu_frac_hc), color = "purple", size = 1.5)+
+  theme_basic_html()+
+  labs(x = "Flag state", y = "Fraction of landings for direct human consumption")+
+  theme(axis.text.x = element_text(angle = 45))
+
+save_plots(compare_frac_plot, file.path(eu_project_dir, "figures", "02-data-prep", results_version, "fraction_catch_human_consumption_sau_vs_eurostat.png"),
+           width_in = 6,
+           height_in = 4)
+
+compare_frac_plot
+```
+The fractions estimated from the SAU data are higher for most flag states, which will inflate our estimates of the value of protein provided for human consumption. We're going to stick with these because they were estimated specifically for trawl landings where as the values from Eurostat were not. We suspect the lower fractions estimated from the Eurostat data for many flag states (not trawl specific) are in part a result of those states having midwater/purse seine fisheries for baitfish. 
+
+```{r}
+# Calculate tonnes for human consumption
+catch_for_consumption <- catches_revenues_subsidies %>%
+  mutate(catch_hc_mt = catch_mt*frac_hc)
+
+# Check for NAs - 0
+nrow(catch_for_consumption %>%
+  dplyr::filter(is.na(catch_hc_mt)))
+```
+
+```{r}
+# Avg per year by flag. 
+catch_for_consumption %>% 
+  group_by(flag) %>% 
+  summarise_at(vars(contains("catch")), ~sum(., na.rm = T)/n_distinct(year))
+```
+
+```{r}
+# Avg per year by flag. 
+catch_for_consumption %>% 
+  group_by(year) %>% 
+  summarise_at(vars(contains("catch")), ~sum(., na.rm = T))
+```
+
+# Protein content by species
+
+The average protein content of a few select species is as follows:
+- Shrimp: 22g protein/100g or 0.22g protein/g fish
+- Catfish: 19g protein/100g or 0.19g protein/g fish
+- Cod: 18g protein/100g or 0.18g protein/g fish
+- Haddock: 16.7g protein/100g or 0.167g protein/g fish
+
+```{r}
+# Wrangle our raw catch data to get total bottom trawl catch by species across all years (2016 - 2019)
+catch_by_species <- catch_dat |>
+  dplyr::filter(fishing_sector == "Industrial" & is_bottom_trawl & catch_type != "Discards" & year >= 2016) |>
+  group_by(scientific_name, common_name, commercial_group) |>
+  summarize(tonnes = sum(tonnes, na.rm = T),
+            landed_value = sum(landed_value, na.rm = T)) |>
+  ungroup() |>
+  mutate(catch_rank = dense_rank(desc(tonnes))) |>
+  arrange(catch_rank)
+```
+
+```{r}
+# Get fishbase nutrients info (nutrientssummary, nutrients)
+nutrients_fb <- rfishbase::fb_tbl("nutrientssummary", server = "fishbase") |>
+  janitor::clean_names() |>
+  mutate(scientific_name = str_replace(scientific_name, "_", " ")) |>
+  dplyr::select(nutrients_code, scientific_name)
+
+nutrient_values_fb <- rfishbase::fb_tbl("nutrients", server = "fishbase") |>
+  janitor::clean_names() |>
+  dplyr::select(nutrients_code, nutrient, value, variance)
+```
+
+```{r}
+# Combine and join back to our list of species
+nutrients_out_fb <- nutrients_fb |>
+  left_join(nutrient_values_fb, by = "nutrients_code") |>
+  group_by(scientific_name, nutrient) |>
+  summarize(value_avg = mean(value, na.rm = T), 
+            value_std = sd(value, na.rm = T)) |>
+  ungroup() |>
+  right_join(catch_by_species, by = "scientific_name") |>
+  mutate(nutrient = factor(nutrient, levels = c("Protein", "Iron", "Omega_3", "Zinc", "Calcium", "Selenium", "Vitamin_A"), ordered = T)) |>
+  arrange(catch_rank, nutrient) 
+```
+
+```{r}
+# # Which species are we missing protein estimates for?
+# missing_protein <- nutrients_out_fb |>
+#   group_by(scientific_name) |>
+#   filter(all(nutrient != "Protein") | all(is.na(nutrient))) |>
+#   distinct(scientific_name, common_name, commercial_group, catch_rank)
+# 
+# write_csv(missing_protein, file.path(eu_project_dir, "data", "02-processed", "protein", "species_missing_protein_raw.csv"))
+```
+
+```{r}
+# Load back in filled in CSV
+missing_protein_filled <- read_csv(file.path(eu_project_dir, "data", "02-processed", "protein", "species_missing_protein_filled.csv")) |>
+  pivot_longer(cols = Calcium:Zinc, names_to = "nutrient", values_to = "value_avg") |>
+  left_join(catch_by_species %>% dplyr::select(catch_rank, tonnes, landed_value), by = "catch_rank")
+```
+
+```{r}
+# And join back
+nutrients_out <- nutrients_out_fb |>
+  bind_rows(missing_protein_filled) |>
+  group_by(scientific_name, common_name, commercial_group, catch_rank, tonnes, landed_value, nutrient) |>
+  summarize(value_avg = mean(value_avg, na.rm = T),
+            value_std = max(value_std, na.rm = T)) |>
+  ungroup() |>
+  mutate_at(vars(c(value_avg, value_std)), ~ifelse(is.nan(.) | . == -Inf, NA, .)) |>
+  arrange(catch_rank, nutrient)
+```
+
+```{r}
+# Make a pretty table to export
+nutrients_pretty <- nutrients_out |>
+  mutate(value = case_when(!is.na(value_avg) & !is.na(value_std) ~ paste0(round(value_avg, 2), " [± ", round(value_std, 2), "]"),
+                           !is.na(value_avg) ~ paste0(round(value_avg, 2)))) |>
+  dplyr::select(-value_avg, -value_std, -tonnes, -landed_value) |>
+  pivot_wider(names_from = nutrient, values_from = value) |>
+  dplyr::select(scientific_name, common_name, commercial_group, catch_rank, Protein, Iron, Omega_3, Zinc, Calcium, Selenium, Vitamin_A)
+
+write_csv(nutrients_pretty, file.path(eu_project_dir, "data", "02-processed", results_version, "nutrients_by_species.csv"))
+```
+
+```{r}
+# Avg protein across all species
+nutrients_out |>
+  dplyr::filter(nutrient == "Protein") |>
+  mutate(catch_wm = ifelse(is.na(value_avg), NA, tonnes)) |>
+  summarize(protein_mean = mean(value_avg, na.rm = T),
+            protein_median = median(value_avg, na.rm = T),
+            protein_catch_weighted = weighted.mean(value_avg, catch_wm, na.rm = T))
+```
+
+Let's assume an average of 18g protein/100g of trawl catch since this is right between the average and catch-weighted average across all species in the SAU data. 
+
+```{r}
+# Let's look by species group
+nutrients_out |>
+  dplyr::filter(nutrient == "Protein") |>
+  group_by(commercial_group) |>
+  summarize(protein_mean = mean(value_avg, na.rm = T),
+            protein_median = median(value_avg, na.rm = T))
+```
+
+
+# Apply protein content and value
+
+We can then use the prices of other animal protein products from Europe to estimate the market price of a gram of readily available protein. We saw from the plot created in our data processing script that the average price of chicken-based protein is lower than that of other sources for nearly all EU countries (except for Austria where protein from pork was slightly cheaper). We're going to therefore use the average price of one gram of protein from chicken-based products to estimate the replacement value of our trawl catch for human consumption. 
+
+```{r}
+# Get prices for chicken protein
+chicken_protein <- protein_prices %>%
+    group_by(year, member_state, category) %>%
+    summarize(usd_per_g_protein = mean(usd_per_g_protein, na.rm = T)) %>%
+    dplyr::filter(category == "Chicken")
+
+# Average price per year
+chicken_protein_eu <- chicken_protein %>%
+  dplyr::filter(member_state == "European Union") %>%
+  ungroup() %>%
+  dplyr::select(year, usd_per_g_protein) |>
+  dplyr::filter(year >= 2016 & year <= 2021)
+
+# Prices by flag and year
+chicken_protein_flag <- chicken_protein %>%
+  dplyr::filter(member_state != "European Union") %>%
+  ungroup() %>%
+  mutate(flag = countrycode(member_state, "country.name", "iso3c")) %>%
+  dplyr::select(year, flag, usd_per_g_protein) |>
+  arrange(year)
+```
+
+Now apply to our vessel-level data. Wherever possible we're going to match by year and member state. Otherwise, just by year. 
+
+```{r}
+# Match protein prices and value catch for human consumption. 
+protein_value <- catch_for_consumption %>%
+  left_join(chicken_protein_flag, by = c("year", "flag")) %>%
+  PristineSeasR::coalesce_join(chicken_protein_eu, by = "year") |>
+  mutate(protein_value_usd= catch_hc_mt*(0.18*1e6)*usd_per_g_protein)
+  
+# Since our values for chicken-based protein were in nominal $ for each year, we need to update these to 2021 USD using the CPI. 
+protein_value_out <- protein_value %>%
+  left_join(rates, by = "year") %>% 
+  mutate(protein_value_usd = protein_value_usd*infl_rate) %>%
+  dplyr::select(-cpi, -infl_rate) |>
+  mutate(protein_value_eur = protein_value_usd*usd_to_eur_2021) |>
+  dplyr::select(ssvid, year, eez, flag, gear_group, catch_hc_mt, contains("protein_value"))
+
+# Save
+write_rds(protein_value_out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_protein_2016_2021.rds"))
+```
+
+# Summarize
+
+```{r}
+protein_value_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_protein_2016_2021.rds"))
+```
+
+```{r}
+protein_value_out %>% 
+  group_by(year) %>%
+  summarise_at(vars(contains("protein_value")), ~sum(., na.rm = T)/1e6)
+```
+
+```{r}
+protein_value_out %>% 
+  group_by(flag) %>%
+  summarise_at(vars(contains("protein_value")), ~sum(., na.rm = T)/n_distinct(year)/1e6)
+```
+
+```{r}
+protein_value_plot <- protein_value_out %>% 
+  group_by(flag) %>% 
+  summarise_at(vars(contains("protein_value")), ~sum(., na.rm = T)/n_distinct(year)/1e6) %>%
+  ggplot()+
+  geom_bar(aes(x = flag, y = protein_value_eur), stat = "identity", fill = net_benefits_pal[2])+
+  theme_basic_html()+
+  theme(axis.text.x = element_text(angle = 45))+
+  scale_y_continuous(labels = scales::comma)+
+  labs(x = "Flag state",
+       y = "Avg. protein value\n per year (million EUR)")
+
+save_plots(protein_value_plot,
+           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "protein_value_by_flag_all_years_avg.png"),
+           width_in = 6,
+           height_in = 4.5)
+
+protein_value_plot
+```
