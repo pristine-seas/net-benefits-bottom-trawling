@@ -1,0 +1,395 @@
+---
+title: 'Allocate catches, revenues, subsidies, and discards'
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+# Intro
+
+This script loads cleaned catch, revenue, and subsidy data from Sea Around Us and allocates estimates of total catches, landed value, discards, and  subsidies by year to all vessels in our sample proportionally based on effort. 
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific packages
+
+# Load helper script
+source(here::here("common.R"))
+
+# SAU catch data by year-flag
+catch_by_year_flag <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_by_year_flag_MAY24.rds"))
+
+# SAU catch data by year-flag-eez
+catch_by_year_flag_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_by_year_flag_eez_MAY24.rds"))
+
+# SAU subsidy data by flag
+subsidies_by_flag <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_subsidies_by_flag_MAY24.rds"))
+
+# Vessel sample: 44,204 rows
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds")) |>
+ mutate(fishing_kwh = fishing_hours*engine_power_kw)
+```
+
+# Effort totals
+
+In order to allocate catches and discards among vessels, we need to get the total fishing kWh by flag for each year and EEZ area. We're going to use fishing kWh to do these allocations. We'll also get totals by year and flag state across all EEZs. 
+
+```{r}
+effort_by_year_flag_eez <- vessel_sample |>
+  group_by(year, flag, eez) %>%
+  summarize(tot_flag_eez_fishing_kwh = sum(fishing_kwh, na.rm = T)) %>%
+  ungroup() %>%
+  dplyr::filter(tot_flag_eez_fishing_kwh > 0)
+```
+
+```{r}
+effort_by_year_flag <- effort_by_year_flag_eez %>%
+  group_by(year, flag) %>%
+  summarize(tot_flag_fishing_kwh = sum(tot_flag_eez_fishing_kwh, na.rm = T)) %>%
+  ungroup()
+```
+
+# Catch, revenue, and discard rates
+
+Next, it's time to prepare the annual catch, revenue, subsidy, and discard data from SAU so we can match it to our vessel list and estimate vessel-level data. Since SAU data is only available between 2016 - 2019, we will need to use average rates by flag to fill in for 2020 and 2021.
+
+## By year-flag-eez
+
+We first calculate landings, landed value, discards, and discard value per kWh for each year-flag-eez pairing. 
+
+```{r}
+# Calculate rates by year, flag & eez
+rates_yfe <- catch_by_year_flag_eez %>%
+  dplyr::select(year, flag = flag_iso3, eez = eez_id, trawl_catch, trawl_LV, trawl_discards, trawl_discards_value, trawl_frac_hc) %>%
+  rename_at(vars(contains("trawl_")), ~str_replace(., "trawl_", "")) %>%
+  mutate(eez = as.character(eez)) |>
+  rename(catch_value = LV) %>%
+  dplyr::filter(catch > 0 & discards > 0) |>
+  left_join(effort_by_year_flag_eez, by = c("year", "flag", "eez")) |>
+  mutate_at(vars(catch, catch_value, discards, discards_value), list(per_kwh = ~./tot_flag_eez_fishing_kwh)) %>%
+  dplyr::filter(!is.na(catch_per_kwh)) |>
+  dplyr::select(year, flag, eez, frac_hc, contains("per_kwh"))
+```
+
+```{r}
+# Add labor costs using year, flag, length class, and gear code
+match <- vessel_sample |>
+  left_join(rates_yfe, by = c("year", "flag", "eez"))
+
+nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 17,796
+```
+
+## By year-flag
+
+Where we don't have year-flag-eez matches, we'll next calculate average rates by year-flag across all EEZ areas. 
+
+```{r}
+rates_yf <- catch_by_year_flag_eez %>%
+  dplyr::select(year, flag = flag_iso3, eez = eez_id, trawl_catch, trawl_LV, trawl_discards, trawl_discards_value, trawl_frac_hc) %>%
+  rename_at(vars(contains("trawl_")), ~str_replace(., "trawl_", "")) %>%
+  mutate(eez = as.character(eez)) |>
+  rename(catch_value = LV) %>%
+  dplyr::filter(catch > 0 & discards > 0) |>
+  group_by(year, flag) |>
+  summarize(frac_hc = mean(frac_hc, na.rm = T),
+            catch = sum(catch, na.rm = T),
+            catch_value = sum(catch_value, na.rm = T),
+            discards = sum(discards, na.rm = T),
+            discards_value = sum(discards_value, na.rm = T)) |>
+  left_join(effort_by_year_flag, by = c("year", "flag")) |>
+  mutate_at(vars(catch, catch_value, discards, discards_value), list(per_kwh = ~./tot_flag_fishing_kwh)) %>%
+  dplyr::filter(!is.na(catch_per_kwh)) |>
+  dplyr::select(year, flag, frac_hc, contains("per_kwh"))
+```
+
+```{r}
+# Add catch and discard rates using year and flag
+match <- match |>
+  PristineSeasR::coalesce_join(rates_yf, by = c("year", "flag"))
+
+nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 14,826
+```
+
+## By flag
+
+Next, we'll need to account for the missing years (2020 and 2021) by using averages rates (per year) by flag state. 
+
+```{r}
+rates_f <- rates_yf %>%
+  group_by(flag) |>
+  summarize_all(~mean(., na.rm = T)) |>
+  dplyr::select(-year)
+```
+
+```{r}
+# Add catch and discard rates using flag
+match <- match |>
+  PristineSeasR::coalesce_join(rates_f, by = c("flag"))
+
+nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 547
+```
+
+It appears we have a couple flags where we have estimated trawling effort but missing trawl catches from SAU. Let's take a look at these. They're Malta, Lithuania, and Romania. It's likely that the SAU model didn't have enough information to differentiate by gear type for these states, so trawl catches were likely branded as "other fishing" or something that we didn't include. Let's therefore apply the average rates across all flags to these. 
+
+```{r}
+# Which are we missing? Lithuania and Malta 
+missing <- match |> dplyr::filter(is.na(catch_per_kwh))
+```
+
+```{r}
+rates_avg <- bind_rows(
+    rates_f %>%
+      summarize_if(is.numeric, ~mean(., na.rm = T)) |>
+      mutate(flag = "LTU"),
+    rates_f %>%
+      summarize_if(is.numeric, ~mean(., na.rm = T)) |>
+      mutate(flag = "MLT"))
+```
+
+```{r}
+# Add averages 
+match <- match |>
+  PristineSeasR::coalesce_join(rates_avg, by = c("flag"))
+
+nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 0 - we're good
+```
+
+# Subsidy rates
+
+## By flag
+
+We need to repeat a similar process for subsidies. Since the subsidy data is only from 2018, this will only be based on the rate of subsidization for that year. We then use these to estimate subsidies for individual vessels for all years. 
+
+```{r}
+subsidy_rates_f <- catch_by_year_flag %>%
+  dplyr::filter(year == 2018) %>%
+  dplyr::select(year, flag = flag_iso3, frac_LV_trawl) %>%
+  left_join(subsidies_by_flag, by = c("flag" = "country_iso3")) %>%
+  mutate(trawl_total_subs = total_subs*frac_total_subs_LSF*frac_LV_trawl,
+         trawl_bad_subs = bad_subs*frac_bad_subs_LSF*frac_LV_trawl) %>%
+  dplyr::select(year, flag, total_subs = trawl_total_subs, bad_subs = trawl_bad_subs) %>%
+  left_join(effort_by_year_flag, by = c("year", "flag")) %>%
+  mutate_at(vars(contains("subs")), list(per_kwh = ~./tot_flag_fishing_kwh)) %>%
+  mutate_if(is.numeric, ~ifelse(is.na(.), 0, .)) %>%
+  dplyr::select(flag, contains("per_kwh"))
+```
+
+```{r}
+subsidy_match <- match |>
+  left_join(subsidy_rates_f, by = "flag")
+
+nrow(subsidy_match |> dplyr::filter(is.na(total_subs_per_kwh))) # 0 - we're good
+```
+
+# Calculate vessel-level totals 
+
+```{r}
+catches_out <- subsidy_match |>
+  mutate_at(vars(contains("per_kwh")), ~.*fishing_kwh) |>
+  rename_at(vars(contains("per_kwh")), ~str_replace(., "_per_kwh", "")) |>
+  dplyr::select(ssvid, year, eez, flag, gear_group, catch, catch_value, discards, discards_value, total_subs, bad_subs, frac_hc)
+```
+
+
+# Compare
+
+Before we output this, let's do some quick gut-check comparisons. 
+
+```{r}
+catches_out |>
+  group_by(year) |>
+  summarize_at(vars(catch, catch_value, discards, discards_value, total_subs, bad_subs), ~sum(., na.rm = T)) |>
+  tail(2)
+```
+
+
+Let's first compare our total trawl catches estimated through the use of catch rates to the raw data from SAU to see if our method of filling in missing values by EEZ might have over- or under-estimated catches. 
+
+```{r}
+est_values_by_year <- catches_out %>%
+  group_by(year) %>%
+  summarize_at(vars(catch, catch_value, discards, discards_value, total_subs, bad_subs), ~sum(., na.rm = T)) %>%
+  mutate(source = "Estimated")
+
+sau_values_by_year <- catch_by_year_flag_eez %>%
+  left_join(subsidies_by_flag %>% mutate(year = 2018), by = c("flag_iso3" = "country_iso3", "year")) %>%
+  mutate(total_subs = total_subs*frac_total_subs_LSF*frac_LV_trawl,
+         bad_subs = bad_subs*frac_bad_subs_LSF*frac_LV_trawl) %>%
+  group_by(year) %>%
+  summarize_at(vars(trawl_catch, trawl_LV, trawl_discards, trawl_discards_value, total_subs, bad_subs), ~sum(., na.rm = T)) %>%
+  rename_at(vars(contains("trawl")), ~str_replace(., "trawl_", "")) %>%
+  rename(catch_value = LV) %>%
+  mutate(source = "SAU")
+
+est_vs_sau <- est_values_by_year %>%
+  bind_rows(sau_values_by_year) %>%
+  gather("variable", "value", -c(year, source)) %>%
+  dplyr::filter(value > 0) %>%
+  ggplot()+
+  geom_point(aes(x = year, y = value, color = source))+
+  facet_wrap(~variable, scales = "free", ncol = 2)+
+  theme_basic_html()
+
+est_vs_sau
+```
+
+# Output
+
+```{r}
+# Save to project drive
+write_rds(catches_out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+```
+
+```{r}
+# Save to project drive
+catches_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+```
+
+# Summarize
+
+### By flag
+
+```{r}
+catch_plot <- vessel_catch_subs_keep %>% 
+  group_by(flag, gear_group) %>%
+  summarize(catch = sum(catch, na.rm = T)/6) %>% 
+  ggplot() + 
+  geom_col(aes(x=flag, y=catch/1e6, fill = gear_group)) + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) + 
+  labs(x = 'Flag state',
+       fill = "Gear group",
+       y = 'Avg. bottom trawl landings \nper year (million mt)') + 
+  theme_basic_html() 
+
+save_plots(catch_plot,
+           file.path(fig_dir, paste0("catches_by_flag_gear_all_years_avg.png")),
+           width_in = 6,
+           height_in = 4)
+
+catch_plot
+```
+
+
+```{r}
+rev_plot <- vessel_catch_subs_keep %>% 
+  group_by(flag, gear_group) %>%
+  summarize(rev_usd = sum(catch_value, na.rm = T)/6) %>% 
+  ggplot() + 
+  geom_col(aes(x=flag, y=rev_usd/1e6, fill = gear_group)) + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) + 
+  labs(x = 'Flag state',
+       fill = "Gear group",
+       y = 'Avg. value of bottom trawl landings \nper year (million US$)') + 
+  theme_basic_html() 
+
+save_plots(rev_plot,
+           file.path(fig_dir, paste0("revenues_by_flag_gear_all_years_avg.png")),
+           width_in = 6,
+           height_in = 4)
+
+rev_plot
+```
+
+```{r}
+discard_plot <- vessel_catch_subs_keep %>% 
+  group_by(flag, gear_group) %>%
+  summarize(discards = sum(discards, na.rm = T)/6) %>% 
+  ggplot() + 
+  geom_col(aes(x=flag, y=discards/1e6, fill = gear_group)) + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) + 
+  labs(x = 'Flag state',
+       fill = "Gear group",
+       y = 'Avg. bottom trawl discards \nper year (million mt)') + 
+  theme_basic_html() 
+
+save_plots(discard_plot,
+           file.path(fig_dir, paste0("discards_by_flag_gear_all_years_avg.png")),
+           width_in = 6,
+           height_in = 4)
+
+discard_plot
+```
+
+```{r}
+discard_value_plot <- vessel_catch_subs_keep %>% 
+  group_by(flag, gear_group) %>%
+  summarize(discards_value = sum(discards_value, na.rm = T)/6) %>% 
+  ggplot() + 
+  geom_col(aes(x=flag, y=discards_value/1e6, fill = gear_group)) + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) + 
+  labs(x = 'Flag state',
+       fill = "Gear group",
+       y = 'Avg. value of bottom trawl discards \nper year (million US$)') + 
+  theme_basic_html() 
+
+save_plots(discard_value_plot,
+           file.path(fig_dir, paste0("discards_value_by_flag_gear_all_years_avg.png")),
+           width_in = 6,
+           height_in = 4)
+
+discard_value_plot
+```
+
+```{r}
+subs_plot <- vessel_catch_subs_keep %>% 
+  group_by(flag) %>%
+  summarize(bad_subs = sum(bad_subs, na.rm = T)/6,
+            total_subs = sum(total_subs, na.rm = T)/6) %>% 
+  ggplot() + 
+  geom_col(aes(x=flag, y=total_subs/1e6), fill = "grey") + 
+  geom_col(aes(x=flag, y=bad_subs/1e6), fill = "grey4") + 
+  scale_x_discrete(guide = guide_axis(angle = 45)) + 
+  labs(x = 'Flag state',
+       y = 'Avg. bottom trawl subsidies \nper year (million US$)') + 
+  theme_basic_html() 
+
+save_plots(subs_plot,
+           file.path(fig_dir, paste0("subsidies_by_flag_gear_all_years_avg.png")),
+           width_in = 6,
+           height_in = 4)
+
+subs_plot
+```
+
+```{r}
+fig_s5 <- (catch_plot + rev_plot) /
+  (discard_plot + discard_value_plot) /
+  guide_area() /
+  (plot_spacer() + subs_plot + plot_spacer() + plot_layout(widths = c(0.25, 0.5, 0.25)))+
+  plot_layout(guides = "collect", heights = c(1,1,0.3,1), axis_titles = "collect_x") + plot_annotation(tag_levels = "A")
+
+save_plots(fig_s5,
+           file.path(eu_project_dir, "figures", "03-main", "paper", "figS5.png"),
+           width_in = 7.5,
+           height_in = 8.5)
+
+fig_s5
+```
+
+## Tables
+
+```{r}
+# Avg. per year
+vessel_catch_subs_keep %>% 
+  group_by(flag) %>%
+  summarize_at(vars(c("catch", "catch_value", "total_subs", "bad_subs", "discards", "discards_value")), ~sum(., na.rm = T)/6) %>%
+  ungroup() %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+```
+
+```{r}
+# By year
+vessel_catch_subs_keep %>% 
+  group_by(year) %>%
+  summarize_at(vars(c("catch", "catch_value", "total_subs", "bad_subs", "discards", "discards_value")), ~sum(., na.rm = T)) %>%
+  ungroup() %>%
+  dplyr::mutate_if(is.numeric, round, 2)
+```

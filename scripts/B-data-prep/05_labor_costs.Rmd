@@ -133,7 +133,6 @@ We use the following ranked system of gapfilling to apply our calculated labor c
  1. Fill with cost rates for Norwegian and Icelandic vessels
  2. Fill with cost rates by year, flag, length class, and gear group
  3. Fill with cost rates by year and length class
- 4. Fill with cost rates by year 
  
 The trawling fleet of the Faroe Islands is most similar that of Norway so we're going to apply the Norwegian rates to those vessels. 
 
@@ -216,28 +215,6 @@ nrow(match |> dplyr::filter(is.na(labor_cost_per_gt_eur))) # 0
 nrow(match |> dplyr::filter(is.na(labor_cost_per_kw_eur))) # 0
 nrow(match |> dplyr::filter(is.na(labor_cost_per_vessel_eur))) # 0
 ```
-
-### year
-
-Actually not needed anymore. 
-
-<!-- ```{r} -->
-<!-- # And finally, just by year -->
-<!-- eu_labor_y <- eu_labor %>% -->
-<!--   group_by(year) %>%  -->
-<!--   summarize_at(vars(contains("per")), ~weighted.mean(., w = vessels, na.rm = T)) %>% -->
-<!--   mutate_if(is.numeric, ~round(.)) %>%  -->
-<!--   ungroup() -->
-
-<!-- # Add labor costs using year, flag, length class, and gear code -->
-<!-- match <- match |> -->
-<!--   PristineSeasR::coalesce_join(eu_labor_y, by = c("year")) -->
-
-<!-- nrow(match |> dplyr::filter(is.na(labor_cost_per_gt_eur))) # 0 -->
-<!-- nrow(match |> dplyr::filter(is.na(labor_cost_per_kw_eur))) # 0 -->
-<!-- nrow(match |> dplyr::filter(is.na(labor_cost_per_vessel_eur))) # 0 -->
-<!-- ``` -->
-
 ### Output
 
 ```{r}
