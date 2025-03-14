@@ -26,7 +26,6 @@ nor_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "02-proce
 isl_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "02-processed", "isl_ref_trawlers_2016_2021.csv"))
 
 # Vessel sample: 44,204 rows
-eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
 vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds"))
 ```
 
@@ -50,7 +49,7 @@ For this dataset, we can calculate two rates: labor costs per vessel and labor c
 ```{r}
 # Get labor cost rates
 isl_labor <- isl_dat |>
-  dplyr::filter(variable %in% c("Fishermens shares", "Other waages", "Labour related costs")) |>
+  dplyr::filter(variable %in% c("Fishermens shares", "Salaries", "Other waages", "Labour related costs")) |>
   group_by(year) |>
   summarize(vessels = unique(Vessels),
             gt = unique(GT), 
@@ -279,11 +278,9 @@ labor_costs_out %>%
 
 To estimate the portion of labor costs for each vessel-year corresponding to fishing activity in a given EEZ, we'll use the fraction of active hours spent in each EEZ. 
 
-**Finish This**
-
 ```{r}
 # We previously calculated the fraction of fishing time spent in each EEZ. 
-frac_time_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds")) |>
+frac_fishing_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds")) |>
   dplyr::select(ssvid, year, eez, eez_frac_fishing)
 
 # 44,204 rows - we have all we started with
