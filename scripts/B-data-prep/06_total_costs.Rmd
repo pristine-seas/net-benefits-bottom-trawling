@@ -119,9 +119,7 @@ Now we take those year, flag, and length class estimates of the fraction of tota
 We use the following ranked system of gapfilling to apply our calculated fractions to vessels in our sample: 
  1. Icelandic vessels - Fill with the fraction of total cost by year for only Icelandic trawlers (2016 - 2021).
  2. Norwegian vessels - Fill with the fraction of total cost by year for only Norwegian trawlers (2016 - 2021).
- 3. All other vessels - Fill with the fraction of total cost by year, flag, and length class
- 4. All other vessels - Fill with the fraction of total cost by year and length class
- 5. All other vessels - Fill with the fraction of total cost by year 
+ 3. All other vessels - Fill with the fraction of total cost by year and length class
  
  ## Norway and Iceland
 
@@ -139,7 +137,7 @@ nor_isl_fro_total_costs_calc <- fuel_and_labor |>
   left_join(nor_isl_fro_frac, by = c("year", "flag")) |>
   mutate(total_cost_low_eur = fuel_plus_labor_low/frac_fuel_labor,
          total_cost_high_eur = fuel_plus_labor_high/frac_fuel_labor) |>
-  dplyr::select(ssvid, year, flag, contains("total_cost"))
+  dplyr::select(ssvid, year, eez, flag, contains("total_cost"))
 ```
  
 ## All other flags
@@ -178,7 +176,7 @@ eu_frac_yl <- eu_frac %>%
 match <- remaining_vessel_sample |>
   left_join(eu_frac_yl, by = c("year", "length_class"))
 
-nrow(match |> dplyr::filter(is.na(frac_fuel_labor))) # 5,694
+nrow(match |> dplyr::filter(is.na(frac_fuel_labor))) # 0
 ```
  
  This approach yields fractions between 0.42 and 0.76 for our EU states which is reasonable. 
@@ -190,7 +188,7 @@ quantile(match$frac_fuel_labor)
 For all states other than Norway, Iceland, and the Faroe Islands, the average fraction of total costs made up by fuel and labor is 0.54.  
 
 ```{r}
-mean(remaining_vessels_total_costs_calc$frac_fuel_labor) # 0.54
+mean(match$frac_fuel_labor) # 0.55
 ```
 
 ### Output
@@ -206,7 +204,7 @@ remaining_vessels_total_costs_calc <- match |>
 # 44,203 rows
 total_costs_out <- nor_isl_fro_total_costs_calc |>
   bind_rows(remaining_vessels_total_costs_calc) |>
-  dplyr::select(ssvid, year, flag, contains("total_cost"))
+  dplyr::select(ssvid, year, eez, flag, contains("total_cost"))
   
 ```
 

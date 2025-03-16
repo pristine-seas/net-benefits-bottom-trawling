@@ -39,7 +39,7 @@ rerun_sql <- T
 
 To estimate fuel consumption, costs, total fishing days and active days, we need to work from all AIS positions cooresponding to vessels in our sample. We'll start by creating a saved table we can work off of with these positions so we don't have to keep querying the large GFW table. 
 
-*Note - This query takes ~10 minutes to run and is not cheap. Only re-run in the case of a new vessel list.*
+*Note - This query takes ~30 minutes to run and is not cheap. Only re-run in the case of a new vessel list.*
 
 ```{r}
 if(new_vessel_list & rerun_sql){
@@ -81,6 +81,10 @@ WITH
     EXTRACT(YEAR FROM timestamp) AS year,
     EXTRACT(MONTH FROM timestamp) AS month,
     eez,
+    lat,
+    FLOOR(lat * 100) AS lat_bin,
+    lon,
+    FLOOR(lon * 100) AS lon_bin,
     elevation_m,
     distance_from_shore_m,
     implied_speed_knots,
@@ -110,7 +114,13 @@ WITH
       WHEN gear_group IN ("OT", "BT") AND speed_knots BETWEEN 2 AND 4 AND elevation_m >= -2000 AND nnet_score > 0.5 THEN hours
       WHEN gear_group IN ("TD") AND nnet_score > 0.5 THEN hours
       ELSE 0
-    END AS fishing_hours
+    END AS fishing_hours,
+    -- Trawling distance logic (only for trawlers meeting speed & depth conditions)
+    CASE
+      WHEN gear_group IN ("OT", "BT") AND speed_knots BETWEEN 2 AND 4 AND elevation_m >= -2000 AND nnet_score > 0.5 THEN hours * speed_knots * 1.852
+      WHEN nnet_score > 0.5 THEN hours * speed_knots * 1.852
+      ELSE 0
+    END AS fishing_distance_km
   FROM
     positions
   JOIN

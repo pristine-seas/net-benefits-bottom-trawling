@@ -37,7 +37,7 @@
 estimateSV <- function(effort_df, x_var = "lon_bin", y_var = "lat_bin"){
   
   sv <- effort_df %>% 
-    dplyr::select(x = (!!as.name(x_var)), y = (!!as.name(y_var)), vol_km3, year) %>% 
+    dplyr::select(x = (!!as.name(x_var)), y = (!!as.name(y_var)), swept_vol_km3, year) %>% 
     group_split(year, .keep = F) %>%
     map(.f = terra::rast,
         type="xyz",
@@ -76,10 +76,22 @@ estimateSVR <- function(sv, params){
 }
 
 # Estimate CO2 flux from disturbed sediment
-calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67){
+calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67,
+                             k_to_use = "regular"){
+  
+  if(k_to_use == "regular"){
+    k_use <- params$k_decay
+    suf <- "_1"
+  }else if(k_to_use == "10th"){
+    k_use <- params$k_decay_0.1
+    suf <- "_0.1"
+  }else if(k_to_use == "100th"){
+    k_use <- params$k_decay_0.01
+    suf <- "_0.01"
+  }
   
   # Fraction of total organic carbon in first m of marine sediments that is remineralized to aqueous CO2 (from Sala et al. 2021):
-  frac_released <- svr * p_crd * params$p_labile * (1-exp(-params$k_decay*1))
+  frac_released <- svr * p_crd * params$p_labile * (1-exp(-k_use*1))
   
   # Amount of carbon remineralized that gets released to atmosphere (mt)
   c <- params$carbon * params$depletion_factor * frac_released * atmospheric_fraction
@@ -88,7 +100,7 @@ calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0
   co2 <- c * co2_mt_to_mol * 1e3 * c_to_co2_conversion # Turns units of C into mmol of CO2
   
   # Output
-  names(co2) <-  str_replace(names(svr), "svr", "mmol_co2")
+  names(co2) <-  str_replace(names(svr), "svr", paste0("mmol_co2", suf))
   
   return(co2)
   
@@ -104,8 +116,7 @@ runFleetCalcs <- function(fleet_name,
                           #bq_table, 
                           atmospheric_fraction = 0.55, 
                           save_dir,
-                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725,
-                          version = "REF"
+                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725
                           #group_var = "flag", 
                           #effort_var = "fishing_hours_trawl"
                           ){
@@ -119,13 +130,17 @@ runFleetCalcs <- function(fleet_name,
   
   fleet_svr <- estimateSVR(sv = fleet_sv, params = fleet_params)
   
-  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction)
+  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular")
+  fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th")
+  fleet_co2_efflux_0.01 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "100th")
   
   # Start putting results together
   print("Creating results raster")
   fleet_results <- fleet_params
   
   add(fleet_results) <- fleet_co2_efflux
+  add(fleet_results) <- fleet_co2_efflux_0.1
+  add(fleet_results) <- fleet_co2_efflux_0.01
   
   add(fleet_results) <- fleet_svr
   
@@ -138,7 +153,7 @@ runFleetCalcs <- function(fleet_name,
   
   # Save as a raster
   terra::writeRaster(fleet_results,
-                     file.path(save_dir, paste0("sediment_emissions_", version, "_", fleet_name,".tif")),
+                     file.path(save_dir, paste0("sediment_emissions_pixel_", fleet_name,".tif")),
                      overwrite = T)
   
   # And convert to a dataframe
@@ -146,46 +161,50 @@ runFleetCalcs <- function(fleet_name,
   fleet_results_df <- fleet_results %>%
     terra::as.data.frame(xy = T) %>%
     rename(lon = x,  lat = y) %>%
-    dplyr::filter(!is.na(carbon)) |>
+    dplyr::filter(!is.na(depletion_factor)) |>
     rename(eez = layer)
   
   # And create cleaner version
   fleet_results_df_out <- fleet_results_df %>%
     pivot_longer(cols = c(contains("mmol"), contains("svr"))) %>%
     dplyr::filter(!is.na(value)) %>%
-    mutate(variable = case_when(grepl("mmol_co2", name) ~ "mmol_co2",
+    mutate(k_value = case_when(grepl("_1_", name) ~ "1",
+                               grepl("_0.1_", name) ~ "0.1",
+                               grepl("_0.01_", name) ~ "0.01"),
+           variable = case_when(grepl("mmol_co2", name) ~ "mmol_co2",
                                 grepl("svr", name) ~ "svr"),
-           year = case_when(grepl("mmol_co2", name) ~ str_replace(name, "mmol_co2_", ""),
-                            grepl("svr", name) ~ str_replace(name, "svr_", ""))) %>%
+           year = case_when(grepl("mmol_co2", name) ~ str_sub(name, -4),
+                            grepl("svr", name) ~ str_sub(name, -4))) %>%
     mutate(year = as.numeric(year),
            fleet = fleet_name) %>%
     dplyr::select(-name) %>%
-    spread(variable, value) %>%
+    pivot_wider(names_from = variable, values_from = value) |>
     arrange(year, eez, lat, lon)
   
   # Save .csv (aggregate fleet only)
   if(fleet_name == "ALL"){
     
     write_csv(fleet_results_df_out,
-              file.path(save_dir, paste0("sediment_emissions_", version, "_", fleet_name,".csv")))
+              file.path(save_dir, paste0("sediment_emissions_pixel_", fleet_name,".csv")))
 
   }
   
   # And finally, summaries by year
   fleet_summary_df <- fleet_results_df_out %>%
-    group_by(year, eez, fleet) %>%
-    summarize(n_cells = n(),
+    group_by(year, eez, fleet, k_value) %>%
+    summarize(n_pixels = n(),
               carbon = sum(carbon, na.rm = T),
-              avg_depletion_factor = mean(depletion_factor, na.rm = T),
-              avg_p_labile = mean(p_labile, na.rm = T),
-              avg_k_decay = mean(k_decay, na.rm = T),
               area_km2 = sum(cell_km2, na.rm = T),
               area_km3 = sum(cell_km3, na.rm = T),
-              avg_depth = mean(depth, na.rm = T),
               mmol_co2 = sum(mmol_co2, na.rm = T),
               avg_svr = mean(svr, na.rm = T)) %>%
     mutate(co2_emissions_mt = round(mmol_co2/(co2_mt_to_mol*1000), 3),
            c_emissions_mt = co2_emissions_mt * co2_to_c_conversion)
+  
+  svr <- fleet_summary_df |> dplyr::filter(is.na(k_value)) |> dplyr::select(year, eez, fleet, avg_svr) 
+  
+  fleet_summary_df <- fleet_summary_df %>% dplyr::filter(!is.na(k_value)) |> dplyr::select(-avg_svr) |>
+    left_join(svr, by = c("year", "eez", "fleet"))
   
   return(fleet_summary_df)
 }

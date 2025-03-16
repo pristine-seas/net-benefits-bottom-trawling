@@ -3,6 +3,7 @@
 library(DBI)
 library(bigrquery)
 library(sf)
+library(terra)
 library(tidyverse)
 library(janitor)
 library(readxl)
