@@ -4,6 +4,8 @@ library(DBI)
 library(bigrquery)
 library(sf)
 library(terra)
+library(fasterize)
+library(tidyterra)
 library(tidyverse)
 library(janitor)
 library(readxl)
@@ -13,6 +15,7 @@ library(rnaturalearthdata)
 library(kableExtra)
 library(lubridate)
 library(priceR)
+library(ggtext)
 library(cowplot)
 library(patchwork)
 
@@ -86,6 +89,8 @@ usd_to_eur_2021 <- 0.8458
 # Projections
 #prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
 proj_ea <- "EPSG:8857"
+# Projection
+equal_area_proj <- "EPSG:8857"
 
 # Get country outlines from Natural Earth for plotting and create map layer
 world <- ne_countries(scale = "medium", returnclass = "sf")

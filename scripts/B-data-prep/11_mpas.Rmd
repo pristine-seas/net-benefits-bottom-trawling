@@ -21,7 +21,6 @@ This script quantifies the amount of trawling effort that occurred within establ
 ```{r setup, include=FALSE, message=F, warning=F}
 # Script-specific package
 options(scipen = 999)
-library(ggtext)
 library(future)
 library(beepr)
 
@@ -35,9 +34,6 @@ requery_effort <- F
 # Save dir
 results_version <- "2025-03-marine-policy"
 results_dir <- file.path(eu_project_dir, "data", results_version, "02-processed")
-
-# Projection
-equal_area_proj <- "EPSG:8857"
 ```
 
 # Setup
