@@ -109,20 +109,13 @@ calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0
 # Function to run all of the calculations by fleet
 runFleetCalcs <- function(fleet_name, 
                           fleet_effort_df, 
-                          #connection, 
                           params, 
                           crop_ext, 
                           eez_areas,
-                          #bq_table, 
                           atmospheric_fraction = 0.55, 
                           save_dir,
                           co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725
-                          #group_var = "flag", 
-                          #effort_var = "fishing_hours_trawl"
                           ){
-  
-  # fleet_effort_df <- getFleetEffort(fleet_name = fleet_name, df = df, connection = connection, bq_table = bq_table, type = type, 
-  #                                   group_var = group_var, effort_var = effort_var)
   
   fleet_sv <- estimateSV(effort_df = fleet_effort_df)
   

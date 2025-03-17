@@ -204,7 +204,7 @@ remaining_vessels_total_costs_calc <- match |>
 # 44,203 rows
 total_costs_out <- nor_isl_fro_total_costs_calc |>
   bind_rows(remaining_vessels_total_costs_calc) |>
-  dplyr::select(ssvid, year, eez, flag, contains("total_cost"))
+  dplyr::select(ssvid, year, eez, flag, frac_fuel_labor, contains("total_cost"))
   
 ```
 

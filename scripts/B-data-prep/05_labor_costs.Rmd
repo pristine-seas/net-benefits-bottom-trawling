@@ -240,7 +240,7 @@ labor_costs_out <- nor_isl_fro_labor_costs_calc |>
 
 Let's look at total labor costs by year, and quickly compare these to our published sources to gut-check values before we move on. 
 
-From the 2023 Annual Economic Report on the EU Fishing Fleet, total total personnel costs (+ value of unpaid labor) for the entire EU LSF (excluding Greece) were estimated to be 1382 million Euros and 1420 million Euros for 2020 and 2021. If we only include EU Member states, we're estimating 555 - 969 million Euros. That seems reasonable. 
+From the 2023 Annual Economic Report on the EU Fishing Fleet, total total personnel costs (+ value of unpaid labor) for the entire EU LSF (excluding Greece) were estimated to be 1382 million Euros and 1420 million Euros for 2020 and 2021. If we only include EU Member states (excluding Greece), we're estimating 555 - 969 million Euros. That seems reasonable. 
 
 ```{r}
 # Labor costs by year 

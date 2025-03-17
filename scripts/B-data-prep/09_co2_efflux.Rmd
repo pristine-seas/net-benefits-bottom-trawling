@@ -34,7 +34,7 @@ rerun_aggregate <- T # Takes about 20 minutes to run
 rerun_fleet <- T # Takes about 3 hours to run
 
 # Fraction of aqueous CO2 released into the atmosphere
-atmospheric_fraction <- 0.55
+atmospheric_fraction <- 0.6
 
 # Save directory
 results_dir <- file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions")
@@ -84,6 +84,7 @@ prj_europe_trawling.gfw_relevant_binned_trawling_effort_distance_2016_2021 AS
                   use_legacy_sql = FALSE, allowLargeResults = TRUE)
 }
 ```
+
 Let's start by getting our vessel years of interest. 
 
 ```{r}
@@ -153,36 +154,28 @@ We're first going to estimate CO2 sediment efflux in aggregate across all vessel
 
 ```{r}
 if(rerun_aggregate){
-# Get aggregate fleet effort that we're going to use here
-fleet_effort_aggregate <- bq_connection |>
-  tbl("gfw_relevant_binned_trawling_effort_distance_2016_2021") |>
-  inner_join(vessel_years_of_interest, by = c("ssvid", "year", "eez")) %>%
-  mutate(swept_area_km2 = fishing_distance_km * (gear_width_m/1e3),
-         swept_vol_km3 = swept_area_km2 * (p_depth_m/1e3)) 
 
-# # Check numbers compared to France analysis to make sure we're in the same ballpark
-# fleet_effort_aggregate |>
-#   group_by(year, flag) |>
-#   summarize_at(vars(fishing_hours, fishing_distance_km, swept_area_km2, swept_vol_km3), ~sum(., na.rm = T)) |>
-#   collect() |>
-#   dplyr::filter(flag == "FRA") |>
-#   arrange(year)
+  # Get aggregate fleet effort that we're going to use here
+  fleet_effort_aggregate <- bq_connection |>
+    tbl("gfw_relevant_binned_trawling_effort_distance_2016_2021") |>
+    inner_join(vessel_years_of_interest, by = c("ssvid", "year", "eez")) %>%
+    mutate(swept_area_km2 = fishing_distance_km * (gear_width_m/1e3),
+          swept_vol_km3 = swept_area_km2 * (p_depth_m/1e3)) 
 
-
-# Group by lat/lon bin for analysis and summarize 
-fleet_effort_aggregate_binned <- fleet_effort_aggregate |>
-  group_by(year, lon_bin, lat_bin) |>
-  summarise(swept_area_km2 = sum(swept_area_km2, na.rm = T),
+  # Group by lat/lon bin for analysis and summarize 
+  fleet_effort_aggregate_binned <- fleet_effort_aggregate |>
+    group_by(year, lon_bin, lat_bin) |>
+    summarise(swept_area_km2 = sum(swept_area_km2, na.rm = T),
             swept_vol_km3 = sum(swept_vol_km3, na.rm = T)) %>%
-  ungroup() %>%
-  collect() %>%
-  mutate(group = "ALL")
+    ungroup() %>%
+    collect() %>%
+    mutate(group = "ALL")
 }
 ```
 
 ## Estimate efflux
 
-We're going to estimate efflux for a reference case scenario (higher k values) and an alternative scenario (lower k values). 
+We're first going to estimate CO2 sediment efflux in aggregate for each year. *This takes about 10 minutes to run*
 
 ```{r}
 if(rerun_aggregate){
@@ -227,7 +220,7 @@ results_out |>
 
 # Run analysis (fleet)
 
-Next, we're going to estimate CO2 sediment efflux by flag state for each year. *This takes about 5 hours to run currently*
+Next, we're going to estimate CO2 sediment efflux by flag state for each year. *This takes about 5 hours to run*
 
 ```{r}
 if(rerun_fleet){
@@ -497,8 +490,6 @@ save_plots(emissions_plot_year,
 
 emissions_plot_year
 ```
-
-## By fleet
 
 ```{r}
 results_fleet_out %>%

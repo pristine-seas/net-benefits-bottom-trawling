@@ -180,6 +180,12 @@ vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02
 ```
 
 ```{r}
+# 19,735
+nrow(distinct(vessel_sample, year, ssvid))
+```
+
+
+```{r}
 # 4,367 vessels 
 n_distinct(vessel_sample$ssvid)
 ```
@@ -284,16 +290,7 @@ vessel_characteristics |>
   arrange(desc(crew_size))
 ```
 
-There are a number of crew size outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes.
-
-**HANDLE CREW SIZE OUTLIERS**
-
-```{r}
-crew_size_bad_ssvids <- c(250388000, # 22m boat - 143 persons
-                          232012309, # 9m boat - 115 persons
-                          235040037 # 14m boat - 97 persons
-                          )
-```
+There are a number of crew size outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes. Since we're not using crew size directly in our model, we're not going to worry about this for now. 
 
 ### Design speed
 
