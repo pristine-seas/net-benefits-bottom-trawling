@@ -30,6 +30,9 @@ source(here::here("common.R"))
 
 # Reruen SQL
 rerun_sql <- F
+
+# Place to save figures
+fig_dir <- file.path(eu_project_dir, "figures", results_version, "02-data-prep")
 ```
 
 # Add characteristics
@@ -290,7 +293,7 @@ vessel_characteristics |>
   arrange(desc(crew_size))
 ```
 
-There are a number of crew size outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes. Since we're not using crew size directly in our model, we're not going to worry about this for now. 
+There are a number of crew size outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes. Since we're not using crew size directly in our model, we're not going to worry about correcting these for now. 
 
 ### Design speed
 
@@ -714,11 +717,81 @@ bq_table(project = bq_project,
                   write_disposition = 'WRITE_TRUNCATE')
 ```
 
-## Summary tables
+# Summarize 
 
-**ADD FROM OTHER SHEET**
+## Aggregate
 
-## Country plots
+Let's first make a table with number of vessels by gear group by year to include in the SM. 
+
+```{r}
+vessel_sample_out |>
+  group_by(year, gear_group) |>
+  summarize(n = n_distinct(ssvid)) |>
+  ungroup() |>
+  group_by(year) |>
+  mutate(total = sum(n, na.rm = T)) |>
+  pivot_wider(names_from = gear_group, values_from = n) |>
+  relocate(total, .after = last_col()) |>
+  kbl(col.names = c("Year", "Beam trawlers\n(BT)", "Otter trawlers\n(OT)", "Dredges\n(TD)", "Total"),
+      align = "c") |>
+  kable_classic(full_width = T, html_font = "Arial")  |>
+  kable_styling(font_size = 16) |>
+  column_spec(5, bold = T) |>
+  save_kable(file.path(fig_dir, "vessel_sample_n_by_year_and_gear.png"))
+```
+
+Next, total vessels by flag state and gear group across all years
+
+```{r}
+vessel_sample_out |>
+  group_by(flag, gear_group) |>
+  summarize(n = n_distinct(ssvid)) |>
+  ungroup() |>
+  group_by(flag) |>
+  mutate(total = sum(n, na.rm = T)) |>
+  pivot_wider(names_from = gear_group, values_from = n) |>
+  mutate_at(vars(-flag), ~ifelse(is.na(.), "-", as.character(.))) |>
+  relocate(total, .after = last_col()) |>
+  kbl(col.names = c("Flag state", "Beam trawlers\n(BT)", "Otter trawlers\n(OT)", "Dredges\n(TD)", "Total"),
+      align = "c") |>
+  kable_classic(full_width = T, html_font = "Arial")  |>
+  kable_styling(font_size = 16) |>
+  column_spec(5, bold = T) |>
+  save_kable(file.path(fig_dir, "vessel_sample_n_by_flag_and_gear.png"))
+```
+
+Moving on to characteristics... Let's start by getting averages by year
+
+```{r}
+vessel_sample_out |>
+  group_by(year) |>
+  summarize_at(vars(length_m, tonnage_gt, engine_power_kw, aux_engine_power_kw, design_speed_knots, gear_width_m), ~mean(., na.rm =T)) |>
+  mutate_at(vars(-year), ~round(., 2)) |>
+  ungroup() |>
+  kbl(col.names = c("Year", "Length\n(m)", "GT", "Main engine\npower (kW)", "Aux. engine\npower(kW)", "Design speed\n(knots)", "Gear width\n(m)"),
+      align = "c") |>
+  kable_classic(full_width = F, html_font = "Arial")  |>
+  kable_styling(font_size = 16) |>
+  save_kable(file.path(fig_dir, "vessel_sample_characteristics_by_year.png"))
+```
+
+And then by flag. 
+
+```{r}
+vessel_sample_out |>
+  group_by(flag) |>
+  summarize_at(vars(length_m, tonnage_gt, engine_power_kw, aux_engine_power_kw, design_speed_knots, gear_width_m), ~mean(., na.rm =T)) |>
+  mutate_at(vars(-flag), ~round(., 2)) |>
+  ungroup() |>
+  kbl(col.names = c("Flag state", "Length\n(m)", "GT", "Main engine\npower (kW)", "Aux. engine\npower(kW)", "Design speed\n(knots)", "Gear width\n(m)"),
+      align = "c") |>
+  kable_classic(full_width = F, html_font = "Arial")  |>
+  kable_styling(font_size = 16) |>
+  save_kable(file.path(fig_dir, "vessel_sample_characteristics_by_flag.png"))
+```
+
+
+## By flag state
 
 ```{r}
 flags <- unique(vessel_sample_out$flag)
