@@ -719,6 +719,10 @@ bq_table(project = bq_project,
 
 # Summarize 
 
+```{r}
+vessel_sample_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds"))
+```
+
 ## Aggregate
 
 Let's first make a table with number of vessels by gear group by year to include in the SM. 
@@ -738,6 +742,17 @@ vessel_sample_out |>
   kable_styling(font_size = 16) |>
   column_spec(5, bold = T) |>
   save_kable(file.path(fig_dir, "vessel_sample_n_by_year_and_gear.png"))
+```
+
+```{r}
+# Stats for SM text 
+# 224 BT (5.13%), 4140 OT (94.80%), 3 TD (0.07%)
+vessel_sample_out |>
+  distinct(gear_group, ssvid) |>
+  group_by(gear_group) |>
+  summarize(n = n_distinct(ssvid)) |>
+  mutate(tot = sum(n)) |>
+  mutate(percent = round(n/tot*100, 2))
 ```
 
 Next, total vessels by flag state and gear group across all years
@@ -760,6 +775,19 @@ vessel_sample_out |>
   save_kable(file.path(fig_dir, "vessel_sample_n_by_flag_and_gear.png"))
 ```
 
+```{r}
+# Stats for SM text
+# 787 GBR, 667 FRA
+# 2 CYP and 2 MLT
+vessel_sample_out |>
+  distinct(flag, ssvid) |>
+  group_by(flag) |>
+  summarize(n = n_distinct(ssvid)) |>
+  mutate(tot = sum(n)) |>
+  mutate(percent = round(n/tot*100, 2)) |>
+  arrange(desc(n))
+```
+
 Moving on to characteristics... Let's start by getting averages by year
 
 ```{r}
@@ -775,6 +803,13 @@ vessel_sample_out |>
   save_kable(file.path(fig_dir, "vessel_sample_characteristics_by_year.png"))
 ```
 
+```{r}
+# Stats for SM text
+# Length: 31 m, tonnage: 507 gt, engine power: 925 km
+vessel_sample_out |>
+  summarize_at(vars(length_m, tonnage_gt, engine_power_kw), ~round(mean(., na.rm = T), 0))
+```
+
 And then by flag. 
 
 ```{r}
@@ -788,6 +823,23 @@ vessel_sample_out |>
   kable_classic(full_width = F, html_font = "Arial")  |>
   kable_styling(font_size = 16) |>
   save_kable(file.path(fig_dir, "vessel_sample_characteristics_by_flag.png"))
+```
+
+And now let's make one that's just of effort by flag. Average annual effort.  
+
+```{r}
+vessel_sample_out |>
+  mutate(fishing_kwh = fishing_hours*engine_power_kw) |>
+  group_by(flag) |>
+  summarize_at(vars(fishing_hours, fishing_kwh), ~sum(., na.rm =T)/n_distinct(year)) |>
+  mutate_at(vars(fishing_hours), ~format(round(., 0), big.mark = ",")) |>
+  mutate_at(vars(fishing_kwh), ~format(round(./1e6, 2))) |>
+  ungroup() |>
+  kbl(col.names = c("Flag state", "Fishing hours", "Fishing kWh (million)"),
+      align = "c") |>
+  kable_classic(full_width = T, html_font = "Arial")  |>
+  kable_styling(font_size = 16) |>
+  save_kable(file.path(fig_dir, "vessel_sample_effort_by_flag.png"))
 ```
 
 

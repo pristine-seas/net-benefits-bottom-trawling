@@ -60,13 +60,19 @@ cropParams <- function(params, crop_ext){
 }
 
 # Estimate swept volume ratio
-estimateSVR <- function(sv, params){
+estimateSVR <- function(sv, params, carbon_use){
+  
+  if(carbon_use == "regular"){
+    c_rast <- params$carbon
+  }else if(carbon_use == "interpolated"){
+    c_rast <- params$carbon_filled
+  }
   
   svr <- sv %>% 
     map(.f = terra::resample, 
-        y = params$carbon, 
+        y = c_rast, 
         method = "bilinear") %>% 
-    map(.f = ~.x/params$cell_km3) %>% 
+    map(.f = ~.x/c_rast) %>% 
     terra::rast() 
   
   names(svr) <- str_replace(names(sv),  "sv", "svr")
@@ -114,14 +120,15 @@ runFleetCalcs <- function(fleet_name,
                           eez_areas,
                           atmospheric_fraction = 0.55, 
                           save_dir,
-                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725
+                          co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725,
+                          c_layer = "regular"
                           ){
   
   fleet_sv <- estimateSV(effort_df = fleet_effort_df)
   
   fleet_params <- cropParams(params = params, crop_ext = crop_ext)
   
-  fleet_svr <- estimateSVR(sv = fleet_sv, params = fleet_params)
+  fleet_svr <- estimateSVR(sv = fleet_sv, params = fleet_params, carbon_use = c_layer)
   
   fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular")
   fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th")

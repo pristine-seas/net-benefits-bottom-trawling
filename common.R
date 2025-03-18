@@ -61,25 +61,20 @@ ps_data_dir <- file.path(ps_science_dir, "datasets")
 year_min <- 2016
 year_max <- 2021
 
-### Currency conversions -------------------------------------------------------
+### Currency (inflation and exchange rates) ------------------------------------
 
 # And inflation information to adjust to 2021 USD
 ref_cpi <- 271.0
-ref_cpi_eur <- 107.78333
+ref_cpi_eur <- 109.14
 
 # USD inflation rates 2010-2021
 rates <- data.frame(year = c(2010:2021),
                     cpi = c(218.1, 224.9, 229.6, 233.0, 236.7, 237.0, 240.0, 245.1, 251.1, 255.7, 258.8, 271.0)) %>%
   mutate(infl_rate = ref_cpi/cpi)
 
-# EUR inflation rates 2010-2021
-rates_eur <- read_csv(file.path(eu_project_dir, "data", "01-raw", "europe_cpi_monthly.csv")) |>
-  mutate(date = as_date(observation_date), 
-         year = year(date),
-         cpi = CP0000EZ19M086NEST) |>
-  group_by(year) |>
-  summarize(cpi = mean(cpi)) |>
-  dplyr::filter(year > 2010 & year < 2022) |>
+# EUR inflation rates 2016:2021
+eur_rates <- data.frame(year = 2016:2021,
+                        cpi = c(100.23, 101.78, 103.56, 104.80, 105.06, 109.14)) %>%
   mutate(infl_rate = ref_cpi_eur/cpi)
 
 # 2021 USD to Eur average exchange rate (ExchangeRates.org.uk)
@@ -87,10 +82,8 @@ usd_to_eur_2021 <- 0.8458
 
 ### Maps -----------------------------------------------------------------------
 # Projections
-#prj_moll <- "+proj=moll +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84"
+proj_latlon <- "EPSG:4326"
 proj_ea <- "EPSG:8857"
-# Projection
-equal_area_proj <- "EPSG:8857"
 
 # Get country outlines from Natural Earth for plotting and create map layer
 world <- ne_countries(scale = "medium", returnclass = "sf")

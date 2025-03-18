@@ -183,10 +183,10 @@ p
 ```
 ## Version #2 - Best estimate
 
-For this next plot, let's extract our reference case scenario: 
-- Fuel costs: low SFC
+Based on comparisions to published values, our reference case scenario is as follows: 
+- Fuel costs: low estimate (low SFC)
 - Labor costs: high estimate
-- CO2 emissions: low SFC
+- CO2 emissions: low estimate (low SFC)
 
 ```{r}
 net_benefits_year_best <- vessel_sample_out |>

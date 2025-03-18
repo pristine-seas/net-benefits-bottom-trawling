@@ -22,9 +22,10 @@ source(here::here("model-functions", "efflux_functions.R"))
 
 # Rerun analyses? 
 rerun_sql <- F
-rerun_aggregate <- F # Takes about 20 minutes to run
+reinterpolate_params <- F
+rerun_aggregate <- T # Takes about 20 minutes to run
 rerun_fleet <- F # Takes about 5 hours to run
-remake_param_plots <- T
+remake_param_plots <- F
 
 # Fraction of aqueous CO2 released into the atmosphere
 atmospheric_fraction <- 0.6
@@ -32,6 +33,27 @@ atmospheric_fraction <- 0.6
 # Save directory
 results_dir <- file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions")
 fig_dir <- file.path(eu_project_dir, "figures", results_version)
+```
+
+# EEZ Areas
+
+In order to later aggregate our results by EEZ area, we need to load our areas of interest in. 
+
+```{r}
+# Load EEZ index file
+eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+
+# Extract areas of interest
+eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
+  dplyr::filter(eez_id %in% eez_index$eez_id)
+
+# Load land shape file
+land_vect <- ne_countries(scale = 10, continent = "Europe", returnclass = "sv") |> 
+  terra::crop(model_ext)
+
+# Plot limits
+p_lim <- model_ext |>
+  project(from = proj_latlon, to = proj_ea)
 ```
 
 # Get binned effort
@@ -124,42 +146,58 @@ model_params$k_decay_0.01 <- model_params$k_decay*0.01
 }
 ```
 
-## Fill missing depletion values
-
-In cases where we're missing a depletion value, we need to set it to 1 so we don't accidentally remove any areas of trawling from our model. 
-
-```{r}
-#model_params$depletion_factor[is.na(model_params$depletion_factor)] <- 1
-```
-
 ## Interpolate missing carbon
 
 There are a number of locations where estimates of sedimentary carbon are missing from the data layer from Atwood et al. (2021). At a global scale, these may not be relevant. However, since many of them pertain to coastal areas in Europe they will likely be relevant for our analysis. 
 
 ```{r}
-#plot(model_params$carbon)
+if(reinterpolate_params){
+  
+  # Crop carbon layer to study area and mask using study area vector
+  carbon_study_area <- model_params$carbon |>
+    terra::crop(model_ext)
+  
+  # Total amount of carbon in model extent
+  c_in_study_area <- terra::global(carbon_study_area, sum, na.rm = T)/1e9 # 97.3 billion tons of C
+  plot(carbon_study_area)
+
+  # Interpolate using focal (150x150 pixel moving window)
+  focal_window <- matrix(1, nrow = 149, ncol = 149)
+
+  # Apply focal mean to fill gaps (NA values only)
+  filled_raster <- focal(carbon_study_area, w = focal_window, fun = mean, na.policy = "only")
+
+  # Combine with original layer
+  carbon_rast_filled <- cover(carbon_study_area, filled_raster)
+  
+  # Total amount of carbon in study area - extrapolated
+  c_in_study_area_extrap <- terra::global(carbon_rast_filled, sum, na.rm = T)/1e9 # 134.4 billion tons of C
+  plot(carbon_rast_filled)
+  
+  # Save
+ writeRaster(carbon_rast_filled, file.path(eu_project_dir, "data", results_version, "02-processed", "carbon_raster_interpolated_150x150.tif"),
+             overwrite = T)
+
+}else{
+  
+  carbon_rast_filled <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "carbon_raster_interpolated_150x150.tif"))
+  
+}
+
+  model_params$carbon_filled <- resample(carbon_rast_filled, model_params$carbon)
+  names(model_params$carbon_filled) <- "carbon"
 ```
 
+## Fill missing depletion and labile fraction values
 
-# EEZ Areas
-
-In order to later aggregate our results by EEZ area, we need to load our areas of interest in. 
+Let's also make sure that we're not missing any depletion values or fractions of labile carbon. In cases where we're missing a depletion value, we're going to set it to 1 (no record of historical depletion). In cases where we're missing a labile fraction value, we're going to set it to 0.04 (sandy sediments). 
 
 ```{r}
-# Load EEZ index file
-eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+# Depletion facors
+model_params$depletion_factor[is.na(model_params$depletion_factor)] <- 1
 
-# Extract areas of interest
-eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
-  dplyr::filter(eez_id %in% eez_index$eez_id)
-
-# Load land shape file
-land_vect <- ne_countries(scale = 10, continent = "Europe", returnclass = "sv") |> 
-  terra::crop(model_ext)
-
-# Plot limits
-p_lim <- model_ext |>
-  project(from = "EPSG:4326", to = equal_area_proj)
+# Fraction of carbon that is labile 
+model_params$p_labile[is.na(model_params$p_labile)] <- 0.04
 ```
 
 # Run analysis (aggregate)
@@ -196,12 +234,13 @@ if(rerun_aggregate){
   
   ### Get the CO2 efflux results ---
   results <- runFleetCalcs(fleet_name = "ALL", 
-                               fleet_effort_df = fleet_effort_aggregate_binned, 
-                               params = model_params, 
-                               crop_ext = model_ext, 
-                               eez_areas = eez_areas_of_interest, 
-                               atmospheric_fraction = atmospheric_fraction, 
-                               save_dir = results_dir) %>%
+                           fleet_effort_df = fleet_effort_aggregate_binned, 
+                           params = model_params, 
+                           crop_ext = model_ext, 
+                           eez_areas = eez_areas_of_interest, 
+                           atmospheric_fraction = atmospheric_fraction, 
+                           save_dir = results_dir,
+                           c_layer = "interpolated") %>%
     arrange(year)
 
   # Apply carbon values
@@ -249,6 +288,7 @@ results_out |>
   kbl(col.names = c("Year", "10th k", "k", "10th k", "k", "10th k", "k"),
       align = "c") |>
   kable_classic(full_width = T, html_font = "Arial") |>
+  kable_styling(font_size = 16) |>
   add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, billion €)" = 2, "CO2 value\n(high SCC, billion €)" = 2)) |>
   save_kable(file.path(fig_dir, "current-net-benefits", "sediment_emissions_ALL_by_year_and_k.png"))
 ```

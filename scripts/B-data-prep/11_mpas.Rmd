@@ -312,7 +312,7 @@ mapEffort <- function(effort_raster, effort_units = "fishing_kwh",
                                    trans = "log10",
                                    limits = p_lim,
                                    breaks = p_breaks)+
-  coord_sf(expand = FALSE, crs = equal_area_proj)+
+  coord_sf(expand = FALSE, crs = proj_ea)+
   ggthemes::theme_map()+
   ggplot2::labs(title = p_title,
                 subtitle = p_subtitle,
@@ -548,7 +548,7 @@ wdpa_mpas_all_plot <- ggplot() +
                              col = "black",
                              linewidth = 0.1)+
   scale_fill_manual(values = protection_pal, na.value = "transparent", na.translate = F)+
-  coord_sf(expand = FALSE, crs = equal_area_proj)+
+  coord_sf(expand = FALSE, crs = proj_ea)+
   ggthemes::theme_map()+
   labs(fill = "Protection level")+
   theme(title = element_markdown(),

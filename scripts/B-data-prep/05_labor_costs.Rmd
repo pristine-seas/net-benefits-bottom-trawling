@@ -33,13 +33,6 @@ vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02
 
 In order to estimate labor costs across our vessels, we first need to calculate estimates of average labor costs per vessel, per day, per employee, per unit effort, etc. Where it has been differentiated in the data, we're including crew wages and the value of unpaid labor. 
 
-```{r}
-# Inflation rates relative to 2021
-eur_rates <- data.frame(year = 2016:2021,
-                       cpi = c(100.23, 101.78, 103.56, 104.80, 105.06, 109.14)) %>%
-  mutate(infl_rate = cpi[year == 2021]/cpi)
-```
-
 ## Iceland
 
 The original values were in million ISK, and we've already converted these into nominal Euros. We then need to inflate these to 2021 Euros. 
@@ -260,7 +253,7 @@ To estimate the portion of labor costs for each vessel-year corresponding to fis
 frac_fishing_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds")) |>
   dplyr::select(ssvid, year, eez, eez_frac_fishing)
 
-# 44,204 rows - we have all we started with
+# 44,204 rows
 labor_costs_eez_out <- vessel_sample |>
   left_join(frac_fishing_by_eez, by = c("year", "ssvid", "eez")) |>
   mutate(eez_frac_fishing = ifelse(is.na(eez_frac_fishing), 0, eez_frac_fishing)) |> # 1 entry
@@ -286,14 +279,14 @@ write_rds(labor_costs_eez_out, file.path(eu_project_dir, "data", results_version
 labor_costs_eez_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_labor_costs_2016_2021.rds"))
 ```
 
-
 ```{r}
 labor_costs_range_plot <- labor_costs_eez_out %>% 
   group_by(flag) %>% 
   summarise(labor_cost_low_eur = sum(labor_cost_low_eur, na.rm = T)/n_distinct(year),
             labor_cost_high_eur = sum(labor_cost_high_eur, na.rm = T)/n_distinct(year)) %>%
   ggplot()+
-  geom_linerange(aes(x = flag, ymin = labor_cost_low_eur/1e6, ymax = labor_cost_high_eur/1e6), color = net_benefits_pal[2], size = 2)+
+  #geom_linerange(aes(x = flag, ymin = labor_cost_low_eur/1e6, ymax = labor_cost_high_eur/1e6), color = net_benefits_pal[2], size = 2)+
+  geom_bar(aes(x = flag, y = labor_cost_high_eur/1e6), fill = net_benefits_pal[2], stat = "identity") +
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+

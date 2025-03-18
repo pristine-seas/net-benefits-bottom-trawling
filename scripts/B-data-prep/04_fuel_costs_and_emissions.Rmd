@@ -32,7 +32,7 @@ vessel_characteristics <- read_rds(file.path(eu_project_dir, "data", results_ver
 
 # Rerun other sql? 
 new_vessel_list <- F
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Get all AIS positions for vessels in our sample
@@ -222,6 +222,7 @@ WITH
   
 }
 ```
+
 # Calculate fuel consumption and fuel cost
 
 Fuel consumption (C) is estimated the same way as Sala et al. 2018 following the European Environmental Agency's (EEA) methodology for estimating emissions fromm the shipping industry. The general formula to estimate fuel consumption (C) for each vessel (i) at AIS position (j) is:  
@@ -367,7 +368,7 @@ WITH
 We are now going to allocate fuel consumption, fuel costs, fishing days, and active days among all the EEZs in which a vessel fished in a given year. This ensures we're accounting for all transit time associated with fishing activity and makes sure we're not double counting fishing and active days. 
 
 ```{r}
-# 44,203 rows - we've lost a single row 
+# 44,203 rows
 fuel_costs_by_eez_study_area <- fuel_costs_all |>
   mutate_at(vars(c(contains("days"), contains("fuel"))), ~.*eez_frac_fishing) |>
   dplyr::filter(eez %in% eez_index$eez_id) |>
@@ -402,41 +403,14 @@ fuel_cost_adj <- fuel_costs_by_eez_study_area %>%
 
 # Compare
 
-Let's look at total fuel costs by year, and quickly compare these to our published sources to gut-check values before we move on. 
-
-In the previous version of this analysis... For 2020, we estimated fuel costs to be between roughly 767 million - 1.06 billion euros. For 2021, our values were higher at 976 million - 1.34 billion euros.
-
-In this version... we estimate fuel costs to be between 768 million and 1.05 billion euros. For 2021, our values are higher at 1.16 billion euros to 1.59 billion euros.  
-
-```{r}
-fuel_cost_adj %>%
-  group_by(year) %>%
-  summarize_at(vars(total_fuel_cost_low_eur, total_fuel_cost_high_eur), ~(sum(., na.rm = T)/1e9)) %>% 
-  tail(2)
-```
-How about if we only look at EU countries? 
-
-The 2022 EU economic report says that the entire EU LSF (of which our vessels are only a part), spent 515 million euros and 704 million euros on energy costs in 2020 and 2021. 
-
-In the previous version of this analysis... Our fuel cost estimates for just EU vessels were roughtly 371-509 million euros for 2020 and 443-603 million euros for 2021.
-
-In this version... We estimate between 351 million and 473 million for 2020 and between 500 and 678 million for 2021. Looks reasonable. 
-
-```{r}
-fuel_cost_adj %>%
-  dplyr::filter(flag %in% c(eu_states_iso3)) %>%
-  group_by(year) %>%
-  summarize_at(vars(total_fuel_cost_low_eur, total_fuel_cost_high_eur), ~(sum(., na.rm = T)/1e9)) %>%
-  tail(2)
-```
+## Fuel consumption
 
 Let's also look at fuel consumption in liters. Assuming 1 mt of fuel is ~ 1388.9 liters... 
 
-Previous version: we estimated that between 1.9 and 2.6 billion liters of fuel were consumed by the fleet in 2021.
-Current version: we estimate that between 3.00 and 4.11 billion liters of fuel were consumed by the fleet in 2021. 
-
 ```{r}
-# Fuel costs by year 
+# Fuel consumption by year 
+# 2020: 2.61 - 3.55 billion liters
+# 2021: 3 - 4.11 billion liters
 fuel_cost_adj %>% 
   group_by(year) %>% 
   summarize_at(vars(total_fuel_consumption_low_mt, total_fuel_consumption_high_mt), ~(sum(., na.rm = T)*1388.9)/1e9) |>
@@ -444,15 +418,41 @@ fuel_cost_adj %>%
   tail(2)
 ```
 
-If we again filter to only consider EU states, we estimate that roughly between 1.29 million and 1.75 billion liters were consumed in 2021. The value for energy consumption for the entire EU LSF is given as 1.3 billion liters, so we might be a little high. 
+If we again filter to only consider EU states, we estimate that roughly between 1.19 million and 1.75 billion liters were consumed in 2021. The 2022 EU Economic Report says that the entire EU fishing fleet consumed 
 
 ```{r}
-# Fuel costs by year 
+# Fuel consumption by year (EU only)
+# 2020: 1.19 - 1.61 billion liters
+# 2021: 1.29 - 1.75 billion liters
 fuel_cost_adj %>% 
   dplyr::filter(flag %in% c(eu_states_iso3)) %>%
   group_by(year) %>% 
   summarize_at(vars(total_fuel_consumption_low_mt, total_fuel_consumption_high_mt), ~(sum(., na.rm = T)*1388.9)/1e9) |>
   dplyr::mutate_if(is.numeric, round, 2) %>%
+  tail(2)
+```
+
+Let's look at total fuel costs by year, and quickly compare these to our published sources to gut-check values before we move on. 
+
+```{r}
+# Fuel costs by year 
+# 2020: 768 - 1045 million EUR
+# 2021: 1164 - 1594 million EUR
+fuel_cost_adj %>%
+  group_by(year) %>%
+  summarize_at(vars(total_fuel_cost_low_eur, total_fuel_cost_high_eur), ~round((sum(., na.rm = T)/1e6), 0)) %>% 
+  tail(2)
+```
+The 2022 EU economic report says that the entire EU LSF (of which our vessels are only a part), spent 515 million euros and 704 million euros on energy costs in 2020 and 2021. 
+
+```{r}
+# Fuel costs by year 
+# 2020: 351 - 474 million EUR
+# 2021: 500 - 679 million EUR
+fuel_cost_adj %>%
+  dplyr::filter(flag %in% c(eu_states_iso3)) %>%
+  group_by(year) %>%
+  summarize_at(vars(total_fuel_cost_low_eur, total_fuel_cost_high_eur), ~round((sum(., na.rm = T)/1e6), 0)) %>%
   tail(2)
 ```
 
@@ -505,7 +505,8 @@ fuel_consumption_range_plot <- fuel_costs_emissions_out %>%
   summarise(fuel_low = (sum(total_fuel_consumption_low_mt, na.rm = T)*1388.9)/n_distinct(year),
             fuel_high = (sum(total_fuel_consumption_high_mt, na.rm = T)*1388.9)/n_distinct(year)) %>%
   ggplot()+
-  geom_linerange(aes(x = flag, ymin = fuel_low/1e6, ymax = fuel_high/1e6), color = net_benefits_pal[2], size = 2)+
+  #geom_linerange(aes(x = flag, ymin = fuel_low/1e6, ymax = fuel_high/1e6), color = net_benefits_pal[2], size = 2)+
+  geom_bar(aes(x = flag, y = fuel_low/1e6), fill = net_benefits_pal[2], stat = "identity") +
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
@@ -526,7 +527,8 @@ fuel_cost_range_plot <- fuel_costs_emissions_out %>%
   summarise(fuel_cost_low = sum(total_fuel_cost_low_eur, na.rm = T)/n_distinct(year),
             fuel_cost_high = sum(total_fuel_cost_high_eur, na.rm = T)/n_distinct(year)) %>%
   ggplot()+
-  geom_linerange(aes(x = flag, ymin = fuel_cost_low/1e6, ymax = fuel_cost_high/1e6), color = net_benefits_pal[2], size = 2)+
+  #geom_linerange(aes(x = flag, ymin = fuel_cost_low/1e6, ymax = fuel_cost_high/1e6), color = net_benefits_pal[2], size = 2)+
+  geom_bar(aes(x = flag, y = fuel_cost_low/1e6), fill = net_benefits_pal[2], stat = "identity") +
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
@@ -549,7 +551,8 @@ fuel_emissions_range_plot <- fuel_costs_emissions_out %>%
   summarise(fuel_emissions_low = sum(co2_emissions_fuel_low, na.rm = T)/n_distinct(year),
             fuel_emissions_high = sum(co2_emissions_fuel_high, na.rm = T)/n_distinct(year)) %>%
   ggplot()+
-  geom_linerange(aes(x = flag, ymin = fuel_emissions_low/1e6, ymax = fuel_emissions_high/1e6), color = net_benefits_pal[2], size = 2)+
+  #geom_linerange(aes(x = flag, ymin = fuel_emissions_low/1e6, ymax = fuel_emissions_high/1e6), color = net_benefits_pal[2], size = 2)+
+  geom_bar(aes(x = flag, y = fuel_emissions_low/1e6), fill = net_benefits_pal[2], stat = "identity") +
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
@@ -565,47 +568,46 @@ fuel_emissions_range_plot
 ```
 
 ```{r}
-fuel_emissions_value_range_plot_low_scc <- fuel_costs_emissions_out %>% 
+fuel_emissions_value_range_plot <- fuel_costs_emissions_out %>% 
   group_by(flag) %>% 
   summarise(fuel_e_value_low = sum(c_value_fuel_low, na.rm = T)/n_distinct(year),
-            fuel_e_values_high = sum(c_value_fuel_high, na.rm = T)/n_distinct(year)) %>%
+            fuel_e_values_high = sum(c_value_fuel_low_infl, na.rm = T)/n_distinct(year)) %>%
   ggplot()+
-  geom_linerange(aes(x = flag, ymin = fuel_e_value_low/1e6, ymax = fuel_e_values_high/1e6), color = net_benefits_pal[2], size = 2)+
+  geom_linerange(aes(x = flag, ymin = fuel_e_value_low/1e6, ymax = fuel_e_values_high/1e6), color = net_benefits_pal[2], size = 4)+
   theme_basic_html()+
   theme(axis.text.x = element_text(angle = 45))+
   scale_y_continuous(labels = scales::comma)+
   labs(x = "Flag state",
-       y = "Avg. value of CO2 emissions from fuel\nper year (million EUR)",
-       subtitle = "Low SCC")
+       y = "Avg. value of CO2 emissions from fuel\nper year (million EUR)")
 
-save_plots(fuel_emissions_value_range_plot_low_scc,
-           file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fuel_co2_emissions_value_lowSCC_by_flag_all_years_avg.png"),
+save_plots(fuel_emissions_value_range_plot,
+           file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fuel_co2_emissions_value_by_flag_all_years_avg.png"),
            width_in = 6,
            height_in = 4.5)
 
-fuel_emissions_value_range_plot_low_scc
+fuel_emissions_value_range_plot
 ```
 
 ```{r}
-fuel_emissions_value_range_plot_high_scc <- fuel_costs_emissions_out %>% 
-  group_by(flag) %>% 
-  summarise(fuel_e_value_low = sum(c_value_fuel_low_infl, na.rm = T)/n_distinct(year),
-            fuel_e_values_high = sum(c_value_fuel_high_infl, na.rm = T)/n_distinct(year)) %>%
-  ggplot()+
-  geom_linerange(aes(x = flag, ymin = fuel_e_value_low/1e6, ymax = fuel_e_values_high/1e6), color = net_benefits_pal[2], size = 2)+
-  theme_basic_html()+
-  theme(axis.text.x = element_text(angle = 45))+
-  scale_y_continuous(labels = scales::comma)+
-  labs(x = "Flag state",
-       y = "Avg. value of CO2 emissions from fuel\nper year (million EUR)",
-       subtitle = "High SCC")
-
-save_plots(fuel_emissions_value_range_plot_high_scc,
-           file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fuel_co2_emissions_value_highSCC_by_flag_all_years_avg.png"),
-           width_in = 6,
-           height_in = 4.5)
-
-fuel_emissions_value_range_plot_high_scc
+# fuel_emissions_value_range_plot_high_scc <- fuel_costs_emissions_out %>% 
+#   group_by(flag) %>% 
+#   summarise(fuel_e_value_low = sum(c_value_fuel_low_infl, na.rm = T)/n_distinct(year),
+#             fuel_e_values_high = sum(c_value_fuel_high_infl, na.rm = T)/n_distinct(year)) %>%
+#   ggplot()+
+#   geom_linerange(aes(x = flag, ymin = fuel_e_value_low/1e6, ymax = fuel_e_values_high/1e6), color = net_benefits_pal[2], size = 2)+
+#   theme_basic_html()+
+#   theme(axis.text.x = element_text(angle = 45))+
+#   scale_y_continuous(labels = scales::comma)+
+#   labs(x = "Flag state",
+#        y = "Avg. value of CO2 emissions from fuel\nper year (million EUR)",
+#        subtitle = "High SCC")
+# 
+# save_plots(fuel_emissions_value_range_plot_high_scc,
+#            file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fuel_co2_emissions_value_highSCC_by_flag_all_years_avg.png"),
+#            width_in = 6,
+#            height_in = 4.5)
+# 
+# fuel_emissions_value_range_plot_high_scc
 ```
 
 ### Combo plot 
@@ -613,14 +615,13 @@ fuel_emissions_value_range_plot_high_scc
 ```{r}
 figS8 <- fuel_consumption_range_plot /
   fuel_cost_range_plot / 
-  fuel_emissions_value_range_plot_low_scc /
-  fuel_emissions_value_range_plot_high_scc +
-  plot_annotation(tag_levels = "A") + plot_layout(heights = c(1,1,1,1))
+  fuel_emissions_value_range_plot +
+  plot_annotation(tag_levels = "A") + plot_layout(heights = c(1,1,1))
   
 save_plots(figS8,
            file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fuel_summary_plot.png"),
            width_in = 5,
-           height_in = 11)
+           height_in = 8)
 
 figS8
 ```
