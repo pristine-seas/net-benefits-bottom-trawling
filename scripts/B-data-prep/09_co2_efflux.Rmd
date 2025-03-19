@@ -21,11 +21,11 @@ bq_dataset <- "prj_europe_trawling"
 source(here::here("model-functions", "efflux_functions.R"))
 
 # Rerun analyses? 
-rerun_sql <- F
-reinterpolate_params <- F
-rerun_aggregate <- T # Takes about 20 minutes to run
-rerun_fleet <- F # Takes about 5 hours to run
-remake_param_plots <- F
+rerun_sql <- F # Not needed unless there's a new vessel list
+reinterpolate_params <- F # Takes about 10 minutes
+rerun_aggregate <- F # Takes about 20 minutes
+rerun_fleet <- F # Takes about 5 hours
+remake_param_plots <- T # Not needed unless params are reinterpolated
 
 # Fraction of aqueous CO2 released into the atmosphere
 atmospheric_fraction <- 0.6
@@ -193,12 +193,27 @@ if(reinterpolate_params){
 Let's also make sure that we're not missing any depletion values or fractions of labile carbon. In cases where we're missing a depletion value, we're going to set it to 1 (no record of historical depletion). In cases where we're missing a labile fraction value, we're going to set it to 0.04 (sandy sediments). 
 
 ```{r}
-# Depletion facors
+if(rerun_aggregate | rerun_fleet | remake_param_plots){
+# Depletion factors
 model_params$depletion_factor[is.na(model_params$depletion_factor)] <- 1
 
 # Fraction of carbon that is labile 
 model_params$p_labile[is.na(model_params$p_labile)] <- 0.04
+}
 ```
+
+## Crop model params
+
+```{r}
+if(rerun_aggregate | rerun_fleet | remake_param_plots){
+  
+  # Crop parameters 
+  model_params <- terra::crop(model_params,
+                              model_ext)
+
+}
+```
+
 
 # Run analysis (aggregate)
 
@@ -247,6 +262,7 @@ if(rerun_aggregate){
   results_out <- results %>%
     mutate(c_value_sediment_low = co2_emissions_mt * 51 * 0.85, # Convert to Euros
            c_value_sediment_high = co2_emissions_mt * 190 * 0.85) 
+
   
   # Save
   write_rds(results_out, file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
@@ -290,7 +306,7 @@ results_out |>
   kable_classic(full_width = T, html_font = "Arial") |>
   kable_styling(font_size = 16) |>
   add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, billion €)" = 2, "CO2 value\n(high SCC, billion €)" = 2)) |>
-  save_kable(file.path(fig_dir, "current-net-benefits", "sediment_emissions_ALL_by_year_and_k.png"))
+  save_kable(file.path(fig_dir, "03-current-net-benefits", "sediment_emissions_ALL_by_year_and_k.png"))
 ```
 
 Let's also make a map of total estimated CO2 emissions by pixel. 
@@ -314,7 +330,7 @@ co2_emissions_per_m2_by_pixel_plot <- ggplot()+
   tidyterra::geom_spatraster(data = co2_emissions_per_m2_rast_avg, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
-  coord_sf(expand = FALSE, crs = equal_area_proj, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
   ggthemes::theme_map()+
   tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
                                    trans = "log10",
@@ -450,7 +466,7 @@ results_fleet |>
 Let's also make a map of total estimated CO2 emissions by pixel for vessels flagged to each state. 
 
 ```{r}
-for (i in 20:length(flags)){
+for (i in 1:length(flags)){
   
 # Load results raster
 results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "flag-state", paste0("sediment_emissions_pixel_", flags[i], ".tif")))
@@ -469,7 +485,7 @@ co2_emissions_per_m2_by_pixel_plot_f <- ggplot()+
   tidyterra::geom_spatraster(data = co2_emissions_per_m2_rast_avg_f, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
-  coord_sf(expand = FALSE, crs = equal_area_proj, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
   ggthemes::theme_map()+
   tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
                                    trans = "log10",
@@ -503,7 +519,7 @@ carbon_mt_by_pixel_plot <- ggplot() +
   tidyterra::geom_spatraster(data = model_params$carbon, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
-  coord_sf(expand = FALSE, crs = equal_area_proj, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
   ggthemes::theme_map()+
   scale_fill_viridis_c(na.value = NA)+
                        # limits = c(0, 0.05), oob=scales::squish,
@@ -528,15 +544,13 @@ First, let's just plot carbon (mt/m2) by pixel.
 if(remake_param_plots){
   
 carbon_mt_per_m2_rast <- model_params$carbon/(model_params$cell_km2*1e6)
-p_lim <- model_ext |>
-  project(from = "EPSG:4326", to = equal_area_proj)
 
 # Make a map of carbon stores by pixel
 carbon_mt_per_m2_by_pixel_plot <- ggplot() +
   tidyterra::geom_spatraster(data = carbon_mt_per_m2_rast, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
-  coord_sf(expand = FALSE, crs = equal_area_proj, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
   ggthemes::theme_map()+
   scale_fill_viridis_c(na.value = NA,
                        limits = c(0, 0.05), oob=scales::squish,
@@ -554,6 +568,37 @@ ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "ca
 }
 ```
 
+Let's do the same for the interpolated layer
+
+```{r}
+if(remake_param_plots){
+  
+carbon_mt_per_m2_rast_filled <- model_params$carbon_filled/(model_params$cell_km2*1e6)
+
+# Make a map of carbon stores by pixel
+carbon_mt_per_m2_by_pixel_plot_filled <- ggplot() +
+  tidyterra::geom_spatraster(data = carbon_mt_per_m2_rast_filled, na.rm = T)+
+  geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
+  tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  ggthemes::theme_map()+
+  scale_fill_viridis_c(na.value = NA,
+                       limits = c(0, 0.05), oob=scales::squish,
+                       labels = c("0", "0.01", "0.02", "0.03", "0.04", "≥0.05"))+
+  labs(fill = "Organic carbon in first m \nof sediment (mt/m2)")+
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown(),
+        legend.position = "bottom",
+        legend.direction = "horizontal",
+        legend.title.position = "top",
+        legend.key.width = unit(5, "lines"),
+        legend.key.height = unit(1, "lines"))
+  
+ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "carbon_mt_per_m2_map_interpolated.png"))
+}
+```
+
+
 Next - depletion factors. 
 
 ```{r}
@@ -564,7 +609,7 @@ depletion_by_pixel_plot <- ggplot()+
   tidyterra::geom_spatraster(data = model_params$depletion_factor, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
-  coord_sf(expand = FALSE, crs = equal_area_proj, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
   ggthemes::theme_map()+
   scale_fill_distiller(palette = "Oranges", direction = -1, na.value = NA, limits = c(0,1))+
   labs(fill = "Depletion factor")+
@@ -590,7 +635,7 @@ p_labile_by_pixel_plot <- ggplot()+
   tidyterra::geom_spatraster(data = model_params$p_labile, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
-  coord_sf(expand = FALSE, crs = equal_area_proj, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
   ggthemes::theme_map()+
   scale_fill_distiller(palette = "PuRd", direction = 1, na.value = NA)+
   labs(fill = "Prop. labile carbon")+
@@ -616,7 +661,7 @@ k_by_pixel_plot <- ggplot()+
   tidyterra::geom_spatraster(data = model_params$k_decay, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
-  coord_sf(expand = FALSE, crs = equal_area_proj, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
   ggthemes::theme_map()+
   scale_fill_distiller(palette = "PiYG", direction = 1, na.value = NA, limits = c(0,14))+
   labs(fill = "First-order degredation rate constant")+
@@ -632,72 +677,3 @@ ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fi
 
 }
 ```
-
-
-
-
-
-```{r}
-# Graph by year - this is the aggregate version. Did we really have that much less effort in 2020? We must have...
-emissions_plot_year <- results_out %>%
-  ggplot() +
-  geom_point(aes(x=year, y=co2_emissions_mt/1e6)) +
-  geom_line(aes(x=year, y=co2_emissions_mt/1e6)) +
-  labs(x = "Year",
-       y = "CO2 emissions from sediment disturbance (million mt)") +
-  theme_basic_html()
-
-save_plots(emissions_plot_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_year.png"),
-           width_in = 6,
-           height_in = 4)
-
-emissions_plot_year
-```
-
-```{r}
-results_fleet_out %>%
-  group_by(fleet) %>%
-  summarize_at(vars(contains("emissions"), contains("c_value")), ~(sum(., na.rm = T)/6)/1e6)
-```
-
-```{r}
-# Graph by flag and year
-emissions_plot_fleet_year <- results_fleet_out %>%
-  ggplot() +
-  geom_point(aes(x=year, y=co2_emissions_mt/1e6)) +
-  geom_line(aes(x=year, y=co2_emissions_mt/1e6)) +
-  labs(x = "Year",
-       y = "CO2 emissions from sediment disturbance (million mt)") +
-  theme_basic_html()+
-  facet_wrap(~fleet, ncol = 4, scales = "free_y")
-
-save_plots(emissions_plot_fleet_year,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "co2_emissions_from_sediment_by_flag_year.png"),
-           width_in = 6,
-           height_in = 6.5)
-
-emissions_plot_fleet_year
-```
-
-```{r}
-fuel_emission_value_range_plot <- results_fleet_out %>%
-  group_by(fleet) %>%
-  summarize(c_value_usd_low = sum(c_value_usd_low, na.rm = T)/6,
-            c_value_usd_high = sum(c_value_usd_high, na.rm = T)/6) %>%
-  ggplot()+
-  geom_errorbar(aes(x = fleet, ymin = c_value_usd_low/1e6, ymax = c_value_usd_high/1e6))+
-  theme_basic_html()+
-  theme(axis.text.x = element_text(angle = 45))+
-  scale_y_continuous(labels = scales::comma)+
-  labs(x = "Flag state",
-       y = "Avg. value of CO2 emissions from sediment \ndisturbance per year (million USD)")
-
-save_plots(fuel_emission_value_range_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", "emissions", "sediment_emissions_value_by_flag_all_years_avg.png"),
-           width_in = 6,
-           height_in = 4)
-
-fuel_emission_value_range_plot
-```
-

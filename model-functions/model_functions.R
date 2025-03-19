@@ -39,7 +39,7 @@ FuelCosts <- function(E_active_kwh, frac_fishing, p_fuel_usd_mt, KW, avg_KW, avg
   # Combine
   fuel_consumed_mt_out <- (fuel_consumed_g + fuel_consumed_g_aux)/1e6
   fuel_consumed_l_out <- fuel_consumed_mt_out * 1388.9 # 1 mt = 1388.9 litres
-  fuel_cost_out <- fuel_consumed_mt_out * (p_fuel_usd_mt*1.5)
+  fuel_cost_out <- fuel_consumed_mt_out * (p_fuel_usd_mt)
   
   return(list(fuel_consumed_l = fuel_consumed_l_out,
               fuel_consumed_mt = fuel_consumed_mt_out,

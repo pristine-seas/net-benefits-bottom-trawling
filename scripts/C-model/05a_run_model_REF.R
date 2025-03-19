@@ -17,14 +17,14 @@ sapply(list.files(here::here("model-functions"), pattern = "*.R", full.names = T
 bio_version <- "REF"
 
 # Directory to save figures
-fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "AUG-24", bio_version)
+fig_dir <- file.path(eu_project_dir, "figures", results_version, "05-projections")
 
 ### ----------------------------------------------------------------------------
 # Step 1: Load inputs ----------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_AUG2024.Rdata"))
+load(file.path(eu_project_dir, "data", "02-processed", results_version, "aggregate_model_input_best.Rdata"))
 
 ### ----------------------------------------------------------------------------
 # Step 2: Run Model (BAU)  -----------------------------------------------------
@@ -61,7 +61,7 @@ rbe <- map_df(effort_mult, RunModel,
 all_plots <- ProjectionPlots(dat = rbe,
                              x_var = "tot_effort_multiplier", 
                              x_lab = "Effort relative to BAU", 
-                             y_lab = "Value (billion US$)", y_conversion = 1e9, 
+                             y_lab = "Value (billion EUR)", y_conversion = 1e9, 
                              width_in = 7.5, height_in = 8.5, 
                              save_path = file.path(fig_dir, "all_variables_as_function_of_effort_30_years.png"))
 
@@ -81,9 +81,9 @@ p_dat <- rbe %>%
   arrange(desc(tot_effort_multiplier), SCC)
 
 # Where do the maximums occure? 
-p_dat |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # 0.92
-p_dat |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # 0.28 low, 0.01 high
-p_dat |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # 0.65 for high SCC, 0.01 for high SCC
+p_dat |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # Previously: 0.92; Now: 0.95
+p_dat |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # Previously: 0.28 low SCC, 0.01 high SCC; Now: 0.22 low SCC, 0.01 high SCC
+p_dat |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # Previously: 0.65 low SCC, 0.01 for high SCC; Now: 0.66 low SCC, 0.01 high SCC
 
 # Plot - Public vs. Private benefits as a function of effort (absolute) --------
 p_abs <- p_dat %>%
@@ -93,9 +93,9 @@ p_abs <- p_dat %>%
   scale_color_gradient2(mid = "grey", low = "red", high = "blue", midpoint = 0)+
   geom_point(aes_string(x = "public_net_benefits", y = "private_net_benefits", size = "tot_effort_multiplier", color = "net_benefits"))+
   theme_basic_html()+                                                          
-  labs(x = "Public net benefits\n(billion USD)", 
-       y = "Private net benefits\n(billion USD)",
-       color = "Net benefits\n(billion USD)")+
+  labs(x = "Public net benefits\n(billion EUR)", 
+       y = "Private net benefits\n(billion EUR)",
+       color = "Net benefits\n(billion EUR)")+
   guides(size = "none")+
   facet_wrap(~SCC, ncol = 2, scales = "free_x")
 
@@ -150,7 +150,6 @@ p_simple <- p_dat %>%
 ggsave(file.path(fig_dir, "private_vs_public_benefits_as_function_of_effort_2050_percent_change_simple.png"), 
        width = 8, height = 4) 
 
-
 ### Absolute net benefits vs effort plots (public vs. private) --------------------------
 p_simple_abs <- p_dat %>%
   gather("variable", "percent_change", c(public_net_benefits, private_net_benefits, net_benefits)) |>
@@ -168,7 +167,7 @@ p_simple_abs <- p_dat %>%
   scale_x_continuous(labels = scales::percent)+
   facet_grid(~ panel, scales = "free_y")+
   labs(x = "Decrease in effort relative to BAU", 
-       y = "Net benefits (billion USD)",
+       y = "Net benefits (billion EUR)",
        lty = "SCC")+
   guides(color = "none")
 
@@ -202,9 +201,9 @@ p_dat_npv <- rbe_npv %>%
   arrange(desc(tot_effort_multiplier), SCC)
 
 # Where do the maximums occure? 
-p_dat_npv |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # Current effort
-p_dat_npv |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # 0.04 low, 0.01 high
-p_dat_npv |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # 0.72 for low SCC, 0.01 for high SCC
+p_dat_npv |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # Previously: Current effort; Now: 0.86
+p_dat_npv |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # Previously: 0.04 low, 0.01 high; Now: 0.01 for both
+p_dat_npv |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # Previously: 0.72 for low SCC, 0.01 for high SCC; Now: 0.45 for low SCC, 0.01 for high SCC
 
 # Plot - Public vs. Private benefits as a function of effort (absolute) --------
 p_abs_npv <- p_dat_npv %>%
@@ -214,9 +213,9 @@ p_abs_npv <- p_dat_npv %>%
   geom_point(aes_string(x = "public_net_benefits", y = "private_net_benefits", size = "tot_effort_multiplier", color = "net_benefits"))+
   scale_color_gradient2(mid = "grey", low = "red", high = "blue", midpoint = 0)+
   theme_basic_html()+                                                          
-  labs(x = "Public net benefits\n(billion USD)", 
-       y = "Private net benefits\n(billion USD)",
-       color = "Net benefits\n(billion USD)")+
+  labs(x = "Public net benefits\n(billion EUR)", 
+       y = "Private net benefits\n(billion EUR)",
+       color = "Net benefits\n(billion EUR)")+
   guides(size = "none")+
   facet_wrap(~SCC, ncol = 2, scales = "free_x")
 
@@ -288,7 +287,7 @@ p_simple_abs <- p_dat_npv %>%
   scale_x_continuous(labels = scales::percent)+
   facet_grid(~ panel, scales = "free_y")+
   labs(x = "Decrease in effort relative to BAU", 
-       y = "Net benefits (billion USD)",
+       y = "Net benefits (billion EUR)",
        lty = "SCC")+
   guides(color = "none")
 
@@ -298,18 +297,18 @@ ggsave(file.path(fig_dir, "private_vs_public_benefits_as_function_of_effort_10_y
 ### ----------------------------------------------------------------------------
 # Step 5: Main text plot ------------------------
 ### ----------------------------------------------------------------------------
-
-load(file.path(eu_project_dir, "figures", "03-main", "utility", "final", "utility_combo_plot_avg_all_years.Rdata"))
-
-fig1 <- cowplot::plot_grid(year_benefits_plot_v2,
-                           p_simple,
-                           ncol = 1,
-                           rel_heights = c(1, 0.6),
-                           labels = c("", "D"),
-                           label_fontface = "plain")
-
-ggsave(file.path(eu_project_dir, "figures", "03-main", "paper", "fig1.png"), 
-       width = 9, height = 9) 
-  
+# 
+# load(file.path(eu_project_dir, "figures", "03-main", "utility", "final", "utility_combo_plot_avg_all_years.Rdata"))
+# 
+# fig1 <- cowplot::plot_grid(year_benefits_plot_v2,
+#                            p_simple,
+#                            ncol = 1,
+#                            rel_heights = c(1, 0.6),
+#                            labels = c("", "D"),
+#                            label_fontface = "plain")
+# 
+# ggsave(file.path(eu_project_dir, "figures", "03-main", "paper", "fig1.png"), 
+#        width = 9, height = 9) 
+#   
   
 

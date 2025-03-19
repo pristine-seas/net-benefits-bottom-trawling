@@ -49,30 +49,30 @@ estimateSV <- function(effort_df, x_var = "lon_bin", y_var = "lat_bin"){
   
 }
 
-# Crop model rasters
-cropParams <- function(params, crop_ext){
-  
-  # Crop parameters 
-  params <- terra::crop(params,
-                        crop_ext)
-  return(params)
-  
-}
+# # Crop model rasters
+# cropParams <- function(params, crop_ext){
+#   
+#   # Crop parameters 
+#   params <- terra::crop(params,
+#                         crop_ext)
+#   return(params)
+#   
+# }
 
 # Estimate swept volume ratio
-estimateSVR <- function(sv, params, carbon_use){
+estimateSVR <- function(sv, params){
   
-  if(carbon_use == "regular"){
-    c_rast <- params$carbon
-  }else if(carbon_use == "interpolated"){
-    c_rast <- params$carbon_filled
-  }
+  # if(carbon_to_use == "regular"){
+  #   c_rast <- params$carbon
+  # }else if(carbon_to_use == "interpolated"){
+  #   c_rast <- params$carbon_filled
+  # }
   
   svr <- sv %>% 
     map(.f = terra::resample, 
-        y = c_rast, 
+        y = params$cell_km3, 
         method = "bilinear") %>% 
-    map(.f = ~.x/c_rast) %>% 
+    map(.f = ~.x/params$cell_km3) %>% 
     terra::rast() 
   
   names(svr) <- str_replace(names(sv),  "sv", "svr")
@@ -83,7 +83,7 @@ estimateSVR <- function(sv, params, carbon_use){
 
 # Estimate CO2 flux from disturbed sediment
 calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67,
-                             k_to_use = "regular"){
+                             k_to_use = "regular", carbon_to_use = "regular"){
   
   if(k_to_use == "regular"){
     k_use <- params$k_decay
@@ -96,11 +96,17 @@ calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0
     suf <- "_0.01"
   }
   
+  if(carbon_to_use == "regular"){
+    c_rast <- params$carbon
+  }else if(carbon_to_use == "interpolated"){
+    c_rast <- params$carbon_filled
+  }
+  
   # Fraction of total organic carbon in first m of marine sediments that is remineralized to aqueous CO2 (from Sala et al. 2021):
   frac_released <- svr * p_crd * params$p_labile * (1-exp(-k_use*1))
   
   # Amount of carbon remineralized that gets released to atmosphere (mt)
-  c <- params$carbon * params$depletion_factor * frac_released * atmospheric_fraction
+  c <- c_rast * params$depletion_factor * frac_released * atmospheric_fraction
   
   # Convert mt of carbon to mmol of CO2
   co2 <- c * co2_mt_to_mol * 1e3 * c_to_co2_conversion # Turns units of C into mmol of CO2
@@ -126,13 +132,14 @@ runFleetCalcs <- function(fleet_name,
   
   fleet_sv <- estimateSV(effort_df = fleet_effort_df)
   
-  fleet_params <- cropParams(params = params, crop_ext = crop_ext)
+  fleet_params <- params
+  #fleet_params <- cropParams(params = params, crop_ext = crop_ext)
   
-  fleet_svr <- estimateSVR(sv = fleet_sv, params = fleet_params, carbon_use = c_layer)
+  fleet_svr <- estimateSVR(sv = fleet_sv, params = fleet_params)
   
-  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular")
-  fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th")
-  fleet_co2_efflux_0.01 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "100th")
+  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular", carbon_to_use = c_layer)
+  fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th", carbon_to_use = c_layer)
+  fleet_co2_efflux_0.01 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "100th", carbon_to_use = c_layer)
   
   # Start putting results together
   print("Creating results raster")
@@ -161,7 +168,7 @@ runFleetCalcs <- function(fleet_name,
   fleet_results_df <- fleet_results %>%
     terra::as.data.frame(xy = T) %>%
     rename(lon = x,  lat = y) %>%
-    dplyr::filter(!is.na(depletion_factor)) |>
+    dplyr::filter(!is.na(carbon)) |>
     rename(eez = layer)
   
   # And create cleaner version
@@ -194,6 +201,9 @@ runFleetCalcs <- function(fleet_name,
     group_by(year, eez, fleet, k_value) %>%
     summarize(n_pixels = n(),
               carbon = sum(carbon, na.rm = T),
+              avg_depletion_factor = mean(depletion_factor, na.rm = T),
+              avg_p_labile = mean(p_labile, na.rm = T),
+              avg_k_decay = mean(k_decay, na.rm = T),
               area_km2 = sum(cell_km2, na.rm = T),
               area_km3 = sum(cell_km3, na.rm = T),
               mmol_co2 = sum(mmol_co2, na.rm = T),

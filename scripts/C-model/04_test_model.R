@@ -14,14 +14,14 @@ source(here::here("common.R"))
 sapply(list.files(here::here("model-functions"), pattern = "*.R", full.names = T), source)
 
 # Directory to save figures
-fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "AUG-24")
+fig_dir <- file.path(eu_project_dir, "figures", results_version, "05-projections")
 
 ### ----------------------------------------------------------------------------
 # Step 1: Load inputs ----------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_AUG2024.Rdata"))
+load(file.path(eu_project_dir, "data", "02-processed", results_version, "aggregate_model_input_best.Rdata"))
 
 ### ----------------------------------------------------------------------------
 # Step 2: Model test runs (2021) -----------------------------------------------
@@ -30,14 +30,27 @@ load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregat
 # Before running our model for results, we first want to compare our projection outputs to our present-day calculations to get a sense of how much the model might over- or under-estimating values
 
 # Load data used to create model inputs for comparison
-model_data_raw <- read_rds(file.path(eu_project_dir, "data", "02-processed", "utility", "utility_by_year_for_model.rds"))
+model_data_raw <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "utility_by_year_for_model.rds"))
 
 # For this run we used 2021 data only
 md <- model_data_raw %>%
   dplyr::filter(year == 2021) %>%
-  dplyr::select(year, revenue = rev_usd, bad_subs = bad_subs_usd, fuel_costs = fuel_cost_usd, labor_costs = labor_cost_usd, other_costs = other_cost_usd, direct_value = employment_value_usd, discard_value = discards_value_usd, tot_subs = total_subs_usd, protein_value = protein_value_usd, fuel_c_value_low = c_value_fuel_low_usd, fuel_c_value_high = c_value_fuel_high_usd, sed_c_value_low = c_value_sed_low_usd, sed_c_value_high = c_value_sed_high_usd) %>%
+  dplyr::select(year, 
+                revenue = rev, 
+                bad_subs,
+                fuel_costs = fuel_cost, 
+                labor_costs = labor_cost, 
+                other_costs = other_cost, 
+                direct_value = labor_cost, 
+                discard_value = discards_value, 
+                tot_subs = total_subs, 
+                protein_value = protein_value, 
+                fuel_c_value_low = c_value_fuel_low, 
+                fuel_c_value_high = c_value_fuel_high, 
+                sed_c_value_low = c_value_sediment_low, 
+                sed_c_value_high = c_value_sediment_high) %>%
   mutate(total_costs = fuel_costs + labor_costs + other_costs,
-           profits = (revenue + bad_subs) - (fuel_costs + labor_costs + other_costs)) %>%
+         profits = (revenue + bad_subs) - (fuel_costs + labor_costs + other_costs)) %>%
   mutate(private_net_benefits = profits,
          public_net_benefits_low = (direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_high + sed_c_value_high),
          public_net_benefits_high = (direct_value + protein_value) - (discard_value + tot_subs + fuel_c_value_low + sed_c_value_low),
@@ -49,8 +62,6 @@ results <- RunModel(effort_multiplier = 1, fleet_input = fleet_input, bio_input 
 
 # Extract variables to compare from the model
 comp_vars <- c("fleet", "revenue", "bad_subs", "fuel_costs", "labor_costs", "total_costs", "direct_value", "protein_value", "discard_value", "tot_subs", "fuel_c_value", "sed_c_value", "private_net_benefits", "public_net_benefits", "net_benefits")
-
-comp_low_vars <- c("fuel_c_value_low", "sed_c_value_low", "local_utility_low")
 
 # Wrangle model data for comparison
 utility_model <- results %>%
@@ -94,7 +105,7 @@ utility_comp_plot <- utility_comp %>%
   geom_errorbar(aes(x = fct_rev(group), ymin = low/1e6, ymax = high/1e6, color = type), size = 1.5, alpha = 0.5)+
   geom_hline(yintercept = 0)+
   theme_basic_html()+
-  labs(x = "", y = "Value (million US$)")+
+  labs(x = "", y = "Value (million EUR)")+
   coord_flip()
 
 utility_comp_plot

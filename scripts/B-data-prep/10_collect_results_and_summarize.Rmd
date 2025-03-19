@@ -28,7 +28,7 @@ source(here::here("common.R"))
 source(here::here("model-functions", "data_plotting_functions.R"))
 
 # Define plot directory
-plot_dir <- file.path(eu_project_dir, "figures", results_version, "03-main")
+plot_dir <- file.path(eu_project_dir, "figures", results_version, "03-current-net-benefits")
 ```
 
 # Load and wrangle data 
@@ -44,7 +44,7 @@ protein <- read_rds(file.path(eu_project_dir, "data", results_version, "02-proce
 
 # Load CO2 efflux data (aggregate by eez)
 sed_emissions <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
-sed_emissions_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
+#sed_emissions_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
 ```
 
 ```{r}
@@ -65,7 +65,7 @@ vessel_sample_out <- vessel_sample |>
   left_join(protein %>% dplyr::select(ssvid, year, eez, catch_hc_mt, protein_value_eur), by = c("ssvid", "year", "eez"))
 ```
 
-# Net benefits by year
+# Net benefits (aggregate)
 
 ```{r}
 net_benefits_variables <- c("catch_value_eur", "total_fuel_cost_low_eur", "total_fuel_cost_high_eur", "labor_cost_low_eur", "labor_cost_high_eur", "other_cost_eur", "other_cost_low_eur", "other_cost_high_eur", "bad_subs_eur", "protein_value_eur", "employment_value_low", "employment_value_high", "discards_value_eur", "total_subs_eur", "c_value_fuel_low", "c_value_fuel_low_infl", "c_value_fuel_high", "c_value_fuel_high_infl", "c_value_sediment_low", "c_value_sediment_high")
@@ -168,7 +168,7 @@ p <- net_benefits_avg %>%
   geom_hline(yintercept = 0, linewidth = 0.75)+
   guides(color = "none")+
   scale_color_manual(values = color_pal)+
-  scale_y_continuous(limits = c(-15, 7))+
+  scale_y_continuous(limits = c(-18, 7))+
   facet_grid(cols = vars(panel), scales = "free_x", space = "free_x") +
   theme_basic_html() +
   theme(axis.text.x = element_blank(),
@@ -242,8 +242,9 @@ p2 <- net_benefits_avg_best %>%
          bar_label_full = paste0(labels, "\n", bar_label),
          bottom = min(Low, High),
          top = max(Low, High),
-         label_pos = case_when(bottom < 0 ~ bottom/1e9-1.8,
-                               top > 0 ~ top/1e9+1.8)) |>
+         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e9-2.5,
+                               bottom < 0 ~ bottom/1e9-2,
+                               top > 0 ~ top/1e9+2)) |>
   ggplot() +
   geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 8)+
   geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 8)+
@@ -253,7 +254,7 @@ p2 <- net_benefits_avg_best %>%
   geom_hline(yintercept = 0, linewidth = 0.75)+
   guides(color = "none")+
   scale_color_manual(values = color_pal)+
-  scale_y_continuous(limits = c(-15, 7))+
+  scale_y_continuous(limits = c(-18, 7))+
   facet_grid(cols = vars(panel), scales = "free_x", space = "free_x") +
   theme_basic_html() +
   theme(axis.text.x = element_blank(),
@@ -266,3 +267,82 @@ save_plots(p2, file.path(plot_dir, "net_benefits_annual_average_by_component_bes
 
 p2
 ```
+## Prepare projection model input
+
+For the aggregate projection model, we need to create the input for an aggregate fleet with the characteristics of our vessel sample. 
+
+### Fleet characteristics
+
+```{r}
+sed_variables_year <- sed_emissions |>
+  dplyr::filter(k_value == "1") |>
+  group_by(year) |>
+  summarize(tot_carbon = sum(carbon, na.rm = T),
+            avg_depletion_factor = mean(avg_depletion_factor, na.rm = T),
+            avg_p_labile = mean(avg_p_labile, na.rm = T),
+            avg_k_decay = mean(avg_k_decay, na.rm = T),
+            area_km2 = sum(area_km2, na.rm = T),
+            area_km3 = sum(area_km3, na.rm = T))
+```
+
+```{r}
+characteristics_agg <- vessel_sample_out %>%
+  mutate(swept_area_m2 = total_trawling_distance_km*gear_width_m) |>
+  group_by(year) %>%
+  summarize(n_vessels = n_distinct(ssvid),
+            avg_length_m = mean(length_m, na.rm = T),
+            avg_engine_power_kw = mean(engine_power_kw, na.rm = T),
+            tot_engine_power_kw = sum(engine_power_kw, na.rm = T),
+            avg_aux_engine_power_kw = mean(aux_engine_power_kw),
+            tot_aux_engine_power_kw = sum(aux_engine_power_kw),
+            avg_tonnage_gt = mean(tonnage_gt, na.rm = T),
+            tot_tonnage_gt = sum(tonnage_gt, na.rm = T),
+            avg_crew = mean(crew_size, na.rm = T),
+            avg_design_speed_knots = mean(design_speed_knots, na.rm = T),
+            avg_main_sfc = mean(main_sfc_low, na.rm = T),
+            avg_aux_sfc = 217,
+            avg_gear_width_m = mean(gear_width_m, na.rm = T),
+            avg_p_depth_m = mean(p_depth_m, na.rm = T),
+            tot_active_hours = sum(total_hours, na.rm = T),
+            tot_active_kwh = tot_active_hours*tot_engine_power_kw,
+            tot_fishing_hours = sum(fishing_hours, na.rm = T),
+            tot_fishing_kwh = sum(fishing_kwh, na.rm = T),
+            fishing_frac_of_active_kwh = tot_fishing_kwh/tot_active_kwh,
+            tot_distance_fished_km = sum(total_trawling_distance_km, na.rm = T),
+            tot_swept_area_m2 = sum(swept_area_m2, na.rm = T)) %>%
+  left_join(sed_variables_year, by = c("year"))
+```
+
+```{r}
+all_benefits_year_agg <- vessel_sample_out |>
+  mutate(other_cost_eur = ((total_fuel_cost_low_eur + labor_cost_high_eur)/frac_fuel_labor) - (total_fuel_cost_low_eur + labor_cost_high_eur)) |>
+  ungroup() |>
+  dplyr::select(year, 
+                rev = catch_value_eur, 
+                catch_mt, 
+                bad_subs = bad_subs_eur, 
+                total_subs = total_subs_eur, 
+                labor_cost = labor_cost_high_eur, 
+                fuel_cost = total_fuel_cost_low_eur, 
+                other_cost = other_cost_eur,
+                fuel_consumption_mt = total_fuel_consumption_low_mt,
+                c_value_fuel_low = c_value_fuel_low,
+                c_value_fuel_high = c_value_fuel_low_infl,
+                catch_hc_mt, 
+                protein_value = protein_value_eur,
+                discards_mt, 
+                discards_value = discards_value_eur) |>
+  group_by(year) |>
+  summarize_if(is.numeric, ~sum(., na.rm = T)) |>
+  left_join(sed_emissions_year, by = c("year"))
+```
+
+```{r}
+all_benefits_year <- characteristics_agg |>
+  left_join(all_benefits_year_agg, by = "year")
+
+write_rds(all_benefits_year, file.path(eu_project_dir, "data", results_version, "02-processed", "utility_by_year_for_model.rds"))
+```
+
+
+# Net benefits (by flag)
