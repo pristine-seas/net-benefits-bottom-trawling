@@ -25,7 +25,7 @@ rerun_sql <- F # Not needed unless there's a new vessel list
 reinterpolate_params <- F # Takes about 10 minutes
 rerun_aggregate <- F # Takes about 20 minutes
 rerun_fleet <- F # Takes about 5 hours
-remake_param_plots <- T # Not needed unless params are reinterpolated
+remake_param_plots <- F # Not needed unless params are reinterpolated
 
 # Fraction of aqueous CO2 released into the atmosphere
 atmospheric_fraction <- 0.6
@@ -183,9 +183,6 @@ if(reinterpolate_params){
   carbon_rast_filled <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "carbon_raster_interpolated_150x150.tif"))
   
 }
-
-  model_params$carbon_filled <- resample(carbon_rast_filled, model_params$carbon)
-  names(model_params$carbon_filled) <- "carbon"
 ```
 
 ## Fill missing depletion and labile fraction values
@@ -194,6 +191,11 @@ Let's also make sure that we're not missing any depletion values or fractions of
 
 ```{r}
 if(rerun_aggregate | rerun_fleet | remake_param_plots){
+  
+# Update carbon
+model_params$carbon_filled <- resample(carbon_rast_filled, model_params$carbon)
+names(model_params$carbon_filled) <- "carbon"
+  
 # Depletion factors
 model_params$depletion_factor[is.na(model_params$depletion_factor)] <- 1
 
@@ -207,9 +209,8 @@ model_params$p_labile[is.na(model_params$p_labile)] <- 0.04
 ```{r}
 if(rerun_aggregate | rerun_fleet | remake_param_plots){
   
-  # Crop parameters 
-  model_params <- terra::crop(model_params,
-                              model_ext)
+# Crop parameters 
+model_params <- terra::crop(model_params, model_ext)
 
 }
 ```
@@ -370,12 +371,15 @@ results_fleet <- NULL
 
 for(i in 1:length(flag_states)){
   
-  #val <- flag_name
+  # Shouldn't be necessary, but for some reason our model params are getting written over with results too... 
+  model_params <- model_params[[names(model_params) %in% c("carbon", "depletion_factor", "p_labile", "k_decay", "depth", "cell_km2", "cell_km3", "k_decay_0.1", "k_decay_0.01", "carbon_filled")]]
+  
+  # Get flag state
   val <- flag_states[i]
   
-  # Get fleet effort that we're going to use here
-fleet_effort <- fleet_effort_aggregate |>
-  dplyr::filter(flag == val)
+  # Get effort for the flag state that we're going to use here
+  fleet_effort <- fleet_effort_aggregate |>
+    dplyr::filter(flag == val)
 
 # Group by lat/lon bin for analysis and summarize 
 fleet_effort_binned <- fleet_effort |>
@@ -388,12 +392,13 @@ fleet_effort_binned <- fleet_effort |>
 
 ### Get the CO2 efflux results ---
   results_f <- runFleetCalcs(fleet_name = val, 
-                           fleet_effort_df = fleet_effort_binned, 
-                           params = model_params, 
-                           crop_ext = model_ext, 
-                           eez_areas = eez_areas_of_interest, 
-                           atmospheric_fraction = atmospheric_fraction, 
-                           save_dir = file.path(results_dir, "flag-state")) %>%
+                             fleet_effort_df = fleet_effort_binned, 
+                             model_params_use = model_params, 
+                             crop_ext = model_ext, 
+                             eez_areas = eez_areas_of_interest, 
+                             atmospheric_fraction = atmospheric_fraction, 
+                             save_dir = file.path(results_dir, "flag-state"),
+                             c_layer = "interpolated") %>%
     arrange(year)
 
   # Apply carbon values
@@ -404,8 +409,6 @@ fleet_effort_binned <- fleet_effort |>
   # Save
   write_rds(results_f_out, file.path(eu_project_dir, "data", results_version, "02-processed", 
                                      "sediment-emissions", "flag-state", paste0(val, "_sediment_emissions_summary_by_year_and_eez.rds")))
-  
-  #return(results_f_out)
   
   results_fleet <- results_fleet |>
     bind_rows(results_f_out)
@@ -419,6 +422,22 @@ fleet_effort_binned <- fleet_effort |>
   results_fleet <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
   
 }
+```
+
+```{r}
+# loadCombine <- function(x){
+#   
+#   val <- x
+#   
+#   f <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", 
+#                                      "sediment-emissions", "flag-state", paste0(val, "_sediment_emissions_summary_by_year_and_eez.rds")))
+#   
+# }
+# 
+# results_fleet <- map_df(flag_states, loadCombine)
+# 
+#  # Save
+# write_rds(results_fleet, file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
 ```
 
 ```{r}
@@ -444,8 +463,10 @@ flags <- unique(results_fleet$fleet)
 
 for(i in 1:length(flags)){
   
+  #flag_name <- countrycode::countrycode(flags[i], "iso3c", "country.name")
+  
 results_fleet |>
-  dplyr::filter(k_value > 0.01 & fleet == flags[i]) |>
+  dplyr::filter(k_value == 1 & fleet == flags[i]) |>
   group_by(year, k_value) |>
   summarize(co2_emissions_mt = sum(co2_emissions_mt, na.rm = T),
             c_value_sediment_low = sum(c_value_sediment_low, na.rm = T),
@@ -454,11 +475,13 @@ results_fleet |>
   mutate_at(vars(contains("sediment")), ~round(./1e6, 2)) |>
   mutate_at(vars(-year, -k_value), ~format(., big.mark = ",")) |>
   pivot_wider(names_from = k_value, values_from = c(co2_emissions_mt, c_value_sediment_low, c_value_sediment_high)) |>
-  kbl(col.names = c("Year", "10th k", "k", "10th k", "k", "10th k", "k"),
-      align = "c") |>
-  kable_classic(full_width = T, html_font = "Arial") |>
-  add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
-  save_kable(file.path(fig_dir, "flag-state-profiles", flags[i], paste0(flags[i], "_sediment_emissions_by_year_and_k.png")))
+  kbl(col.names = c("Year", "CO2 emissions\n(mt)", "CO2 value\n(low SCC, million €)", "CO2 value\n(high SCC, million €)"),
+      align = "c",
+      caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
+  kable_classic(full_width = T, html_font = "Arial", ) |>
+  kable_styling(font_size = 16) |>
+  #add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", flags[i], paste0(flags[i], "_sediment_emissions_table_by_year.png")))
   
 }
 ```
@@ -471,8 +494,8 @@ for (i in 1:length(flags)){
 # Load results raster
 results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "flag-state", paste0("sediment_emissions_pixel_", flags[i], ".tif")))
 
-# Calculate mol of CO2 emissions per m2 (convert mmol to mol, then divide by pixel area in m2)
-co2_emissions_rast_f <- results_rast_f[[grepl("mmol_co2_1", names(results_rast_f))]] / 1e3
+# Calculate mol of CO2 emissions per m2 (convert mmol to mol, then mol to mt, then divide by pixel area in m2)
+co2_emissions_rast_f <- (results_rast_f[[grepl("mmol_co2_1", names(results_rast_f))]] / 1e3) / 22722
 names(co2_emissions_rast_f) <- str_sub(names(co2_emissions_rast_f),-4)
 co2_emissions_per_m2_rast_f <- co2_emissions_rast_f/resample(cell_m2_rast, co2_emissions_rast_f)
 
@@ -489,11 +512,11 @@ co2_emissions_per_m2_by_pixel_plot_f <- ggplot()+
   ggthemes::theme_map()+
   tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
                                    trans = "log10",
-                                   limits = c(0.00005, 500),
-                                   breaks = c(5e-5, 5e-4, 5e-3, 5e-2, 5e-1, 5, 50, 500),
-                                   labels = as.character(c(5e-5, 5e-4, 5e-3, 5e-2, 5e-1, 5, 50, 500)))+
-  labs(fill = "Annual avg. CO2 emissions (mol/m2)",
-       subtitle = paste0("Flag state: ", flags[i]))+
+                                   limits = c(0.00001, 0.01),
+                                   breaks = c(1e-5, 1e-4, 1e-3, 1e-2),
+                                   labels = as.character(c(1e-5, 1e-4, 1e-3, 1e-2)))+
+  labs(subtitle = "Average carbon emissions from sediment disturbance (2016 - 2021)",
+       fill = "CO<sub>2</sub> emissions (mt/m<sup>2</sup>)")+
   theme(title = element_markdown(),
         axis.title.y = element_markdown(),
         legend.position = "bottom",
@@ -502,10 +525,54 @@ co2_emissions_per_m2_by_pixel_plot_f <- ggplot()+
         legend.key.width = unit(5, "lines"),
         legend.key.height = unit(1, "lines"))
 
-ggsave(file.path(fig_dir, "flag-state-profiles", flags[i],
-                 paste0(flags[i], "_sediment_co2_emissions_mt_per_m2_map_all_years_avg.png")))
+ggsave(file.path(fig_dir, "06-flag-state-profiles", flags[i],
+                 paste0(flags[i], "_sediment_co2_emissions_mt_per_m2_map_all_years_avg.png")), width = 7)
 }
 ```
+
+And lastly, a map of average SVR per pixel across all years by flag state. 
+
+```{r}
+for (i in 1:length(flags)){
+  
+# Load results raster
+results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "flag-state", paste0("sediment_emissions_pixel_", flags[i], ".tif")))
+  
+# Get SVR rasters
+svr_rast_f <- (results_rast_f[[grepl("svr", names(results_rast_f))]]) 
+names(svr_rast_f) <- str_sub(names(svr_rast_f),-4)
+
+# Get average annual amount by pixel
+svr_rast_avg_f <- app(svr_rast_f, fun=mean, na.rm = T)
+svr_rast_avg_f[svr_rast_avg_f == 0] <- NA
+
+# Plot
+avg_svr_by_pixel_plot_f <- ggplot()+
+  tidyterra::geom_spatraster(data = svr_rast_avg_f, na.rm = T)+
+  geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
+  tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  ggthemes::theme_map()+
+  tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
+                                   trans = "log10",
+                                   limits = c(0.00001, 10),
+                                   breaks = c(1e-5, 1e-3, 1e-1, 10),
+                                   labels = as.character(c(0, 1e-3, 0.1, 10)))+
+  labs(subtitle = "Average swept volume ratio (2016 - 2021)",
+       fill = "Avg. SVR")+
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown(),
+        legend.position = "bottom",
+        legend.direction = "horizontal",
+        legend.title.position = "top",
+        legend.key.width = unit(5, "lines"),
+        legend.key.height = unit(1, "lines"))
+
+ggsave(file.path(fig_dir, "06-flag-state-profiles", flags[i],
+                 paste0(flags[i], "_svr_map_all_years_avg.png")), width = 7)
+}
+```
+
 
 # Model Param Figures
 

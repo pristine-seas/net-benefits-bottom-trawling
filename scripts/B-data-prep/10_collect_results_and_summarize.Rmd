@@ -29,6 +29,7 @@ source(here::here("model-functions", "data_plotting_functions.R"))
 
 # Define plot directory
 plot_dir <- file.path(eu_project_dir, "figures", results_version, "03-current-net-benefits")
+flag_plot_dir <- file.path(eu_project_dir, "figures", results_version, "06-flag-state-profiles")
 ```
 
 # Load and wrangle data 
@@ -44,10 +45,11 @@ protein <- read_rds(file.path(eu_project_dir, "data", results_version, "02-proce
 
 # Load CO2 efflux data (aggregate by eez)
 sed_emissions <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
-#sed_emissions_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
+sed_emissions_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
 ```
 
 ```{r}
+# Combine everything except sedimentary CO2 emissions
 vessel_sample_out <- vessel_sample |>
   mutate(fishing_kwh = fishing_hours*engine_power_kw) |>
   # Fuel costs and parameters
@@ -344,5 +346,200 @@ all_benefits_year <- characteristics_agg |>
 write_rds(all_benefits_year, file.path(eu_project_dir, "data", results_version, "02-processed", "utility_by_year_for_model.rds"))
 ```
 
-
 # Net benefits (by flag)
+
+```{r}
+flag_states <- sort(unique(vessel_sample_out$flag))
+flag_states_plot_helpers <- tibble(flag = flag_states) |>
+  mutate(dig_round = case_when(flag %in% c("BEL", "BGR", "CYP", "EST", "FIN", "GRC", "HRV", "LTU", "LVA", "MLT", "PRT", "SVN") ~ 1,
+                               T ~ 0),
+         lim_max = case_when(flag %in% c("BEL", "BGR", "CYP", "DEU", "EST", "FIN", "FRO", "GRC", "HRV", "IRL", "LTU", "LVA", "POL", "PRT", "SVN", "SWE", "MLT") ~ 500,
+                             flag %in% c("DNK", "ESP", "FRA", "GBR", "ISL", "NLD") ~ 1000,
+                             flag %in% c("ITA", "NOR") ~ 1500,
+                             T ~ 1000),
+         lim_min = case_when(flag %in% c("BGR", "CYP", "EST", "GRC", "LTU", "LVA", "MLT", "PRT", "SVN") ~ -500,
+                             flag %in% c("BEL", "FIN", "FRO", "HRV") ~ -1000,
+                             flag %in% c("DEU", "IRL", "ESP", "ISL", "ITA", "POL", "SWE") ~ -1500,
+                             flag %in% c("DNK", "GBR","NOR") ~ -2000,
+                             flag %in% c("FRA") ~ -3000,
+                             T ~ -2500))
+```
+
+
+Next, we're going to make the same plots by flag state. We're also going to make some additional summary plots related to effort for use in the country-level profile summary sheets. 
+
+```{r}
+for(i in 1:length(flag_states)){
+  
+  flag_test <- flag_states[i]
+  round_dig <- flag_states_plot_helpers$dig_round[flag_states_plot_helpers$flag == flag_test]
+  p_lim_min <- flag_states_plot_helpers$lim_min[flag_states_plot_helpers$flag == flag_test]
+  p_lim_max <- flag_states_plot_helpers$lim_max[flag_states_plot_helpers$flag == flag_test]
+  
+  
+# Summarize sedimentary emissions by flag
+sed_emissions_year_f <- sed_emissions_flag |>
+  dplyr::filter(k_value == "1" & fleet == flag_test) |>
+  group_by(year) |>
+  dplyr::select(year, any_of(net_benefits_variables)) |>
+  group_by(year) |>
+  summarize_if(is.numeric, ~sum(., na.rm = T))
+
+# Prep variables for plot
+net_benefits_year_best_f <- vessel_sample_out |>
+  dplyr::filter(flag == flag_test) |>
+  ungroup() |>
+  dplyr::select(year, frac_fuel_labor, any_of(net_benefits_variables)) |>
+  mutate(total_fuel_cost = total_fuel_cost_low_eur,
+         c_value_fuel_low = c_value_fuel_low,
+         c_value_fuel_high = c_value_fuel_low_infl,
+         labor_cost = labor_cost_high_eur,
+         other_cost_eur = ((total_fuel_cost + labor_cost)/frac_fuel_labor) - (total_fuel_cost + labor_cost),
+         employment_value = labor_cost) |>
+  group_by(year) |>
+  summarize_if(is.numeric, ~sum(., na.rm = T)) |>
+  left_join(sed_emissions_year_f, by = "year") |>
+  mutate_at(vars(any_of(neg_benefits)), ~.*-1) |>
+  dplyr::select(-c(total_fuel_cost_low_eur, total_fuel_cost_high_eur, c_value_fuel_high_infl, c_value_fuel_low_infl, labor_cost_low_eur, labor_cost_high_eur, other_cost_low_eur, other_cost_high_eur, frac_fuel_labor)) |>
+  mutate(
+    private_benefit = (catch_value_eur + bad_subs_eur) + (total_fuel_cost + labor_cost + other_cost_eur),
+    public_benefit_low = (protein_value_eur + employment_value) + (total_subs_eur + discards_value_eur + c_value_fuel_high + c_value_sediment_high),
+    public_benefit_high = (protein_value_eur + employment_value) + (total_subs_eur + discards_value_eur + c_value_fuel_low + c_value_sediment_low),
+    net_benefit_low = (catch_value_eur + bad_subs_eur + protein_value_eur + employment_value) + (total_fuel_cost + labor_cost + other_cost_eur + total_subs_eur + discards_value_eur + c_value_fuel_high + c_value_sediment_high),
+    net_benefit_high_eur = (catch_value_eur + bad_subs_eur + protein_value_eur + employment_value) + (total_fuel_cost + labor_cost + other_cost_eur + total_subs_eur + discards_value_eur + c_value_fuel_low + c_value_sediment_low)
+  ) |>
+  gather("variable", "value", -year) |>
+  mutate(scenario = case_when(grepl("low", variable) ~ "Low",
+                              grepl("high", variable) ~ "High",
+                              T ~ NA),
+         variable_keep = case_when(grepl("low", variable) ~ str_replace(variable, "_low", ""),
+                                   grepl("high", variable) ~ str_replace(variable, "_high", ""),
+                                   T ~ variable),
+         variable_keep = case_when(grepl("eur", variable) ~ str_replace(variable_keep, "_eur", ""),
+                                   T ~ variable_keep)) |>
+  dplyr::filter(value != 0)
+
+# Get annual average
+net_benefits_avg_best_f <- net_benefits_year_best_f |>
+  group_by(variable_keep, scenario) |> 
+  summarize(value = sum(value, na.rm = T)/n_distinct(year)) |>
+  complete(scenario = c("Low", "High")) |>
+  tidyr::fill(value, .direction = "up") |>
+  dplyr::filter(!is.na(scenario)) |>
+  pivot_wider(values_from = value, names_from = scenario) |>
+  left_join(benefit_df, by = "variable_keep") |>
+  arrange(order) |>
+  dplyr::filter(!is.na(order))
+
+# Plot
+f_p <- net_benefits_avg_best_f %>%
+  mutate(bar_label = case_when(Low == High ~ as.character(round(Low/1e6, round_dig)),
+                               Low < High ~ paste0(round(Low/1e6, round_dig), " to ", round(High/1e6, round_dig)),
+                               T ~ paste0(round(High/1e6, round_dig), " to ", round(Low/1e6, round_dig))),
+         bar_label_full = paste0(labels, "\n", bar_label),
+         bottom = min(Low, High),
+         top = max(Low, High),
+         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e6-300,
+                               bottom < 0 ~ bottom/1e6-250,
+                               top > 0 ~ top/1e6+250)) |>
+  ggplot() +
+  geom_point(aes(x = fct_reorder(labels, order), y = Low/1e6, color = category), shape = 20, size = 8)+
+  geom_point(aes(x = fct_reorder(labels, order), y = High/1e6, color = category), shape = 20, size = 8)+
+  geom_linerange(aes(x = fct_reorder(labels, order), ymin = Low/1e6, ymax = High/1e6, color = category), size = 6, alpha = 0.8) +
+  geom_text(aes(x = fct_reorder(labels, order), y = label_pos, label = bar_label_full), size = 2)+
+  labs(x = "By benefit or cost", y = "Value (million €)", fill = "",
+       subtitle = "Average annual benefits and costs associated with bottom trawling in Europe (2016-2021)")+
+  geom_hline(yintercept = 0, linewidth = 0.75)+
+  guides(color = "none")+
+  scale_color_manual(values = color_pal)+
+  scale_y_continuous(limits = c(p_lim_min, p_lim_max))+
+  facet_grid(cols = vars(panel), scales = "free_x", space = "free_x") +
+  theme_basic_html() +
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank(),
+        strip.text = element_text(hjust = 0, size = 14))
+
+save_plots(f_p, file.path(flag_plot_dir, flag_test, paste0(flag_test, "_net_benefits_annual_average_by_component_best.png")),
+           width_in = 8,
+           height_in = 5)
+
+}
+```
+
+# Effort Summaries (by flag)
+
+Finally, we want to make a couple of summary plots showing total effort by year by flag state. We also want to show total effort by territory in which those vessels are fishing. 
+
+```{r}
+for(i in 1:length(flag_states)){
+vessel_sample_out |>
+  dplyr::filter(flag == flag_test) |>
+  ungroup() |>
+  mutate(length_class = case_when(length_m < 15 ~ "< 15 m",
+                                  length_m >= 15 & length_m <= 30 ~ "15 - 30 m",
+                                  length_m > 30 ~ "> 30 m"),
+         length_class = factor(length_class, levels = c("< 15 m", "15 - 30 m", "> 30 m"), ordered = T),
+         swept_area_m2 = total_trawling_distance_km*(gear_width_m/1e3)) |>
+  group_by(ssvid, year, flag, length_m, length_class, tonnage_gt, engine_power_kw) |>
+  summarize_at(vars(fishing_hours, total_trawling_distance_km, swept_area_m2), ~sum(., na.rm = T)) |>
+  ungroup() |>
+  group_by(length_class) |>
+  summarize(tonnage_gt = sum(tonnage_gt, na.rm = T)/n_distinct(year),
+            engine_power_kw = sum(engine_power_kw, na.rm = T)/n_distinct(year),
+            fishing_hours = sum(fishing_hours, na.rm = T)/n_distinct(year),
+            distance_trawled = sum(total_trawling_distance_km, na.rm = T)/n_distinct(year),
+            swept_area = sum(swept_area_m2, na.rm = T)/n_distinct(year)) |>
+  mutate_at(vars(-length_class), ~format(round(., 0), big.mark = ",")) |>
+  ungroup() |>
+  kbl(col.names = c("Length class", "Total capacity (gt)", "Total capacity (kW)", "Trawling hours", "Distance trawled (km)",  "Swept area (km2)"),
+      align = "c",
+      caption = "Average annual fleet characteristics (2016 - 2021) by vessel size class") |>
+  kable_classic(full_width = F, html_font = "Arial")  |>
+  kable_styling(font_size = 16) |>
+  save_kable(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_vessel_sample_characteristics_avg_all_years.png")))
+}
+```
+
+
+```{r}
+# Load EEZ index file
+eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+
+# Extract areas of interest
+eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
+  dplyr::filter(eez_id %in% eez_index$eez_id)
+
+# Load land shape file
+land_vect <- ne_countries(scale = 10, continent = "Europe", returnclass = "sv") |> 
+  terra::crop(ext(eez_areas_of_interest))
+
+# Plot limits
+p_lim <- ext(eez_areas_of_interest) |>
+  project(from = proj_latlon, to = proj_ea)
+```
+
+
+```{r}
+vessel_sample_out |>
+  #dplyr::filter(flag == flag_id) |>
+  group_by(year, flag) |>
+  summarize(fishing_hours = sum(fishing_hours, na.rm = T)) |>
+  ungroup() |>
+  group_by(flag) |>
+  summarize(fishing_hours = sum(fishing_hours)/n_distinct(year)) |>
+  arrange(desc(fishing_hours))
+```
+
+```{r}
+vessel_sample_out |>
+  ungroup() |>
+  dplyr::filter(flag == flag_id) |>
+  group_by(year, flag, eez) |>
+  summarize(fishing_hours = sum(fishing_hours, na.rm = T)/n_distinct(year)) |>
+  ungroup() |>
+  left_join(eez_index |> mutate(eez = as.character(eez_id)), by = c("eez")) |>
+  arrange(desc(fishing_hours)) |>
+  gggplot() +
+  geom_bar(aes(x = ))
+```
+

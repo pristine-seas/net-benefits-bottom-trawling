@@ -49,24 +49,8 @@ estimateSV <- function(effort_df, x_var = "lon_bin", y_var = "lat_bin"){
   
 }
 
-# # Crop model rasters
-# cropParams <- function(params, crop_ext){
-#   
-#   # Crop parameters 
-#   params <- terra::crop(params,
-#                         crop_ext)
-#   return(params)
-#   
-# }
-
 # Estimate swept volume ratio
 estimateSVR <- function(sv, params){
-  
-  # if(carbon_to_use == "regular"){
-  #   c_rast <- params$carbon
-  # }else if(carbon_to_use == "interpolated"){
-  #   c_rast <- params$carbon_filled
-  # }
   
   svr <- sv %>% 
     map(.f = terra::resample, 
@@ -121,29 +105,31 @@ calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0
 # Function to run all of the calculations by fleet
 runFleetCalcs <- function(fleet_name, 
                           fleet_effort_df, 
-                          params, 
+                          model_params_use, 
                           crop_ext, 
                           eez_areas,
                           atmospheric_fraction = 0.55, 
                           save_dir,
                           co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, co2_to_c_conversion = 0.2725,
-                          c_layer = "regular"
+                          c_layer
                           ){
   
+  # Get swept volume
   fleet_sv <- estimateSV(effort_df = fleet_effort_df)
   
-  fleet_params <- params
-  #fleet_params <- cropParams(params = params, crop_ext = crop_ext)
+  #fleet_params <- params
+
+  # Calculate swept volume ratio
+  fleet_svr <- estimateSVR(sv = fleet_sv, params = model_params_use)
   
-  fleet_svr <- estimateSVR(sv = fleet_sv, params = fleet_params)
-  
-  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular", carbon_to_use = c_layer)
-  fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th", carbon_to_use = c_layer)
-  fleet_co2_efflux_0.01 <- calculateCO2Flux(svr = fleet_svr, params = fleet_params, atmospheric_fraction = atmospheric_fraction, k_to_use = "100th", carbon_to_use = c_layer)
+  # Calculate co2 emissions for three different k values
+  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular", carbon_to_use = c_layer)
+  fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th", carbon_to_use = c_layer)
+  fleet_co2_efflux_0.01 <- calculateCO2Flux(svr = fleet_svr, params = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "100th", carbon_to_use = c_layer)
   
   # Start putting results together
   print("Creating results raster")
-  fleet_results <- fleet_params
+  fleet_results <- model_params_use
   
   add(fleet_results) <- fleet_co2_efflux
   add(fleet_results) <- fleet_co2_efflux_0.1
@@ -165,10 +151,11 @@ runFleetCalcs <- function(fleet_name,
   
   # And convert to a dataframe
   print("Converting to data frame")
+  
   fleet_results_df <- fleet_results %>%
     terra::as.data.frame(xy = T) %>%
     rename(lon = x,  lat = y) %>%
-    dplyr::filter(!is.na(carbon)) |>
+    filter_at(.vars = vars(contains("svr")), .vars_predicate = any_vars(!is.na(.))) |> # Only keep pixels where there was a recorded svr in at least one year
     rename(eez = layer)
   
   # And create cleaner version
@@ -185,7 +172,7 @@ runFleetCalcs <- function(fleet_name,
     mutate(year = as.numeric(year),
            fleet = fleet_name) %>%
     dplyr::select(-name) %>%
-    pivot_wider(names_from = variable, values_from = value) |>
+    pivot_wider(names_from = variable, values_from = value) %>%
     arrange(year, eez, lat, lon)
   
   # Save .csv (aggregate fleet only)
@@ -211,8 +198,8 @@ runFleetCalcs <- function(fleet_name,
     mutate(co2_emissions_mt = round(mmol_co2/(co2_mt_to_mol*1000), 3),
            c_emissions_mt = co2_emissions_mt * co2_to_c_conversion)
   
-  svr <- fleet_summary_df |> dplyr::filter(is.na(k_value)) |> dplyr::select(year, eez, fleet, avg_svr) 
-  
+  svr <- fleet_summary_df |> dplyr::filter(is.na(k_value)) |> dplyr::select(year, eez, fleet, avg_svr)
+
   fleet_summary_df <- fleet_summary_df %>% dplyr::filter(!is.na(k_value)) |> dplyr::select(-avg_svr) |>
     left_join(svr, by = c("year", "eez", "fleet"))
   

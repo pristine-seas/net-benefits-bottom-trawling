@@ -137,7 +137,7 @@ nor_isl_fro_total_costs_calc <- fuel_and_labor |>
   left_join(nor_isl_fro_frac, by = c("year", "flag")) |>
   mutate(total_cost_low_eur = fuel_plus_labor_low/frac_fuel_labor,
          total_cost_high_eur = fuel_plus_labor_high/frac_fuel_labor) |>
-  dplyr::select(ssvid, year, eez, flag, contains("total_cost"))
+  dplyr::select(ssvid, year, eez, flag, frac_fuel_labor, contains("total_cost"))
 ```
  
 ## All other flags
