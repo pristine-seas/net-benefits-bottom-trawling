@@ -476,9 +476,9 @@ results_fleet |>
   mutate_at(vars(-year, -k_value), ~format(., big.mark = ",")) |>
   pivot_wider(names_from = k_value, values_from = c(co2_emissions_mt, c_value_sediment_low, c_value_sediment_high)) |>
   kbl(col.names = c("Year", "CO2 emissions\n(mt)", "CO2 value\n(low SCC, million €)", "CO2 value\n(high SCC, million €)"),
-      align = "c",
-      caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
-  kable_classic(full_width = T, html_font = "Arial", ) |>
+      align = "c") |>
+      #caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
+  kable_classic(full_width = T, html_font = "Arial") |>
   kable_styling(font_size = 16) |>
   #add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
   save_kable(file.path(fig_dir, "06-flag-state-profiles", flags[i], paste0(flags[i], "_sediment_emissions_table_by_year.png")))

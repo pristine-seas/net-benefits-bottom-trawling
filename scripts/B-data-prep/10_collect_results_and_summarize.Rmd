@@ -30,6 +30,13 @@ source(here::here("model-functions", "data_plotting_functions.R"))
 # Define plot directory
 plot_dir <- file.path(eu_project_dir, "figures", results_version, "03-current-net-benefits")
 flag_plot_dir <- file.path(eu_project_dir, "figures", results_version, "06-flag-state-profiles")
+
+# Color palettes 
+color_pal <- c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black")
+
+size_classes <- c("< 15 m", "15 - 30 m", "> 30 m")
+size_class_pal <- c("lightblue", "cornflowerblue", "darkblue")
+names(size_class_pal) <- size_classes
 ```
 
 # Load and wrangle data 
@@ -150,8 +157,6 @@ net_benefits_avg <- net_benefits_year |>
 ```
 
 ```{r}
-color_pal <- c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black")
-
 p <- net_benefits_avg %>%
   mutate(bar_label = case_when(Low == High ~ as.character(round(Low/1e9, 2)),
                                Low < High ~ paste0(round(Low/1e9, 2), " to ", round(High/1e9, 2)),
@@ -447,8 +452,8 @@ f_p <- net_benefits_avg_best_f %>%
   geom_point(aes(x = fct_reorder(labels, order), y = High/1e6, color = category), shape = 20, size = 8)+
   geom_linerange(aes(x = fct_reorder(labels, order), ymin = Low/1e6, ymax = High/1e6, color = category), size = 6, alpha = 0.8) +
   geom_text(aes(x = fct_reorder(labels, order), y = label_pos, label = bar_label_full), size = 2)+
-  labs(x = "By benefit or cost", y = "Value (million €)", fill = "",
-       subtitle = "Average annual benefits and costs associated with bottom trawling in Europe (2016-2021)")+
+  labs(x = "By benefit or cost", y = "Value (million €)", fill = "") + 
+       #subtitle = "Average annual benefits and costs associated with bottom trawling in Europe (2016-2021)")+
   geom_hline(yintercept = 0, linewidth = 0.75)+
   guides(color = "none")+
   scale_color_manual(values = color_pal)+
@@ -460,8 +465,8 @@ f_p <- net_benefits_avg_best_f %>%
         strip.text = element_text(hjust = 0, size = 14))
 
 save_plots(f_p, file.path(flag_plot_dir, flag_test, paste0(flag_test, "_net_benefits_annual_average_by_component_best.png")),
-           width_in = 8,
-           height_in = 5)
+           width_in = 7.5,
+           height_in = 3.5)
 
 }
 ```
@@ -472,13 +477,17 @@ Finally, we want to make a couple of summary plots showing total effort by year 
 
 ```{r}
 for(i in 1:length(flag_states)){
+  
+  flag_test <- flag_states[i]
+  flag_name <- countrycode::countrycode(flag_test, "iso3c", "country.name")
+  
 vessel_sample_out |>
   dplyr::filter(flag == flag_test) |>
   ungroup() |>
-  mutate(length_class = case_when(length_m < 15 ~ "< 15 m",
-                                  length_m >= 15 & length_m <= 30 ~ "15 - 30 m",
-                                  length_m > 30 ~ "> 30 m"),
-         length_class = factor(length_class, levels = c("< 15 m", "15 - 30 m", "> 30 m"), ordered = T),
+  mutate(length_class = case_when(length_m < 15 ~ size_classes[1],
+                                  length_m >= 15 & length_m <= 30 ~ size_classes[2],
+                                  length_m > 30 ~ size_classes[3]),
+         length_class = factor(length_class, levels = size_classes, ordered = T),
          swept_area_m2 = total_trawling_distance_km*(gear_width_m/1e3)) |>
   group_by(ssvid, year, flag, length_m, length_class, tonnage_gt, engine_power_kw) |>
   summarize_at(vars(fishing_hours, total_trawling_distance_km, swept_area_m2), ~sum(., na.rm = T)) |>
@@ -492,14 +501,91 @@ vessel_sample_out |>
   mutate_at(vars(-length_class), ~format(round(., 0), big.mark = ",")) |>
   ungroup() |>
   kbl(col.names = c("Length class", "Total capacity (gt)", "Total capacity (kW)", "Trawling hours", "Distance trawled (km)",  "Swept area (km2)"),
-      align = "c",
-      caption = "Average annual fleet characteristics (2016 - 2021) by vessel size class") |>
+      align = "c") |> 
+      #caption = paste0(flag_name, ": Average annual fleet characteristics (2016 - 2021) by vessel size class")) |>
   kable_classic(full_width = F, html_font = "Arial")  |>
   kable_styling(font_size = 16) |>
   save_kable(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_vessel_sample_characteristics_avg_all_years.png")))
 }
 ```
 
+```{r}
+for(i in 1:length(flag_states)){
+  
+  flag_test <- flag_states[i]
+  flag_name <- countrycode::countrycode(flag_test, "iso3c", "country.name")
+  
+  flag_dat <- vessel_sample_out |>
+    dplyr::filter(flag == flag_test) |>
+    mutate(size_class = case_when(length_m < 15 ~ size_classes[1],
+                                length_m >= 15 & length_m<= 30 ~ size_classes[2],
+                                length_m > 30 ~ size_classes[3]),
+         size_class = factor(size_class, levels = size_classes))
+
+  p1 <- flag_dat |>
+  distinct(year, size_class, ssvid) |>
+  ggplot() + 
+  geom_bar(aes(x = year, fill = size_class), position = "stack") +
+  scale_x_continuous(breaks = c(2016, 2017, 2018, 2019, 2020, 2021), expand = c(0,0))+
+  scale_y_continuous(expand = c(0,0))+
+  labs(x = "Year", y = "Number of trawlers", fill = "Size class") + 
+       #subtitle = paste0(flag_name, ": Fleet characteristics by year (2016 - 2021)")) +
+  theme_basic_html() +
+  scale_fill_manual(values = size_class_pal)+
+  theme(legend.position = "bottom",
+        legend.title.position = "top")
+
+  ggsave(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_n_trawlers_by_size_class_and_year.png")), width = 3.5, height = 2.5)
+
+#   # Gear types 
+#   gear_types <- c("OT", "BT", "TD")
+#   gear_types_pal <- c("darkred", "darkorange", "yellow4")
+#   names(gear_types_pal) <- gear_types
+#   
+#   p2 <- flag_dat |>
+#   distinct(year, gear_group, ssvid) |>
+#   ggplot() + 
+#   geom_bar(aes(x = year, fill = gear_group), position = "stack") +
+#   scale_x_continuous(breaks = c(2016, 2017, 2018, 2019, 2020, 2021), expand = c(0,0))+
+#   scale_y_continuous(expand = c(0,0))+
+# 
+#   labs(x = "Year", y = "Number of trawlers", fill = "Gear type") +
+#   theme_basic_html() +
+#   scale_fill_manual(values = gear_types_pal)+
+#   theme(legend.position = "bottom",
+#         legend.title.position = "top")
+# 
+# ggsave(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_n_trawlers_by_gear_type_and_year.png")), width = 3.5, height = 2.5)
+  
+    p3 <- flag_dat |>
+      group_by(year, size_class) |>
+      summarize(fishing_hours = sum(fishing_hours, na.rm = T)) |>
+      ungroup() |>
+    ggplot() + 
+    geom_bar(aes(x = year, fill = size_class, y = fishing_hours), stat = "identity", position = "stack") +
+    scale_x_continuous(breaks = c(2016, 2017, 2018, 2019, 2020, 2021), expand = c(0,0))+
+  scale_y_continuous(expand = c(0,0), labels = scales::comma)+
+  labs(x = "Year", y = "Fishing effort (hours)", fill = "Size class") + 
+       #subtitle = paste0(flag_name, ": Fleet characteristics by year (2016 - 2021)")) +
+  theme_basic_html() +
+  scale_fill_manual(values = size_class_pal)+
+  theme(legend.position = "bottom",
+        legend.title.position = "top")
+
+  ggsave(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_fishing_hours_by_size_class_and_year.png")), width = 3.5, height = 2.5)
+
+  
+  
+out <- (p1 + p3) /
+  guide_area() + 
+  plot_layout(guides = "collect", heights = c(1,0.15))
+
+ggsave(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_n_trawlers_combined.png")), width = 7.5, height = 3)
+
+}
+```
+
+For the next plots, we want to summarize bottom trawling activity for vessels flagged to the selected state in terms of which other EEZs they fish in. 
 
 ```{r}
 # Load EEZ index file
@@ -507,15 +593,51 @@ eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-pro
 
 # Extract areas of interest
 eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
-  dplyr::filter(eez_id %in% eez_index$eez_id)
+  dplyr::filter(eez_id %in% eez_index$eez_id) |>
+  mutate(eez_id = as.character(eez_id))
+```
 
-# Load land shape file
-land_vect <- ne_countries(scale = 10, continent = "Europe", returnclass = "sv") |> 
-  terra::crop(ext(eez_areas_of_interest))
 
-# Plot limits
-p_lim <- ext(eez_areas_of_interest) |>
-  project(from = proj_latlon, to = proj_ea)
+```{r}
+for(i in 1:length(flag_states)){
+  
+  flag_test <- flag_states[i]
+  eez_test <- eez_areas_of_interest$eez_id[eez_areas_of_interest$eez_ter1_iso3 == flag_test]
+  #flag_name <- countrycode::countrycode(flag_test, "iso3c", "country.name")
+  
+  flag_dat_eez <- vessel_sample_out |>
+    dplyr::filter(eez %in% eez_test) |>
+    group_by(year, flag) |>
+    summarize(fishing_hours = sum(fishing_hours, na.rm = T)) |>
+    dplyr::filter(fishing_hours > 0) |>
+    ungroup() |>
+    arrange(year, desc(fishing_hours)) |>
+    group_by(flag) |>
+    mutate(tot_fishing_hours = sum(fishing_hours, na.rm = T)) |>
+    ungroup() |>
+    mutate(rank = dense_rank(desc(tot_fishing_hours))) |>
+    mutate(name_keep = case_when(rank <= 5 ~ countrycode(flag, "iso3c", "country.name"),
+                              T ~ "Other")) |>
+    group_by(year, name_keep) |>
+    summarize(fishing_hours = sum(fishing_hours, na.rm = T))
+
+  p4 <- flag_dat_eez |>
+    ggplot() + 
+    geom_bar(aes(x = year, fill = name_keep, y = fishing_hours), stat = "identity", position = "stack") +
+    scale_x_continuous(breaks = c(2016, 2017, 2018, 2019, 2020, 2021), expand = c(0,0))+
+    scale_y_continuous(expand = c(0,0), labels = scales::comma)+
+    labs(x = "Year", y = "Fishing effort (hours)", fill = "Flag state") + 
+       #subtitle = paste0(flag_name, ": Fleet characteristics by year (2016 - 2021)")) +
+    theme_basic_html() +
+    scale_fill_brewer(palette = "Set1", type = "qual")+
+    #scale_fill_manual(values = size_class_pal)+
+    theme(legend.position = "right",
+          legend.title.position = "top",
+          legend.title = element_text(hjust = 0))
+
+  ggsave(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_fishing_effort_in_EEZ_by_flag_and_year.png")), width = 7.5, height = 4)
+  
+}
 ```
 
 
