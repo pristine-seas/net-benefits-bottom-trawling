@@ -21,7 +21,7 @@ editor_options:
 source(here::here("common.R"))
 
 # Rerun sql
-rerun_sql <- T
+rerun_sql <- F
 ```
 
 # Study Area
@@ -73,11 +73,11 @@ sql_eez_index <- paste0("CREATE OR REPLACE TABLE
                                 allowLargeResults = TRUE) %>%
       bq_table_download()
 
-  write_rds(eez_index, file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+  write_rds(eez_index, file.path(eu_project_dir, "data", results_version, "eez_index.Rds"))
 
 }else{
   
-  eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+  eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "eez_index.Rds"))
   
 }
 ```

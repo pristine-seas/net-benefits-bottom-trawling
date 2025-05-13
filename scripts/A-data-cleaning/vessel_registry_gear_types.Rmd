@@ -1,0 +1,324 @@
+---
+title: "Get refined gear types from official vessel registries"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Load script specific packages
+
+# Source helper script
+source(here::here("common.R"))
+
+# Reruen SQL
+rerun_sql <- F
+
+# Need to connect via UCSB for this for now
+bq_auth_id <- bq_auth(email = "kmillage@ucsb.edu")
+```
+
+# Get registry data
+
+We need to pull official registry information for trawlers flagged to our states of interest. We're then going to manually refine these to define subtypes of bottom trawlers. 
+
+```{r}
+if(rerun_sql){
+
+sql_registry_geartypes <- "CREATE OR REPLACE TABLE
+prj_europe_trawling.vessel_registry_info_european_trawlers AS
+
+WITH 
+
+  #########################
+  # Those matching a vessel registry with more defined gear information
+  
+  european_trawlers AS(
+      SELECT  
+        DISTINCT CAST(identity.ssvid AS STRING) AS ssvid,
+        identity.n_shipname AS shipname,
+        identity.flag as flag,
+        identity.imo AS imo,
+        geartype,
+        r.list_uvi AS registry_uvi,
+        r.geartype as geartype_summarized,
+        r.geartype_original AS geartype_original
+      FROM 
+        `world-fishing-827.vessel_database.matched_vessels_one_record_per_ssvid_v20210501`,
+        UNNEST(registry) AS r
+      WHERE
+        geartype_original IS NOT NULL
+        AND identity.ssvid IS NOT NULL
+        AND geartype IN ('trawlers', 'dredge_fishing')
+        AND flag IN ('AUT','BEL','BGR','HRV','CYP','CZE','DNK','EST','FIN','FRA','DEU','GRC','HUN','IRL','ITA','LVA','LTU','LUX','MLT','NLD','POL','PRT','ROU','SVK','SVN','ESP','SWE','ISL','NOR','GBR','FRO','GGY','JEY','SJM')
+      ORDER BY ssvid
+  )
+  
+  #########################
+
+  SELECT * FROM european_trawlers
+  ORDER BY(ssvid)"
+
+# Gives us 14,510 entries about trawlers and dredge fishing vessels
+trawler_registry_info <- bq_project_query(bq_project, 
+                                     query = sql_registry_geartypes,
+                                     use_legacy_sql = FALSE,
+                                     allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+# 6,285 vessels
+length(unique(trawler_registry_info$ssvid))
+
+# Save
+write_rds(trawler_registry_info, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_registry_info_european_trawlers.rds"))
+
+}else{
+  
+trawler_registry_info <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_registry_info_european_trawlers.rds"))
+
+}
+```
+
+# Adjust gear classifications
+
+Next we want to refine our gear-type classifications. Different registries define gear types differently so we'll start by separating the EU registry from the other registries. The EU reporting system tends to be cleaner and easier to identify primary and secondary gears. 
+
+```{r}
+# Preliminary wrangling
+reg_info <- trawler_registry_info %>%
+  mutate(registry = str_extract(registry_uvi, "[^-]+"),
+         sub_registry = str_extract(registry_uvi, "(?<=-)[[:alpha:]]+"))
+```
+
+## EU Registry
+
+This registry does appear to contain duplicate entries for nearly all the vessels where one entry will include the gear type codes and the other will just say "trawlers" or similar. 
+
+```{r}
+# 9,406 entries. 
+eu_reg_info <- reg_info |>
+  dplyr::filter(registry == "EU") |>
+  mutate(geartype_split = map(geartype_original, str_split, pattern = "-")) |>
+  unnest(geartype_split) |>
+  mutate(geartype_primary = map(geartype_split, function(x){x[1]}),
+         geartype_secondary = map(geartype_split, function(x){x[2]})) |>
+  group_by(ssvid, shipname, flag, imo, geartype, registry_uvi) |>
+  mutate(n = n()) |>
+  ungroup() 
+```
+
+```{r}
+# Load EU classifications 
+eu_classifications <- tibble(gear_code = c("OTB", "TBN", "TBS", "TBB", "OTT", "PTB", "OTM", "PTM", "DRB", "DRM", "DRH", "HMD"),
+                             gear_name = c("Bottom otter trawl", "Nephrops trawl", "Shrimp trawl", "Beam trawl", "Otter twin trawl", "Bottom pair trawl", "Mid-water otter trawl", "Mid-water pair trawl", "Dredge", "Mechanised dredge", "Hand dredge", "Mechanised dredge"))
+eu_classifications
+```
+
+### Single entry
+
+Let's start by classifying the vessels where we only have a single EU registry entry. This is more straightforward. 
+
+```{r}
+# Easy for the ones where we only have one entry - 1,503 vessels
+eu_single <- eu_reg_info |>
+  dplyr::filter(n == 1) 
+
+unlist(unique(eu_single$geartype_primary))
+```
+
+```{r}
+# Define primary gear type categories
+eu_single <- eu_single |>
+  mutate(gear_primary = case_when(geartype_primary %in% c("TBB") ~ "Beam trawl",
+                                  geartype_primary %in% c("DRB", "DRM", "DRH", "HMD", "DREDGE_FISHING") ~ "Dredge",
+                                  geartype_primary %in% c("OTM", "PTM") ~ "Midwater trawl",
+                                  geartype_primary %in% c("OTB", "TB", "TX", "PTB", "OTT", "OT", "TBN", "TBS", "TRAWLERS") ~ "Bottom trawl"))
+
+# Check for missing
+eu_single |>
+  dplyr::filter(is.na(gear_primary))
+```
+```{r}
+unlist(unique(eu_single$geartype_secondary))
+```
+
+```{r}
+# Define secondary gear type categories
+eu_single <- eu_single |>
+  mutate(gear_secondary = case_when(geartype_secondary %in% c("TBB") ~ "Beam trawl",
+                                    geartype_secondary %in% c("DRB", "DRM", "DRH", "HMD", "DREDGE_FISHING") ~ "Dredge", 
+                                    geartype_secondary %in% c("OTM", "PTM", "TM") ~ "Midwater trawl", 
+                                    geartype_secondary %in% c("NO", "NK", "PUL", "MIS") ~ "Other",
+                                    geartype_secondary %in% c("OTB", "PTB", "OTT", "TBN", "TBS") ~ "Bottom trawl",
+                                    is.na(geartype_secondary) ~ "None"))
+
+# Check for missing
+eu_single |>
+  dplyr::filter(is.na(gear_secondary))
+```
+
+```{r}
+# 1500 vessels
+eu_single_out <- eu_single |>
+  distinct(ssvid, flag, geartype, gear_primary, gear_secondary) |>
+  mutate(gear_group = case_when(gear_primary == "Dredge" ~ "TD",
+                                gear_primary == "Beam trawl" ~ "BT",
+                                gear_primary == "Midwater trawl" ~ "MT",
+                                gear_primary == "Bottom trawl" ~ "OT"))
+
+eu_single_out |>
+  dplyr::filter(is.na(gear_group))
+```
+
+### Multiple entries
+
+Next, we'll do the ones where we only have multiple EU registry entries.  
+
+```{r}
+# Next the ones where we have multiple entries - 3,551 vessels
+eu_mult <- eu_reg_info |>
+  dplyr::filter(n >= 2) |>
+  group_by(ssvid, shipname, flag, imo, geartype, registry_uvi) |>
+  summarize(geartype_primary_all = 
+              trimws(str_replace_all(str_replace_all(paste0(unique(geartype_primary), collapse = " "), "TRAWLERS", ""), "DREDGE_FISHING", "")),
+            geartype_secondary_all = trimws(str_replace_all(paste0(unique(geartype_secondary), collapse = " "), "NA", ""))) |>
+  ungroup()
+```
+
+```{r}
+unique(eu_mult$geartype_primary_all)
+```
+
+```{r}
+# Define gear groups
+eu_mult <- eu_mult |>
+  mutate(gear_primary = case_when(geartype_primary_all %in% c("TBB", "TBB OTB", "OTB TBB", "OTT TBB", "TBB  OTB") ~ "Beam trawl",
+                               geartype_primary_all %in% c("DRB", "DRM", "DRB HMD", "DRH", "HMD") ~ "Dredge",
+                               geartype_primary_all %in% c("OTM", "PTM") ~ "Midwater trawl",
+                               geartype_primary_all %in% c("OTB", "PTB", "OTT", "TBN", "PTB OTB", "OTB OTM", "OTB OTT", "OTT OTB", "OTT  OTB", "OTM  OTB", "OTB  TBN", "OTB TBN", "OTT TBN", "TBN OTT", "TBN OTB", "OTM OTB") ~ "Bottom trawl"))
+
+# Check that we got them all
+eu_mult |>
+  dplyr::filter(is.na(gear_primary))
+```
+
+```{r}
+unique(eu_mult$geartype_secondary_all)
+```
+```{r}
+eu_mult <- eu_mult |>
+  mutate(gear_secondary = case_when(grepl("TBB", geartype_secondary_all) ~ "Beam trawl",
+                                         grepl("DRB", geartype_secondary_all) ~ "Dredge",
+                                         grepl("DRH", geartype_secondary_all) ~ "Drege",
+                                         grepl("HMD", geartype_secondary_all) ~ "Dredge",
+                                         grepl("OTM", geartype_secondary_all) ~ "Midwater trawl",
+                                         grepl("PTM", geartype_secondary_all) ~ "Midwater trawl",
+                                         T ~ "Bottom trawl"))
+# Check that we got them all
+eu_mult |>
+  dplyr::filter(is.na(gear_secondary))
+```
+
+```{r}
+# 3,549 vessels
+eu_mult_out <- eu_mult |>
+  distinct(ssvid, flag, geartype, gear_primary, gear_secondary) |>
+  mutate(gear_group = case_when(gear_primary == "Dredge" ~ "TD",
+                                gear_primary == "Beam trawl" ~ "BT",
+                                gear_primary == "Midwater trawl" ~ "MT",
+                                gear_primary == "Bottom trawl" ~ "OT"))
+
+eu_mult_out |>
+  dplyr::filter(is.na(gear_group))
+```
+
+### Combine 
+
+```{r}
+# 5,049 entries, but we only have 5000 unique ssvids - have some flag changes here apparently 
+eu_out <- eu_single_out |>
+  bind_rows(eu_mult_out)
+```
+
+## Other Registries 
+
+Next, we'll see if we can add sub gear types for any additonal vessels based on other registries. 
+
+```{r}
+# 1,762 entries after removing vessels we've already classified 
+other_reg_info <- reg_info |>
+  anti_join(eu_out %>% dplyr::select(ssvid), by = "ssvid")
+
+unique(other_reg_info$geartype_original)
+```
+```{r}
+other_reg_info <- other_reg_info |>
+  mutate(gear_primary = case_when(
+    # Dredges
+    geartype_original %in% c("DREDGE_FISHING", "DRB") ~ "Dredge",
+    geartype_original %in% c("JÁKUPSSKEL" # queen scallop
+    ) ~ "Dredge",
+    
+    # Midwater trawls
+    geartype_original %in% c("OTM", # otter trawl mid water
+                             "TM-TO", # mid water trawl/otter trawl
+                             "PELAGIC FISHING VESSEL - TRAWL", 
+                             "MIDWATER BEAM TRAWL"
+    ) ~ "Midwater trawl",
+    geartype_original %in% c("GULLLAKSUR", # silver smelt (semi-pelagic, bottom-skimming trawls)
+                             "LODNA", # caplin
+                             "MENNINGARKVOTA", # mackerel?
+                             "NORÐHAVSSILD", # herring?
+                             "BÓLKUR" # scad?
+    ) ~ "Midwater trawl",
+    
+    # Bottom trawls
+    geartype_original %in% c("OTB", # otter trawl bottom
+                             "TB-TO", # bottom trawl/otter trawl
+                             "TB-SV", # bottom trawl/shrimp?
+                             "TB-TW",
+                             "SKUTTOGARI", # icelandic for stern trawler
+                             "TT", # Twin trawl (bottom)
+                             "TTF",
+                             "BOTTOM AND/OR MIDWATER TRAWLS"
+    ) ~ "Bottom trawl",
+    geartype_original %in% c("BOTNFISKUR", # bottom fish
+                             "KONGAFISKUR", # redfish (trawl and longline)
+                             "SVARTKALVI", # greenland halibut
+                             "SVARTKJAFTUR", # blue whiting
+                             "RÆKJUVEIÐA", # shrimp
+                             "TROLVEIÐA" # flatfish of some kind
+    ) ~ "Bottom trawl",
+    
+    T ~ "Bottom trawl")) |>
+  mutate(gear_group = case_when(gear_primary == "Dredge" ~ "TD",
+                                gear_primary == "Beam trawl" ~ "BT",
+                                gear_primary == "Midwater trawl" ~ "MT",
+                                gear_primary == "Bottom trawl" ~ "OT"))
+```
+
+```{r}
+# 1,313 entries, but only 1,285 unique ssvids
+other_reg_out <- other_reg_info |>
+  distinct(ssvid, flag, gear_primary, gear_group)
+```
+
+# Combine and save
+
+```{r}
+# 6,362 rows, but only 6,285 ssvids. 
+out <- eu_out |>
+  bind_rows(other_reg_out %>% dplyr::filter(!ssvid %in% eu_out$ssvid))
+
+write_rds(out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_registry_gear_types_refined.rds"))
+```
+

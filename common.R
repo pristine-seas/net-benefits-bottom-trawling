@@ -21,7 +21,9 @@ library(patchwork)
 
 ### Misc. ----------------------------------------------------------------------
 
-results_version <- "2025-03-marine-policy"
+# Results version
+results_version <- "2025-05-marine-policy"
+  # "2025-03-preprint"
 
 # EU States: Austria, Belgium, Bulgaria, Croatia, Cyprus, Czech Republic, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden  
 eu_states_iso2 <- c("Austria" = "AU", "Belgium" = "BE", "Bulgaria" = "BG", "Croatia" = "HR", "Cyprus" = "CY", "Czech Republic" = "CZ", "Denmark" = "DK", "Estonia" = "EE", "Finland" = "FI", "France" = "FR", "Germany" = "DE", "Greece" = "EL", "Hungary" = "HU", "Ireland" = "IE", "Italy" = "IT", "Latvia" = "LV", "Lithuania" = "LT", "Luxembourg" = "LU", "Malta" = "MT", "Netherlands" = "NL", "Poland" = "PL", "Portugal" = "PT", "Romania" = "RO", "Slovakia" = "SK", "Slovenia" = "SI", "Spain" = "ES", "Sweden" = "SE")
@@ -41,7 +43,6 @@ other_territories_iso3 <- c("Guernsey" = "GGY", "Jersey" = "JEY", "Svalbard and 
 
 ### BQ authentication ----------------------------------------------------------
 # User 
-#bq_auth_id <- bq_auth(email = "saraorofino@ucsb.edu")
 bq_auth_id <- bq_auth(email = "kmillage@ngs.org")
 
 # Bigquery project for billing
@@ -84,6 +85,7 @@ usd_to_eur_2021 <- 0.8458
 # Projections
 proj_latlon <- "EPSG:4326"
 proj_ea <- "EPSG:8857"
+proj_vis <- "EPSG:3035"
 
 # Get country outlines from Natural Earth for plotting and create map layer
 world <- ne_countries(scale = "medium", returnclass = "sf")
@@ -214,84 +216,84 @@ save_plots <- function(plot_name, file_name, width_in = 5, height_in = 4){
   
 }
 
-### Tables ---------------------------------------------------------------------
-# Basic table theme
-basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, longtable=F, digits = 3, align = "l"){
-  
-  # Require/load packages to make the table
-  require(kableExtra)
-  library(tidyverse)
-  
-  # Defaults: shrink = F, longtable = F
-  # Normal output
-  if(shrink == FALSE & longtable == FALSE){
-    
-    output_table <- kableExtra::kable(input_data,
-                                      col.names = column_names,
-                                      caption = fig_caption,
-                                      format = "html",
-                                      digits = digits,
-                                      align = align) %>% 
-      kableExtra::row_spec(0, bold = T) %>% 
-      kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
-                                full_width = F) %>% 
-      kableExtra::kable_classic()
-    
-    return(output_table)
-  }
-  
-  # If shrink = T, longtable = F (same output as shrink = F & longtable = T)
-  if(shrink == TRUE & longtable == FALSE) {
-    
-    output_table <- kableExtra::kable(input_data,
-                                      col.names = column_names,
-                                      caption = fig_caption,
-                                      format = "html",
-                                      digits = digits,
-                                      align = align) %>% 
-      kableExtra::row_spec(0, bold = T) %>% 
-      kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
-                                fixed_thead = T) %>% 
-      kableExtra::scroll_box(width = "100%", height = "400px") %>% 
-      kableExtra::kable_classic()
-    
-    return(output_table)
-    
-  }
-  
-  # If shrink = F, longtable = T (same output as shrink = T & longtable = F)
-  if(shrink == FALSE & longtable == TRUE) {
-    
-    output_table <- kableExtra::kable(input_data,
-                                      col.names = column_names,
-                                      caption = fig_caption,
-                                      format = "html",
-                                      digits = digits,
-                                      align = align) %>% 
-      kableExtra::row_spec(0, bold = T) %>% 
-      kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
-                                fixed_thead = T) %>% 
-      kableExtra::scroll_box(width = "100%", height = "400px") %>% 
-      kableExtra::kable_classic()
-    
-    return(output_table)
-    
-  }
-  
-  # Longtable = T, shrink = T
-  if(shrink == TRUE & longtable == TRUE){
-    
-    print("Longtable and shrink output the same HTML table, try using just shrink = T or longtable = T to add a scroll box.")
-    
-  }
-  
-}
-
-# Save high resolution table
-save_table <- function(table_name, file_name){
-  
-  save_kable(x = table_name,
-             file = file_name,
-             density=300,
-             zoom=4)
-}
+# ### Tables ---------------------------------------------------------------------
+# # Basic table theme
+# basic_table_html <- function(input_data, column_names, fig_caption, shrink=F, longtable=F, digits = 3, align = "l"){
+#   
+#   # Require/load packages to make the table
+#   require(kableExtra)
+#   library(tidyverse)
+#   
+#   # Defaults: shrink = F, longtable = F
+#   # Normal output
+#   if(shrink == FALSE & longtable == FALSE){
+#     
+#     output_table <- kableExtra::kable(input_data,
+#                                       col.names = column_names,
+#                                       caption = fig_caption,
+#                                       format = "html",
+#                                       digits = digits,
+#                                       align = align) %>% 
+#       kableExtra::row_spec(0, bold = T) %>% 
+#       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"), 
+#                                 full_width = F) %>% 
+#       kableExtra::kable_classic()
+#     
+#     return(output_table)
+#   }
+#   
+#   # If shrink = T, longtable = F (same output as shrink = F & longtable = T)
+#   if(shrink == TRUE & longtable == FALSE) {
+#     
+#     output_table <- kableExtra::kable(input_data,
+#                                       col.names = column_names,
+#                                       caption = fig_caption,
+#                                       format = "html",
+#                                       digits = digits,
+#                                       align = align) %>% 
+#       kableExtra::row_spec(0, bold = T) %>% 
+#       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
+#                                 fixed_thead = T) %>% 
+#       kableExtra::scroll_box(width = "100%", height = "400px") %>% 
+#       kableExtra::kable_classic()
+#     
+#     return(output_table)
+#     
+#   }
+#   
+#   # If shrink = F, longtable = T (same output as shrink = T & longtable = F)
+#   if(shrink == FALSE & longtable == TRUE) {
+#     
+#     output_table <- kableExtra::kable(input_data,
+#                                       col.names = column_names,
+#                                       caption = fig_caption,
+#                                       format = "html",
+#                                       digits = digits,
+#                                       align = align) %>% 
+#       kableExtra::row_spec(0, bold = T) %>% 
+#       kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "responsive"),
+#                                 fixed_thead = T) %>% 
+#       kableExtra::scroll_box(width = "100%", height = "400px") %>% 
+#       kableExtra::kable_classic()
+#     
+#     return(output_table)
+#     
+#   }
+#   
+#   # Longtable = T, shrink = T
+#   if(shrink == TRUE & longtable == TRUE){
+#     
+#     print("Longtable and shrink output the same HTML table, try using just shrink = T or longtable = T to add a scroll box.")
+#     
+#   }
+#   
+# }
+# 
+# # Save high resolution table
+# save_table <- function(table_name, file_name){
+#   
+#   save_kable(x = table_name,
+#              file = file_name,
+#              density=300,
+#              zoom=4)
+# }
