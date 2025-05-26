@@ -21,20 +21,13 @@ editor_options:
 source(here::here("common.R"))
 
 # Read in EU, Norway, and Iceland labor cost data
-eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_by_segment_2016_2021.csv"))
-nor_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "02-processed", "nor_ref_trawls_2016_2019.csv"))
-isl_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "02-processed", "isl_ref_trawlers_2016_2021.csv"))
+eu_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "eu_ref_by_segment_2016_2021.csv"))
+nor_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "nor_ref_trawls_2016_2019.csv"))
+isl_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "isl_ref_trawlers_2016_2021.csv"))
 
-# Vessel sample: 44,204 rows
-fuel_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
-labor_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_labor_costs_2016_2021.rds"))
-```
-
-```{r}
-# Inflation rates relative to 2021
-eur_rates <- data.frame(year = 2016:2021,
-                       cpi = c(100.23, 101.78, 103.56, 104.80, 105.06, 109.14)) %>%
-  mutate(infl_rate = cpi[year == 2021]/cpi)
+# Vessel sample: 55,817 and 55,818 rows
+fuel_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
+labor_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_labor_costs_2016_2021.rds"))
 ```
 
 # Estimate fraction of total costs made up by labor and fuel
@@ -104,7 +97,7 @@ eu_frac <- eu_frac %>%
 # Combine fuel and labor costs
 
 ```{r}
-# Combine fuel and labor costs - 41,174 vessel years by EEZ
+# Combine fuel and labor costs - 55,817 vessel years by EEZ (lost one)
 fuel_and_labor <- fuel_costs %>% 
   dplyr::select(ssvid, year, eez, flag, gear_group, length_m, total_fuel_cost_low_eur, total_fuel_cost_high_eur) |>
   left_join(labor_costs, by = c("ssvid", "year", "eez", "flag", "gear_group")) |>
@@ -130,7 +123,7 @@ nor_isl_fro_frac <- nor_frac |>
   bind_rows(nor_frac) |>
   bind_rows(isl_frac)
 
-# Get relevant vessels-eezs (4,144) and apply 
+# Get relevant vessels-eezs (4,137) and apply 
 nor_isl_fro_total_costs_calc <- fuel_and_labor |>
   dplyr::filter(flag %in% c("NOR", "ISL", "FRO")) |>
   distinct(ssvid, year, eez, flag, gear_group, fuel_plus_labor_low, fuel_plus_labor_high) |>
@@ -185,7 +178,7 @@ nrow(match |> dplyr::filter(is.na(frac_fuel_labor))) # 0
 quantile(match$frac_fuel_labor)
 ```
  
-For all states other than Norway, Iceland, and the Faroe Islands, the average fraction of total costs made up by fuel and labor is 0.54.  
+For all states other than Norway, Iceland, and the Faroe Islands, the average fraction of total costs made up by fuel and labor is 0.55.  
 
 ```{r}
 mean(match$frac_fuel_labor) # 0.55
@@ -194,14 +187,14 @@ mean(match$frac_fuel_labor) # 0.55
 ### Output
 
 ```{r}
-# 40,059 rows
+# 51,680 rows
 remaining_vessels_total_costs_calc <- match |>
   mutate(total_cost_low_eur = fuel_plus_labor_low/frac_fuel_labor,
          total_cost_high_eur = fuel_plus_labor_high/frac_fuel_labor)
 ```
 
 ```{r}
-# 44,203 rows
+# 55,817 rows
 total_costs_out <- nor_isl_fro_total_costs_calc |>
   bind_rows(remaining_vessels_total_costs_calc) |>
   dplyr::select(ssvid, year, eez, flag, frac_fuel_labor, contains("total_cost"))
@@ -214,6 +207,8 @@ Let's look at total costs by year, and quickly compare these to our published so
 
 ```{r}
 # Labor costs by year 
+# Old: 2020: 1546 - 2459 million EUR, 2021: 1845 - 2886 million EUR
+# New: 2020: 1582 - 2435 million EUR, 2021: 1800 - 2738 million EUR
 total_costs_out %>% 
   dplyr::filter(flag %in% eu_states_iso3[eu_states_iso3 != "GRC"]) %>%
   group_by(year) %>% 
@@ -225,13 +220,13 @@ total_costs_out %>%
 
 ```{r}
 # Save to project drive
-write_rds(total_costs_out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_total_costs_2016_2021.rds"))
+write_rds(total_costs_out, file.path(eu_project_dir, "data", results_version, "vessel_sample_total_costs_2016_2021.rds"))
 ```
 
 # Summarize
 
 ```{r}
-total_costs_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_total_costs_2016_2021.rds"))
+total_costs_out <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_total_costs_2016_2021.rds"))
 ```
 
 
