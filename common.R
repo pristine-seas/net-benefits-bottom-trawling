@@ -85,7 +85,9 @@ usd_to_eur_2021 <- 0.8458
 # Projections
 proj_latlon <- "EPSG:4326"
 proj_ea <- "EPSG:8857"
-proj_vis <- "EPSG:3035"
+#proj_vis <- "+proj=lcc +lon_0=-10 +lat_1=45 +lat_2=60" # Lambert Conformal Conic
+proj_vis <- "EPSG:9822" # Albers equal area conic
+
 
 # Get country outlines from Natural Earth for plotting and create map layer
 world <- ne_countries(scale = "medium", returnclass = "sf")

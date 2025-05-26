@@ -26,7 +26,7 @@ rerun_sql <- F
 
 # Introduction
 
-We have already generating a table of fishing effort by ssvid-eez-year from the Global Fishing Watch database, binned by a 100th of a degree. This is an expensive query it shouldn't need to be rerun. The following query was used to get all fishing effort: 
+We have already generating a table of fishing effort by ssvid-eez-year from the Global Fishing Watch database, binned by a 100th of a degree. This is an expensive query it shouldn't need to be rerun. The following query was used to get binned fishing effort for all vessels types. This is standardized across our analyses.  
 
 ```{r}
 'WITH
@@ -248,11 +248,11 @@ effort_ssvid_eez_year <- bq_project_query(bq_project,
     bq_table_download(n_max = Inf)
 
 # Save
-write_rds(effort_ssvid_eez_year, file.path(eu_project_dir, "data", results_version, "02-processed",  "gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024.rds"))
+write_rds(effort_ssvid_eez_year, file.path(eu_project_dir, "data", results_version, "gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024.rds"))
 
 }else{
   
-effort_ssvid_eez_year <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024.rds"))
+effort_ssvid_eez_year <- read_rds(file.path(eu_project_dir, "data", results_version,  "gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024.rds"))
 
 }
 ```

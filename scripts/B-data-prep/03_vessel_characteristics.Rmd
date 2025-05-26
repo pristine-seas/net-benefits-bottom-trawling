@@ -50,7 +50,10 @@ We use the vessel-size-footprint relationships reported by [Eiggard et al](https
 
  - $W_{BT}~=~0.6601~*~KW^{0.5078}$ 
  - $W_{OT}~=~10.6608~*~KW^{0.2921}$ 
- - $W_{TD}~=~0.3142~*~LOA^{1.2454}$   
+ - $W_{TD}~=~0.3142~*~LOA^{1.2454}$ 
+ 
+ We also have a relationship that's specific for Mediteranean trawlers: 
+ - $W_{OT-Med}~=~6.64~*~LOA^{0.771}$ 
  
 Where LOA = length overall in meters and KW is the engine power.
 
@@ -64,7 +67,7 @@ Design speed (knots) can be calculated from engine power using the following equ
 
 $S_{design}~=~10.4818~+~(0.0012~*~Engine~Power~)~-~(3.84*10^{-8}~*~Engine~Power^{2}))$  
 
-### Version 1 - GFW trawler type table
+### Version 1 - GFW trawler type table [OLD]
 
 ```{r}
 # gear_subtypes <- read_csv(file.path(eu_project_dir, "data", "01-raw", "GFW", "trawler_model_gear_widths.csv"))
@@ -86,8 +89,8 @@ GFW has classified trawlers based on three main gear types:
 ```{r}
 if(rerun_sql){
   
-sql_gear_types <- "CREATE OR REPLACE TABLE
-prj_europe_trawling.vessel_sample_2016_2021_initial AS
+sql_gear_types_0 <- "CREATE OR REPLACE TABLE
+prj_europe_trawling.vessel_sample_2016_2021_initial_OLD AS
 
 WITH 
 
@@ -171,38 +174,326 @@ WITH
 
 
 # 44,204 rows
-vessel_sample <- bq_project_query(bq_project,
-                                    sql_gear_types, 
+vessel_sample_0 <- bq_project_query(bq_project,
+                                    sql_gear_types_0, 
                                     use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
     bq_table_download(n_max = Inf)
 
-write_rds(vessel_sample, file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial.rds"))
+write_rds(vessel_sample_0, file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_initial_OLD.rds"))
 
 }else{
   
-vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial.rds"))
+vessel_sample_0 <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_initial_OLD.rds"))
 
 }
 ```
 
 ```{r}
 # 19,735
-nrow(distinct(vessel_sample, year, ssvid))
+nrow(distinct(vessel_sample_0, year, ssvid))
 ```
 
 
 ```{r}
 # 4,367 vessels 
-n_distinct(vessel_sample$ssvid)
+n_distinct(vessel_sample_0$ssvid)
 ```
 
 ```{r}
 # Total fishing hours - 21.72 million hours
-sum(vessel_sample$fishing_hours)/1e6
+sum(vessel_sample_0$fishing_hours)/1e6
 ```
 
 ```{r}
 # Total fishing distance - 121.55 million km
+sum(vessel_sample_0$total_trawling_distance_km)/1e6
+```
+
+Now, let's create a map of trawling effort by pixel in 2021 to see if we're missing anything. 
+
+```{r}
+if(rerun_sql){
+  
+sql_binned_effort_0 <-'CREATE OR REPLACE TABLE
+pristine-seas.prj_europe_trawling.trawling_effort_avg_annual_binned_OLD AS
+
+  WITH
+
+  fishing_vessels AS (
+    SELECT DISTINCT
+      ssvid,
+      year,
+      gear_width_m
+    FROM
+      `pristine-seas.prj_europe_trawling.vessel_sample_2016_2021_initial_OLD`
+    ),
+    
+  binned_effort AS (
+    SELECT 
+      *,
+      fishing_hours * engine_power_kw AS fishing_kwh
+   FROM
+      `pristine-seas.GFW.binned_effort_by_ssvid_2016_2024`
+    JOIN fishing_vessels
+    USING(year, ssvid)
+    WHERE gear_width_m IS NOT NULL
+  ),
+
+  binned_summary AS (
+    SELECT
+      eez,
+      lon_bin,
+      lat_bin,
+      sum(fishing_hours)/count(distinct(year)) as fishing_hours,
+      sum(fishing_kwh)/count(distinct(year)) as fishing_kwh
+    FROM
+      binned_effort
+    GROUP BY
+      eez,
+      lon_bin,
+      lat_bin
+
+  )
+  
+  SELECT
+    *
+  FROM
+    binned_summary
+  WHERE fishing_hours > 0
+  AND CAST(eez As int64) IN (
+    SELECT
+      eez_id
+    FROM
+      `pristine-seas.prj_europe_trawling.eez_index`)'
+
+trawl_binned_effort_0 <- bq_project_query(bq_project,
+                                        sql_binned_effort_0,
+                                        use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+ # Create aggregate raster
+trawl_raster_old <- trawl_binned_effort_0 |> 
+    group_by(lon_bin, lat_bin) |>
+    summarize(fishing_kwh = sum(fishing_kwh, na.rm = T),
+              fishing_hours = sum(fishing_hours, na.rm = T)) |>
+    select(lon_bin, lat_bin, fishing_kwh, fishing_hours) |> 
+    dplyr::filter(fishing_hours > 0) |>
+    terra::rast(type = "xyz", crs = "EPSG:4326") 
+
+writeRaster(trawl_raster_old, file.path(eu_project_dir, "data", results_version, "trawling_effort_avg_annual_binned_OLD.tif"),
+            overwrite = T)
+
+}else{
+  
+  trawl_raster_old <- rast(file.path(eu_project_dir, "data", results_version, "trawling_effort_avg_annual_binned.tif"))
+  
+}
+
+area_trawled_old_km2 <- terra::expanse(trawl_raster_old$fishing_hours, unit = "km")$area
+round(area_trawled_old_km2/1e6, 2) # 1.71 million km2
+```
+
+```{r}
+plim_0 <- terra::ext(trawl_raster_old) |>
+  project(from = "EPSG:4326", to = proj_ea)
+
+ p0 <- ggplot() +
+  tidyterra::geom_spatraster(data = trawl_raster_old[["fishing_hours"]])+
+  tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
+                                   trans = "log10",
+                                   limits = c(0.001, 500),
+                                   breaks = c(0.01, 1, 100))+
+  geom_sf(data = europe_eez_sf, aes(group = mrgid), color = "black", fill = NA, size = 0.1) + 
+  map_layer + 
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = plim_0[1:2], ylim = plim_0[3:4])+
+  ggthemes::theme_map()+
+   labs(fill = "Fishing hours",
+        title = "Average annual bottom trawling effort (2016 - 2021) | GFW Trawler Classification (Old) ", 
+        subtitle = paste0("Total area of trawling footprint: ", round(area_trawled_km2/1e6, 2), " million km<sup>2</sup>")) + 
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown(),
+        legend.title.position = "top",
+        legend.key.width = unit(1, "lines"),
+        legend.key.height = unit(1, "lines"))
+
+ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "vessel_sample_initial_avg_fishing_hours_by_pixel_old.png"), width = 6.5, height = 8)
+```
+
+### Version 2 - GFW Trawler Types (New)
+
+When we previously tried this, we erroneously removed Mediterranean vessels that received a different classification. Let's try this again with those vessels added back in. 
+
+Since we last tried this, GFW's classifications of trawlers have improved. We still have the same three metiers used to calculate gear width: 
+- Otter trawls (OT_MIX)
+- Mediterranean otter trawls (OT_MIX_DMF_PEL)
+- Beam trawls (TBB_DMF)
+
+But we now also have multiple trawler types associated with these: 
+- Fishing (GFW model thinks they are a trawler, but there's no matching registry data)
+- Trawler (registry identfies them as a trawler, but can't determine subtype)
+- Otter (registry identfies them as using otter trawls)
+- Beam (registry identifies them as using beam trawls)
+- Bottom (registry identifies them as bottom trawlers, multiple gear configurations possible)
+- Pelagic (registry identifies them as pelagic trawlers, multiple gear configurations possible)
+
+We are going to remove the pelagic trawlers for this analysis. 
+
+```{r}
+if(rerun_sql){
+  
+  sql_bottom_trawlers <- "CREATE OR REPLACE TABLE
+  prj_europe_trawling.gfw_trawler_types AS
+    SELECT 
+    ssvid,
+    trawler_type,
+    metier,
+    model,
+    a,
+    b,
+    gear_width_meters as gfw_gear_width_m,
+    CASE
+      WHEN trawler_type = 'beam' THEN 'BT'
+      WHEN trawler_type = 'pelagic' THEN 'MT'
+      ELSE 'OT'
+    END AS gear_code
+  FROM `world-fishing-827.scratch_pristine_seas_ttl90.trawler_gear_widths_v20250411` 
+  "
+  
+  # 104,686 rows
+  good_bottom_trawlers <- bq_project_query(bq_project,
+                                          sql_bottom_trawlers, 
+                                          use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf)
+
+  write_rds(good_bottom_trawlers, file.path(eu_project_dir, "data", results_version, "gfw_trawler_types.rds"))
+}
+```
+
+```{r}
+if(rerun_sql){
+  
+sql_gear_types <- "CREATE OR REPLACE TABLE
+prj_europe_trawling.vessel_sample_2016_2021_initial AS
+
+WITH 
+
+  # Since the initial query we ran didn't include tonnage or crew size, let's add those back in here
+  missing_char AS (
+    SELECT
+      year,
+      ssvid,
+      best.best_tonnage_gt AS tonnage_gt,
+      best.best_crew_size AS crew_size
+  FROM
+    `world-fishing-827.pipe_ais_v3_published.vi_ssvid_byyear_v20250101`
+  ),
+
+  # Get gear subtype information
+  gear_types AS (
+    SELECT
+      CAST(ssvid as string) as ssvid,
+      gear_code,
+      gfw_gear_width_m
+    FROM
+      `pristine-seas.prj_europe_trawling.gfw_trawler_types`
+  ),
+
+  #########################
+  # Add gear type info
+  vessel_characteristics AS (
+    SELECT 
+      *,
+      # Define gear types
+      CASE
+      WHEN gear_type = 'dredge_fishing' THEN 'TD'
+      WHEN gear_code IS NOT NULL THEN gear_code
+      ELSE 'OT'
+      END AS gear_group
+    FROM
+      (SELECT
+        *
+      FROM
+        `prj_europe_trawling.gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024`
+      JOIN missing_char
+      USING(ssvid, year)
+      )
+    JOIN gear_types  
+    USING(ssvid)
+    WHERE year BETWEEN 2016 AND 2021
+    
+  ),
+
+  # Calculate gear widths, specific fuel consumption, and gear penetration depths
+  fill_characteristics AS (
+    SELECT
+      *,
+      (10.4818 + (0.0012*engine_power_kw) - (3.84710*(10e-8)*POWER(engine_power_kw,2))) AS design_speed_knots,
+      CASE
+        WHEN flag = 'NOR' THEN 250
+        ELSE 270
+      END AS main_sfc_high,
+      CASE
+        WHEN length_m < 12 THEN 240
+        WHEN length_m >= 12 AND length_m <= 24 THEN 220
+        ELSE 180
+      END AS main_sfc_low,
+      CASE
+        WHEN gfw_gear_width_m IS NOT NULL THEN gfw_gear_width_m
+        WHEN gear_group = 'OT' THEN 10.6608 * POWER(engine_power_kw, 0.2921)
+        WHEN gear_group = 'BT' THEN 0.6601 * POWER(engine_power_kw, 0.5078)
+        WHEN gear_group = 'TD' THEN 0.3142 * POWER(length_m, 1.2454)
+      END AS gear_width_m,
+      CASE
+        WHEN gear_group = 'OT' THEN 2.44/100
+        WHEN gear_group = 'BT' THEN 2.72/100
+        WHEN gear_group = 'TD' THEN 5.47/100
+      END AS p_depth_m
+    FROM
+      vessel_characteristics
+    WHERE gear_group != 'MT'
+  )
+  
+  SELECT * FROM fill_characteristics"
+
+# 55,818 rows
+vessel_sample <- bq_project_query(bq_project,
+                                    sql_gear_types, 
+                                    use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
+    bq_table_download(n_max = Inf) |>
+  dplyr::select(-gfw_gear_width_m)
+
+write_rds(vessel_sample, file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_initial.rds"))
+
+}else{
+  
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_initial.rds"))
+
+}
+```
+
+
+```{r}
+# Old version: 19,735
+# Now: 29,593
+nrow(distinct(vessel_sample, year, ssvid))
+```
+
+
+```{r}
+# Old: 4,367 vessels 
+# Now: 6,108
+n_distinct(vessel_sample$ssvid)
+```
+
+```{r}
+# Old: 21.72 million hours
+# Now: 33.20 million hours
+sum(vessel_sample$fishing_hours)/1e6
+```
+
+```{r}
+# Old: 121.55 million km
+# Now: 186.538 million km
 sum(vessel_sample$total_trawling_distance_km)/1e6
 ```
 
@@ -268,7 +559,7 @@ trawl_binned_effort <- bq_project_query(bq_project,
                                         use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
     bq_table_download(n_max = Inf)
 
- # Create aggregate raster
+# Create aggregate raster
 trawl_raster <- trawl_binned_effort |> 
     group_by(lon_bin, lat_bin) |>
     summarize(fishing_kwh = sum(fishing_kwh, na.rm = T),
@@ -277,24 +568,24 @@ trawl_raster <- trawl_binned_effort |>
     dplyr::filter(fishing_hours > 0) |>
     terra::rast(type = "xyz", crs = "EPSG:4326") 
 
-writeRaster(trawl_raster, file.path(eu_project_dir, "data", results_version, "02-processed", "trawling_effort_avg_annual_binned.tif"),
+writeRaster(trawl_raster, file.path(eu_project_dir, "data", results_version, "trawling_effort_avg_annual_binned.tif"),
             overwrite = T)
 
 }else{
   
-  trawl_raster <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "trawling_effort_avg_annual_binned.tif"))
+trawl_raster <- rast(file.path(eu_project_dir, "data", results_version, "trawling_effort_avg_annual_binned.tif"))
   
 }
 
 area_trawled_km2 <- terra::expanse(trawl_raster$fishing_hours, unit = "km")$area
-round(area_trawled_km2/1e6, 2) # 1.71 million km2
+round(area_trawled_km2/1e6, 2) # Old: 1.71 million km2, Now: 1.87 million km2
 ```
 
 ```{r}
 plim <- terra::ext(trawl_raster) |>
   project(from = "EPSG:4326", to = proj_ea)
 
- p <- ggplot() +
+p <- ggplot() +
   tidyterra::geom_spatraster(data = trawl_raster[["fishing_hours"]])+
   tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
                                    trans = "log10",
@@ -305,7 +596,7 @@ plim <- terra::ext(trawl_raster) |>
   coord_sf(expand = FALSE, crs = proj_ea, xlim = plim[1:2], ylim = plim[3:4])+
   ggthemes::theme_map()+
    labs(fill = "Fishing hours",
-        title = "Average annual bottom trawling effort (2016 - 2021) | GFW Trawler Types ", 
+        title = "Average annual bottom trawling effort (2016 - 2021) | GFW Trawler Classification (New) ", 
         subtitle = paste0("Total area of trawling footprint: ", round(area_trawled_km2/1e6, 2), " million km<sup>2</sup>")) + 
   theme(title = element_markdown(),
         axis.title.y = element_markdown(),
@@ -316,274 +607,276 @@ plim <- terra::ext(trawl_raster) |>
 ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "vessel_sample_initial_avg_fishing_hours_by_pixel.png"), width = 6.5, height = 8)
 ```
 
-### Version 2 - Vessel Registry Gear Types
+Where we were missing effort: all in the Mediterranean.
 
-```{r}
-# gear_subtypes_v2 <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_registry_gear_types_refined.rds"))
-# 
-# bq_table(project = bq_project,
-#          dataset = "prj_europe_trawling",
-#          table = "vessel_registry_gear_types_refined") %>%
-#   bq_table_upload(fields = gear_subtypes_v2,
-#                   values = gear_subtypes_v2,
-#                   write_disposition = 'WRITE_TRUNCATE')
-```
+<!-- ### Version ALT - Vessel Registry Gear Types -->
 
-We classified trawlers and dredge fishing vessels into four gear types based on their primary reported gear: 
-- Dredge (TD)
-- Beam trawl (BT)
-- Midwater trawl (MT)
-- Otter trawl (OT)
+<!-- ```{r} -->
+<!-- # gear_subtypes_v2 <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_registry_gear_types_refined.rds")) -->
+<!-- #  -->
+<!-- # bq_table(project = bq_project, -->
+<!-- #          dataset = "prj_europe_trawling", -->
+<!-- #          table = "vessel_registry_gear_types_refined") %>% -->
+<!-- #   bq_table_upload(fields = gear_subtypes_v2, -->
+<!-- #                   values = gear_subtypes_v2, -->
+<!-- #                   write_disposition = 'WRITE_TRUNCATE') -->
+<!-- ``` -->
 
-We'll use this to filter out midwater trawlers. 
+<!-- We classified trawlers and dredge fishing vessels into four gear types based on their primary reported gear:  -->
+<!-- - Dredge (TD) -->
+<!-- - Beam trawl (BT) -->
+<!-- - Midwater trawl (MT) -->
+<!-- - Otter trawl (OT) -->
 
-```{r}
-if(rerun_sql){
-  
-sql_gear_types_v2 <- "CREATE OR REPLACE TABLE
-prj_europe_trawling.vessel_sample_2016_2021_initial_v2 AS
+<!-- We'll use this to filter out midwater trawlers.  -->
 
-WITH 
+<!-- ```{r} -->
+<!-- if(rerun_sql){ -->
 
-  # Since the initial query we ran didn't include tonnage or crew size, let's add those back in here
-  missing_char AS (
-    SELECT
-      year,
-      ssvid,
-      best.best_tonnage_gt AS tonnage_gt,
-      best.best_crew_size AS crew_size
-  FROM
-    `world-fishing-827.pipe_ais_v3_published.vi_ssvid_byyear_v20250101`
-  ),
+<!-- sql_gear_types_v2 <- "CREATE OR REPLACE TABLE -->
+<!-- prj_europe_trawling.vessel_sample_2016_2021_initial_v2 AS -->
 
-  # Get gear subtype information
-  gear_types AS (
-    SELECT
-      CAST(ssvid as string) as ssvid,
-      flag,
-      gear_group as gear_code
-    FROM
-      `pristine-seas.prj_europe_trawling.vessel_registry_gear_types_refined`
-  ),
+<!-- WITH  -->
 
-  #########################
-  # Add gear type info
-  vessel_characteristics AS (
-    SELECT 
-      *,
-      CASE
-      WHEN gear_code = 'TD' THEN 'TD'
-      WHEN gear_code = 'OT' THEN 'OT' 
-      WHEN gear_code = 'BT' THEN 'BT'
-      WHEN gear_code = 'MT' THEN 'MT'
-      ELSE 'OT'
-      END AS gear_group
-    FROM
-      (SELECT
-        *
-      FROM
-        `prj_europe_trawling.gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024`
-      JOIN missing_char
-      USING(ssvid, year)
-      )
-    JOIN gear_types  
-    USING(ssvid, flag)
-    WHERE year BETWEEN 2016 AND 2021
-    
-  ),
+<!--   # Since the initial query we ran didn't include tonnage or crew size, let's add those back in here -->
+<!--   missing_char AS ( -->
+<!--     SELECT -->
+<!--       year, -->
+<!--       ssvid, -->
+<!--       best.best_tonnage_gt AS tonnage_gt, -->
+<!--       best.best_crew_size AS crew_size -->
+<!--   FROM -->
+<!--     `world-fishing-827.pipe_ais_v3_published.vi_ssvid_byyear_v20250101` -->
+<!--   ), -->
 
-  # Calculate gear widths, specific fuel consumption, and gear penetration depths
-  fill_characteristics AS (
-    SELECT
-      *,
-      (10.4818 + (0.0012*engine_power_kw) - (3.84710*(10e-8)*POWER(engine_power_kw,2))) AS design_speed_knots,
-      CASE
-        WHEN flag = 'NOR' THEN 250
-        ELSE 270
-      END AS main_sfc_high,
-      CASE
-        WHEN length_m < 12 THEN 240
-        WHEN length_m >= 12 AND length_m <= 24 THEN 220
-        ELSE 180
-      END AS main_sfc_low,
-      CASE
-        WHEN gear_group = 'OT' THEN 10.6608 * POWER(engine_power_kw, 0.2921)
-        WHEN gear_group = 'BT' THEN 0.6601 * POWER(engine_power_kw, 0.5078)
-        WHEN gear_group = 'TD' THEN 0.3142 * POWER(length_m, 1.2454)
-      END AS gear_width_m,
-      CASE
-        WHEN gear_group = 'OT' THEN 2.44/100
-        WHEN gear_group = 'BT' THEN 2.72/100
-        WHEN gear_group = 'TD' THEN 5.47/100
-      END AS p_depth_m
-    FROM
-      vessel_characteristics
-    WHERE gear_group != 'MT'
-  )
-  
-  SELECT * FROM fill_characteristics"
+<!--   # Get gear subtype information -->
+<!--   gear_types AS ( -->
+<!--     SELECT -->
+<!--       CAST(ssvid as string) as ssvid, -->
+<!--       flag, -->
+<!--       gear_group as gear_code -->
+<!--     FROM -->
+<!--       `pristine-seas.prj_europe_trawling.vessel_registry_gear_types_refined` -->
+<!--   ), -->
 
+<!--   ######################### -->
+<!--   # Add gear type info -->
+<!--   vessel_characteristics AS ( -->
+<!--     SELECT  -->
+<!--       *, -->
+<!--       CASE -->
+<!--       WHEN gear_code = 'TD' THEN 'TD' -->
+<!--       WHEN gear_code = 'OT' THEN 'OT'  -->
+<!--       WHEN gear_code = 'BT' THEN 'BT' -->
+<!--       WHEN gear_code = 'MT' THEN 'MT' -->
+<!--       ELSE 'OT' -->
+<!--       END AS gear_group -->
+<!--     FROM -->
+<!--       (SELECT -->
+<!--         * -->
+<!--       FROM -->
+<!--         `prj_europe_trawling.gfw_relevant_ssvid_eez_year_trawling_effort_2016_2024` -->
+<!--       JOIN missing_char -->
+<!--       USING(ssvid, year) -->
+<!--       ) -->
+<!--     JOIN gear_types   -->
+<!--     USING(ssvid, flag) -->
+<!--     WHERE year BETWEEN 2016 AND 2021 -->
 
-# 42,875 rows
-vessel_sample_v2 <- bq_project_query(bq_project,
-                                    sql_gear_types_v2, 
-                                    use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
-    bq_table_download(n_max = Inf)
+<!--   ), -->
 
-write_rds(vessel_sample_v2, file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial_v2.rds"))
+<!--   # Calculate gear widths, specific fuel consumption, and gear penetration depths -->
+<!--   fill_characteristics AS ( -->
+<!--     SELECT -->
+<!--       *, -->
+<!--       (10.4818 + (0.0012*engine_power_kw) - (3.84710*(10e-8)*POWER(engine_power_kw,2))) AS design_speed_knots, -->
+<!--       CASE -->
+<!--         WHEN flag = 'NOR' THEN 250 -->
+<!--         ELSE 270 -->
+<!--       END AS main_sfc_high, -->
+<!--       CASE -->
+<!--         WHEN length_m < 12 THEN 240 -->
+<!--         WHEN length_m >= 12 AND length_m <= 24 THEN 220 -->
+<!--         ELSE 180 -->
+<!--       END AS main_sfc_low, -->
+<!--       CASE -->
+<!--         WHEN gear_group = 'OT' THEN 10.6608 * POWER(engine_power_kw, 0.2921) -->
+<!--         WHEN gear_group = 'BT' THEN 0.6601 * POWER(engine_power_kw, 0.5078) -->
+<!--         WHEN gear_group = 'TD' THEN 0.3142 * POWER(length_m, 1.2454) -->
+<!--       END AS gear_width_m, -->
+<!--       CASE -->
+<!--         WHEN gear_group = 'OT' THEN 2.44/100 -->
+<!--         WHEN gear_group = 'BT' THEN 2.72/100 -->
+<!--         WHEN gear_group = 'TD' THEN 5.47/100 -->
+<!--       END AS p_depth_m -->
+<!--     FROM -->
+<!--       vessel_characteristics -->
+<!--     WHERE gear_group != 'MT' -->
+<!--   ) -->
 
-}else{
-  
-vessel_sample_v2 <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial_v2.rds"))
-
-}
-```
-
-```{r}
-# 23,283 vessel-years
-nrow(distinct(vessel_sample_v2, year, ssvid))
-```
+<!--   SELECT * FROM fill_characteristics" -->
 
 
-```{r}
-# 4,552 vessels 
-n_distinct(vessel_sample_v2$ssvid)
-```
+<!-- # 42,875 rows -->
+<!-- vessel_sample_v2 <- bq_project_query(bq_project, -->
+<!--                                     sql_gear_types_v2,  -->
+<!--                                     use_legacy_sql = FALSE, allowLargeResults = TRUE) %>% -->
+<!--     bq_table_download(n_max = Inf) -->
 
-```{r}
-# Total fishing hours - 27.78 million hours
-sum(vessel_sample_v2$fishing_hours)/1e6
-```
+<!-- write_rds(vessel_sample_v2, file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial_v2.rds")) -->
 
-```{r}
-# Total fishing distance - 153.75 million km
-sum(vessel_sample_v2$total_trawling_distance_km)/1e6
-```
+<!-- }else{ -->
 
-Now, let's create a map of trawling effort by pixel to see if we're missing anything. 
+<!-- vessel_sample_v2 <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_initial_v2.rds")) -->
 
-```{r}
-if(rerun_sql){
-  
-sql_binned_effort_v2 <-'CREATE OR REPLACE TABLE
-pristine-seas.prj_europe_trawling.trawling_effort_avg_annual_binned_v2 AS
+<!-- } -->
+<!-- ``` -->
 
-  WITH
+<!-- ```{r} -->
+<!-- # 23,283 vessel-years -->
+<!-- nrow(distinct(vessel_sample_v2, year, ssvid)) -->
+<!-- ``` -->
 
-  fishing_vessels AS (
-    SELECT DISTINCT
-      ssvid,
-      year,
-      gear_width_m
-    FROM
-      `pristine-seas.prj_europe_trawling.vessel_sample_2016_2021_initial_v2`
-    ),
-    
-  binned_effort AS (
-    SELECT 
-      *,
-      fishing_hours * engine_power_kw AS fishing_kwh
-   FROM
-      `pristine-seas.GFW.binned_effort_by_ssvid_2016_2024`
-    JOIN fishing_vessels
-    USING(year, ssvid)
-    WHERE gear_width_m IS NOT NULL
-  ),
 
-  binned_summary AS (
-    SELECT
-      eez,
-      lon_bin,
-      lat_bin,
-      sum(fishing_hours)/count(distinct(year)) as fishing_hours,
-      sum(fishing_kwh)/count(distinct(year)) as fishing_kwh
-    FROM
-      binned_effort
-    GROUP BY
-      eez,
-      lon_bin,
-      lat_bin
+<!-- ```{r} -->
+<!-- # 4,552 vessels  -->
+<!-- n_distinct(vessel_sample_v2$ssvid) -->
+<!-- ``` -->
 
-  )
-  
-  SELECT
-    *
-  FROM
-    binned_summary
-  WHERE fishing_hours > 0
-  AND CAST(eez As int64) IN (
-    SELECT
-      eez_id
-    FROM
-      `pristine-seas.prj_europe_trawling.eez_index`)'
+<!-- ```{r} -->
+<!-- # Total fishing hours - 27.78 million hours -->
+<!-- sum(vessel_sample_v2$fishing_hours)/1e6 -->
+<!-- ``` -->
 
-trawl_binned_effort_v2 <- bq_project_query(bq_project,
-                                        sql_binned_effort_v2,
-                                        use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
-    bq_table_download(n_max = Inf)
+<!-- ```{r} -->
+<!-- # Total fishing distance - 153.75 million km -->
+<!-- sum(vessel_sample_v2$total_trawling_distance_km)/1e6 -->
+<!-- ``` -->
 
- # Create aggregate raster
-trawl_raster_v2 <- trawl_binned_effort_v2 |> 
-    group_by(lon_bin, lat_bin) |>
-    summarize(fishing_kwh = sum(fishing_kwh, na.rm = T),
-              fishing_hours = sum(fishing_hours, na.rm = T)) |>
-    select(lon_bin, lat_bin, fishing_kwh, fishing_hours) |> 
-    dplyr::filter(fishing_hours > 0) |>
-    terra::rast(type = "xyz", crs = "EPSG:4326") 
+<!-- Now, let's create a map of trawling effort by pixel to see if we're missing anything.  -->
 
-writeRaster(trawl_raster_v2, file.path(eu_project_dir, "data", results_version, "02-processed", "trawling_effort_avg_annual_binned_v2.tif"),
-            overwrite = T)
+<!-- ```{r} -->
+<!-- if(rerun_sql){ -->
 
-}else{
-  
-  trawl_raster_v2 <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "trawling_effort_avg_annual_binned_v2.tif"))
-  
-}
+<!-- sql_binned_effort_v2 <-'CREATE OR REPLACE TABLE -->
+<!-- pristine-seas.prj_europe_trawling.trawling_effort_avg_annual_binned_v2 AS -->
 
-area_trawled_km2_v2 <- terra::expanse(trawl_raster_v2$fishing_hours, unit = "km")$area
-round(area_trawled_km2_v2/1e6, 2) # 1.67 million km2
-```
+<!--   WITH -->
 
-```{r}
-plim <- terra::ext(trawl_raster_v2) |>
-  project(from = "EPSG:4326", to = proj_ea)
+<!--   fishing_vessels AS ( -->
+<!--     SELECT DISTINCT -->
+<!--       ssvid, -->
+<!--       year, -->
+<!--       gear_width_m -->
+<!--     FROM -->
+<!--       `pristine-seas.prj_europe_trawling.vessel_sample_2016_2021_initial_v2` -->
+<!--     ), -->
 
- p <- ggplot() +
-  tidyterra::geom_spatraster(data = trawl_raster_v2[["fishing_hours"]])+
-  tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
-                                   trans = "log10",
-                                   limits = c(0.001, 500),
-                                   breaks = c(0.01, 1, 100))+
-  geom_sf(data = europe_eez_sf, aes(group = mrgid), color = "black", fill = NA, size = 0.1) + 
-  map_layer + 
-  coord_sf(expand = FALSE, crs = proj_ea, xlim = plim[1:2], ylim = plim[3:4])+
-  ggthemes::theme_map()+
-   labs(fill = "Fishing hours",
-        title = "Average annual bottom trawling effort (2016 - 2021) | Vessel Registry ", 
-        subtitle = paste0("Total area of trawling footprint: ", round(area_trawled_km2_v2/1e6, 2), " million km<sup>2</sup>")) + 
-  theme(title = element_markdown(),
-        axis.title.y = element_markdown(),
-        legend.title.position = "top",
-        legend.key.width = unit(1, "lines"),
-        legend.key.height = unit(1, "lines"))
+<!--   binned_effort AS ( -->
+<!--     SELECT  -->
+<!--       *, -->
+<!--       fishing_hours * engine_power_kw AS fishing_kwh -->
+<!--    FROM -->
+<!--       `pristine-seas.GFW.binned_effort_by_ssvid_2016_2024` -->
+<!--     JOIN fishing_vessels -->
+<!--     USING(year, ssvid) -->
+<!--     WHERE gear_width_m IS NOT NULL -->
+<!--   ), -->
 
-ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "vessel_sample_initial_v2_avg_fishing_hours_by_pixel.png"), width = 6.5, height = 8)
+<!--   binned_summary AS ( -->
+<!--     SELECT -->
+<!--       eez, -->
+<!--       lon_bin, -->
+<!--       lat_bin, -->
+<!--       sum(fishing_hours)/count(distinct(year)) as fishing_hours, -->
+<!--       sum(fishing_kwh)/count(distinct(year)) as fishing_kwh -->
+<!--     FROM -->
+<!--       binned_effort -->
+<!--     GROUP BY -->
+<!--       eez, -->
+<!--       lon_bin, -->
+<!--       lat_bin -->
 
-```
+<!--   ) -->
+
+<!--   SELECT -->
+<!--     * -->
+<!--   FROM -->
+<!--     binned_summary -->
+<!--   WHERE fishing_hours > 0 -->
+<!--   AND CAST(eez As int64) IN ( -->
+<!--     SELECT -->
+<!--       eez_id -->
+<!--     FROM -->
+<!--       `pristine-seas.prj_europe_trawling.eez_index`)' -->
+
+<!-- trawl_binned_effort_v2 <- bq_project_query(bq_project, -->
+<!--                                         sql_binned_effort_v2, -->
+<!--                                         use_legacy_sql = FALSE, allowLargeResults = TRUE) %>% -->
+<!--     bq_table_download(n_max = Inf) -->
+
+<!--  # Create aggregate raster -->
+<!-- trawl_raster_v2 <- trawl_binned_effort_v2 |>  -->
+<!--     group_by(lon_bin, lat_bin) |> -->
+<!--     summarize(fishing_kwh = sum(fishing_kwh, na.rm = T), -->
+<!--               fishing_hours = sum(fishing_hours, na.rm = T)) |> -->
+<!--     select(lon_bin, lat_bin, fishing_kwh, fishing_hours) |>  -->
+<!--     dplyr::filter(fishing_hours > 0) |> -->
+<!--     terra::rast(type = "xyz", crs = "EPSG:4326")  -->
+
+<!-- writeRaster(trawl_raster_v2, file.path(eu_project_dir, "data", results_version, "02-processed", "trawling_effort_avg_annual_binned_v2.tif"), -->
+<!--             overwrite = T) -->
+
+<!-- }else{ -->
+
+<!--   trawl_raster_v2 <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "trawling_effort_avg_annual_binned_v2.tif")) -->
+
+<!-- } -->
+
+<!-- area_trawled_km2_v2 <- terra::expanse(trawl_raster_v2$fishing_hours, unit = "km")$area -->
+<!-- round(area_trawled_km2_v2/1e6, 2) # 1.67 million km2 -->
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- plim <- terra::ext(trawl_raster_v2) |> -->
+<!--   project(from = "EPSG:4326", to = proj_ea) -->
+
+<!--  p <- ggplot() + -->
+<!--   tidyterra::geom_spatraster(data = trawl_raster_v2[["fishing_hours"]])+ -->
+<!--   tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd", -->
+<!--                                    trans = "log10", -->
+<!--                                    limits = c(0.001, 500), -->
+<!--                                    breaks = c(0.01, 1, 100))+ -->
+<!--   geom_sf(data = europe_eez_sf, aes(group = mrgid), color = "black", fill = NA, size = 0.1) +  -->
+<!--   map_layer +  -->
+<!--   coord_sf(expand = FALSE, crs = proj_ea, xlim = plim[1:2], ylim = plim[3:4])+ -->
+<!--   ggthemes::theme_map()+ -->
+<!--    labs(fill = "Fishing hours", -->
+<!--         title = "Average annual bottom trawling effort (2016 - 2021) | Vessel Registry ",  -->
+<!--         subtitle = paste0("Total area of trawling footprint: ", round(area_trawled_km2_v2/1e6, 2), " million km<sup>2</sup>")) +  -->
+<!--   theme(title = element_markdown(), -->
+<!--         axis.title.y = element_markdown(), -->
+<!--         legend.title.position = "top", -->
+<!--         legend.key.width = unit(1, "lines"), -->
+<!--         legend.key.height = unit(1, "lines")) -->
+
+<!-- ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "vessel_sample_initial_v2_avg_fishing_hours_by_pixel.png"), width = 6.5, height = 8) -->
+
+<!-- ``` -->
 
 ## QA/QC
 
 Before moving on, let's look at the vessel characteristics we got from Global Fishing Watch to make sure we don't have any crazy outliers that will skew estimation of other characteristics. 
 
 ```{r}
-vessel_characteristics <- vessel_sample_v2 |>
+vessel_characteristics <- vessel_sample |>
   distinct(ssvid, flag, gear_group, length_m, tonnage_gt, engine_power_kw, crew_size, design_speed_knots, main_sfc_high, main_sfc_low, gear_width_m, p_depth_m) |>
   group_by(ssvid) |>
   mutate(n = n()) 
 ```
 
 ```{r}
-# Check for missing key characteristics
+# Check for missing key characteristics - none
 missing <- vessel_characteristics |>
   dplyr::filter(is.na(flag) | is.na(gear_group) | is.na(length_m) | is.na(tonnage_gt) | is.na(engine_power_kw))
 
@@ -604,7 +897,7 @@ quantile(vessel_characteristics$length_m, probs = seq(0, 1, 0.1))
 ```
 
 ```{r}
-# There are 6 vessels with lengths of 100m or more. 
+# There are 7 vessels with lengths of 100m or more. 
 vessel_characteristics |>
   dplyr::filter(length_m > 100) |>
   arrange(desc(length_m))
@@ -614,7 +907,7 @@ After doing some manual checks on these, our largest vessels do appear to actual
 
 ## Tonnage
 
-Let's do the same with tonnage... looks like 80% of vessels are less than 468 gt and 90% of vessels are less than 1337 gt. Our maximum tonnage is 14,055 gt which seems quite large though. 
+Let's do the same with tonnage... looks like 80% of vessels are less than 179 gt and 90% of vessels are less than 363 gt. Our maximum tonnage is 14,055 gt which seems quite large though. 
 
 ```{r}
 quantile(vessel_characteristics$tonnage_gt, probs = seq(0, 1, 0.1))
@@ -623,14 +916,14 @@ quantile(vessel_characteristics$tonnage_gt, probs = seq(0, 1, 0.1))
 Let's look more closely at the the vessels with large tonnages. All look realistic. 
 
 ```{r}
-# There are 4 vessels with tonnages of 6000 gt or more. These are the same large boats.  
+# There are 5 vessels with tonnages of 6000 gt or more. These are the same large boats.  
 vessel_characteristics |>
   dplyr::filter(tonnage_gt > 6000)
 ```
 
 ### Main engine power
 
-And finally, engine power... looks like 80% of vessels have a main engine power of less than 497 kW and 90% of vessels are less than 749 gt, but our maximum main engine power is 10851 kW. 
+And finally, engine power... looks like 80% of vessels have a main engine power of less than 485 kW and 90% of vessels are less than 809 gt, but our maximum main engine power is 10851 kW. 
 
 ```{r}
 quantile(vessel_characteristics$engine_power_kw, probs = seq(0, 1, 0.1))
@@ -663,7 +956,7 @@ vessel_characteristics <- vessel_characteristics |>
   dplyr::mutate(crew_size = ifelse(is.na(crew_size), length_m*0.4404233, crew_size))
 ```
 
-Now let's look at this. 90% of vessels have crews of 22 persons or less. This seems much more realistic. Our maximum estimated crew size is 88 persons though. That's quite large. 
+Now let's look at this. 90% of vessels have crews of 22 persons or less. This seems much more realistic. Our maximum estimated crew size is 143 persons though. That's quite large.
 
 ```{r}
 quantile(vessel_characteristics$crew_size, probs = seq(0, 1, 0.1))
@@ -671,13 +964,13 @@ quantile(vessel_characteristics$crew_size, probs = seq(0, 1, 0.1))
 
 
 ```{r}
-# There are 165 vessels with crew sizes of more than 40 persons
+# There are 188 vessels with crew sizes of more than 40 persons
 vessel_characteristics |>
   dplyr::filter(crew_size > 40) |>
   arrange(desc(crew_size))
 ```
 
-There are a number of crew size outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes. Since we're not using crew size directly in our model, we're not going to worry about correcting these for now. 
+There are a number of crew size outliers that don't look right. We have a number of smaller fishing vessels (9 - 22 m) with massive estimated crew sizes. However, since we're not using crew size directly in our model, we're not going to worry about correcting these. 
 
 ### Design speed
 
@@ -686,7 +979,7 @@ We've noticed some outliers with regards to design speed in previous analyses (i
 Looking at AIS data for WILLEM VAN DER ZWAN, one of our largest trawlers (140+ m), it typically travels between 5 - 7 knots so this is realistic. 
 
 ```{r}
-# 45 vessels in our sample have an estimated design speed of less than 7 knots. 
+# 26 vessels in our sample have an estimated design speed of less than 5 knots. 
 vessel_characteristics |>
   dplyr::filter(design_speed_knots < 5)
 ```
@@ -701,7 +994,7 @@ vessel_characteristics <- vessel_characteristics |>
 mean(vessel_characteristics$design_speed_knots)
 ```
 
-The average design speed across our vessels of interest then ends up being 10.72 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems reasonable, but perhaps a little low.  
+The average design speed across our vessels of interest then ends up being 10.76 knots. Sala et al. (2018) found an average design speed of 11 knots for all fishing vessels and 11.8 knots for all high seas vessels. The IMO reports an average design speed of 11.5 knots. Given all of this, the average calculated for our vessels of interest seems reasonable, but perhaps a little low.  
 
 # Estimate auxiliary engine power
 
@@ -756,35 +1049,35 @@ WITH
  
  SELECT * FROM aux_engine_estimates"
 
-# Run queries & download results - 1186 matching vessels
+# Run queries & download results - 1908 entries
 vd_aux <- bq_project_query(bq_project,
                            sql_aux) %>% 
   bq_table_download(n_max = Inf)
 
 # Save
-write_rds(vd_aux, file.path(eu_project_dir, "data", results_version, "02-processed", "vd_relevant_aux_engine_power.rds"))
+write_rds(vd_aux, file.path(eu_project_dir, "data", results_version, "vd_relevant_aux_engine_power.rds"))
 
 }else{
   
-vd_aux <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vd_relevant_aux_engine_power.rds"))
+vd_aux <- read_rds(file.path(eu_project_dir, "data", results_version, "vd_relevant_aux_engine_power.rds"))
 
 }
 ```
 
 ```{r}
-# Vessels: 794
+# Vessels: 1120
 length(unique(vd_aux$ssvid))
 ```
 
 ```{r vessel-database-aux}
-# Check for multiples - 240 vessels
+# Check for multiples - 509 vessels
 mult <- vd_aux %>% 
   group_by(ssvid) %>%
   summarize(n = n()) %>%
   dplyr::filter(n > 1)
 ```
 
-We have 240 vessels with multiple auxiliary engine estimates. Let's look at how different these are. Only 10 vessels have a difference of more than 100 kW between a listed registry value and the average or median of all registry values. Let's go ahead and use the median value for now then. 
+We have 509 vessels with multiple auxiliary engine estimates. Let's look at how different these are. Only 10 vessels have a difference of more than 100 kW between a listed registry value and the average or median of all registry values. Let's go ahead and use the median value for now then. 
 
 ```{r}
 # Look at mean and median aux engine power by ssvid
@@ -806,7 +1099,7 @@ ggplot() +
   geom_histogram(data = vd_aux_mult, aes(x = engine_diff_med), bins = 20)
 
 # Extract those with differences in mean or median > 100 kW
-# 11 vessels have large differences between the listed aux engine power and the mean or median auxiliary engine power
+# 10 vessels have large differences between the listed aux engine power and the mean or median auxiliary engine power
 large_aux_diff <- vd_aux_mult %>%
   dplyr::filter(abs(engine_diff_avg) > 100 | abs(engine_diff_med) > 100) %>%
   distinct(ssvid)
@@ -819,7 +1112,7 @@ vd_aux_out <- vd_aux %>%
   summarize(aux_engine_power_kw = median(aux_engine_power_kw, na.rm = T)) # use median
 
 # Check vessels
-nrow(vd_aux_out) # 794 vessels
+nrow(vd_aux_out) # 1120 vessels
 ```
 
 ## Gap fill missing values
@@ -832,7 +1125,7 @@ model_aux_data <- vd_aux_out %>%
   inner_join(vessel_characteristics, by = "ssvid") %>% 
   mutate(gear_group = as.factor(gear_group)) %>%
   dplyr::select(ssvid, length_m, tonnage_gt, engine_power_kw, aux_engine_power_kw, gear_group) %>% 
-  distinct() # 794 vessels
+  distinct() # 1120 vessels
 ```
 
 We use a conditional inference random forest to gap fill missing auxiliary engine power data. We randomly split the sample into training (70%) and testing (30%) sets. Sala et al. (2018) used a similar methodology and trained the first random forest on vessel length, engine power, and gear type. Gear type was missing for some vessels so a second random forest used only vessel length and engine power. Sala et al. (2018) found that the model with gear type performed best. 
@@ -884,7 +1177,7 @@ aux_tune_results <- aux_workflow %>%
 
 # Inspect tuning results
 aux_tune_results %>% 
-  collect_metrics() #lowest mtry = 1; RMSE = 308.98; std_err = 17.06
+  collect_metrics() #lowest mtry = 1; RMSE = 218.09; std_err = 12.51
 ```
 
 ```{r}
@@ -901,7 +1194,7 @@ last_aux_fit <- aux_final_workflow %>%
   last_fit(aux_split)
 
 fit_1 <- last_aux_fit %>% 
-  collect_metrics() # RMSE = 306.62, R2=0.82
+  collect_metrics() # RMSE = 231.49, R2=0.77
 
 fit_1
 ```
@@ -951,7 +1244,7 @@ aux_tune_results_2 <- aux_workflow_2 %>%
 
 # Inspect tuning results
 aux_tune_results_2 %>% 
-  collect_metrics() #lowest mtry = 1; RMSE = 319.157; std_err = 20.56
+  collect_metrics() #lowest mtry = 1; RMSE = 236.41; std_err = 16.07
 ```
 
 ```{r}
@@ -968,7 +1261,7 @@ last_aux_fit_2 <- aux_final_workflow_2 %>%
   last_fit(aux_split)
 
 fit_2 <- last_aux_fit_2 %>% 
-  collect_metrics() # RMSE=311, R2=0.816
+  collect_metrics() # RMSE=230.99, R2=0.764
 
 fit_2
 ```
@@ -1022,7 +1315,7 @@ final_aux_model <- last_aux_fit$.workflow[[1]] # Use first model
 # How important are the different predictors? 
 final_aux_model %>% 
   extract_fit_parsnip() %>% 
-  vip() # Tonnage is most important, followed by length
+  vip() # Length is most important, followed by tonnage, but very similar
 ```
 
 ### Predict new values 
@@ -1030,7 +1323,7 @@ final_aux_model %>%
 Fill in values using the finalized model of length, tonnage, and engine power.   
 
 ```{r predict-missing-values}
-# Vessels that we need aux engine size for- 3,573 vessels
+# Vessels that we need aux engine size for- 4,988 vessels
 missing_aux_data <- vessel_characteristics %>% 
   dplyr::filter(!ssvid %in% model_aux_data$ssvid)
 
@@ -1040,7 +1333,7 @@ aux_filled <- missing_aux_data %>%
   dplyr::rename(rf_aux_engine_power_kw = .pred)
 
 # Save the predictions
-write_rds(aux_filled, file.path(eu_project_dir, "data", results_version, "02-processed", "rf_aux_engine_predictions.rds"))
+write_rds(aux_filled, file.path(eu_project_dir, "data", results_version, "rf_aux_engine_predictions.rds"))
 ```
 
 The EEA technical report estimates that the 2010 average ratio of auxiliary engines to main engines is 0.39 for fishing vessels. A previous analysis looking at the Mediterranean Sea fleet in 2006 found the ratio to be 0.47 for fishing vessels. 
@@ -1052,11 +1345,11 @@ aux_filled %>%
   summarize(avg = mean(aux_main_ratio))
 ```
 
-From the RF gap filled data, we find an average ratio of 0.332, suggesting we might be slightly underestimating auxiliary engine power, but it looks reasonable. 
+From the RF gap filled data, we find an average ratio of 0.24, suggesting we're likely underestimating auxiliary engine power. 
 
 ```{r check-aux-engine-estimates}
 # Add all aux data together with the initial conditions
-# Calculate engine power from EEA estimates to compare 
+# Calculate engine power from EEA estimates to compare - 6108
 fill_aux <- vessel_characteristics %>% 
   left_join(model_aux_data %>% dplyr::select(ssvid, aux_engine_power_kw), by = c("ssvid")) %>% 
   dplyr::rename(known_aux_engine_power_kw = aux_engine_power_kw) %>% 
@@ -1070,15 +1363,15 @@ fill_aux %>%
   summarize(mean(aux_frac))
 ```
 
-If we include the estimates obtained from the vessel registries, we find an average ratio of auxiliary engine power to main engine power of 0.343.
+If we include the estimates obtained from the vessel registries, we find an average ratio of auxiliary engine power to main engine power of 0.25.
 
 ```{r}
-# Finalize aux engine power estimates - 4,367 vessels still
+# Finalize aux engine power estimates - 6108 vessels still
 vessel_characteristics_out <- vessel_characteristics |>
   dplyr::select(-n) |>
   left_join(fill_aux %>% dplyr::select(ssvid, aux_engine_power_kw), by = "ssvid")
 
-write_rds(vessel_characteristics_out, file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_characteristics_by_ssvid.rds"))
+write_rds(vessel_characteristics_out, file.path(eu_project_dir, "data", results_version, "vessel_characteristics_by_ssvid.rds"))
 ```
 
 # Outputs
@@ -1089,8 +1382,8 @@ vessel_sample_out <- vessel_sample |>
   dplyr::select(ssvid, year, eez, shipname, distance_from_shore_m, elevation_m, total_hours, fishing_hours, total_trawling_distance_km) |>
   left_join(vessel_characteristics_out, by = c("ssvid"))
 
-# Save - 44,204 ssvid-eez-years
-write_rds(vessel_sample_out, file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds"))
+# Save - 55,818 ssvid-eez-years
+write_rds(vessel_sample_out, file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_final.rds"))
 
 # Send to Bigquery
 bq_table(project = bq_project, 
@@ -1130,7 +1423,7 @@ vessel_sample_out |>
 
 ```{r}
 # Stats for SM text 
-# 224 BT (5.13%), 4140 OT (94.80%), 3 TD (0.07%)
+# 229 BT (3.75%), 5876 OT (96.20%), 3 TD (0.05%)
 vessel_sample_out |>
   distinct(gear_group, ssvid) |>
   group_by(gear_group) |>
@@ -1161,8 +1454,8 @@ vessel_sample_out |>
 
 ```{r}
 # Stats for SM text
-# 787 GBR, 667 FRA
-# 2 CYP and 2 MLT
+# 1321 ITA, 853 ESP, 759 GBR, 684 FRA
+# 7 CYP, 7 SVN, 5 ROU
 vessel_sample_out |>
   distinct(flag, ssvid) |>
   group_by(flag) |>
@@ -1189,7 +1482,7 @@ vessel_sample_out |>
 
 ```{r}
 # Stats for SM text
-# Length: 31 m, tonnage: 507 gt, engine power: 925 km
+# Length: 28 m, tonnage: 339 gt, engine power: 703 km
 vessel_sample_out |>
   summarize_at(vars(length_m, tonnage_gt, engine_power_kw), ~round(mean(., na.rm = T), 0))
 ```

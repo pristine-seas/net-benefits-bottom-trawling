@@ -21,7 +21,7 @@ editor_options:
 source(here::here("common.R"))
 
 # Rerun sql
-rerun_sql <- F
+rerun_sql <- T
 ```
 
 # Study Area
@@ -89,7 +89,7 @@ Let's make a map of our study area. This will be Figure S1.
 ```{r}
 study_area <- eez_sf %>%
   dplyr::filter(mrgid %in% eez_index$eez_id) |>
-  st_transform(crs = proj_ea)
+  st_transform(crs = proj_vis)
 
 sa <- st_bbox(study_area) 
   
@@ -97,7 +97,7 @@ study_area_map <- ggplot()+
   geom_sf(data = eez_sf, aes(group = mrgid), color = "black", fill = "lightgrey", size = 0.1)+
   geom_sf(data = study_area, aes(group = mrgid), color = "black", fill = "cornflowerblue", size = 0.1)+
   map_layer+
-  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]), crs = proj_ea)+
+  coord_sf(xlim = c(sa[1], sa[3]), ylim = c(sa[2], sa[4]), crs = proj_vis)+
   theme_basic_map()
 
 save_maps(study_area_map, file.path(eu_project_dir, "figures", results_version, "study_area_map.png"))
