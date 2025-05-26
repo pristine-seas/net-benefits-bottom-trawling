@@ -25,16 +25,16 @@ This script loads cleaned catch, revenue, and subsidy data from Sea Around Us an
 source(here::here("common.R"))
 
 # SAU catch data by year-flag
-catch_by_year_flag <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_by_year_flag_MAY24.rds"))
+catch_by_year_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "SAU_trawl_summary_by_year_flag_MAY24.rds"))
 
 # SAU catch data by year-flag-eez
-catch_by_year_flag_eez <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_trawl_summary_by_year_flag_eez_MAY24.rds"))
+catch_by_year_flag_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "SAU_trawl_summary_by_year_flag_eez_MAY24.rds"))
 
 # SAU subsidy data by flag
-subsidies_by_flag <- read_rds(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_subsidies_by_flag_MAY24.rds"))
+subsidies_by_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "SAU_subsidies_by_flag_MAY24.rds"))
 
-# Vessel sample: 44,204 rows
-vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds")) |>
+# Vessel sample: 55,818 rows
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_final.rds")) |>
  mutate(fishing_kwh = fishing_hours*engine_power_kw)
 ```
 
@@ -84,7 +84,7 @@ rates_yfe <- catch_by_year_flag_eez %>%
 match <- vessel_sample |>
   left_join(rates_yfe, by = c("year", "flag", "eez"))
 
-nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 17,796
+nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 22,924
 ```
 
 ## By year-flag
@@ -115,7 +115,7 @@ rates_yf <- catch_by_year_flag_eez %>%
 match <- match |>
   PristineSeasR::coalesce_join(rates_yf, by = c("year", "flag"))
 
-nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 14,826
+nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 18,599
 ```
 
 ## By flag
@@ -134,14 +134,15 @@ rates_f <- rates_yf %>%
 match <- match |>
   PristineSeasR::coalesce_join(rates_f, by = c("flag"))
 
-nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 547
+nrow(match |> dplyr::filter(is.na(catch_per_kwh))) # 504
 ```
 
 It appears we have a couple flags where we have estimated trawling effort but missing trawl catches from SAU. Let's take a look at these. They're Malta, Lithuania, and Romania. It's likely that the SAU model didn't have enough information to differentiate by gear type for these states, so trawl catches were likely branded as "other fishing" or something that we didn't include. Let's therefore apply the average rates across all flags to these. 
 
 ```{r}
-# Which are we missing? Lithuania and Malta 
+# Which are we missing? Lithuania, Malta, and Romania
 missing <- match |> dplyr::filter(is.na(catch_per_kwh))
+unique(missing$flag)
 ```
 
 ```{r}
@@ -151,7 +152,10 @@ rates_avg <- bind_rows(
       mutate(flag = "LTU"),
     rates_f %>%
       summarize_if(is.numeric, ~mean(., na.rm = T)) |>
-      mutate(flag = "MLT"))
+      mutate(flag = "MLT"),
+    rates_f %>%
+      summarize_if(is.numeric, ~mean(., na.rm = T)) |>
+      mutate(flag = "ROU"))
 ```
 
 ```{r}
@@ -203,9 +207,11 @@ catches_out <- subsidy_match |>
 Before we output this, let's do some quick gut-check comparisons. 
 
 ```{r}
+# Old: 2020: 2.3 million mt, 2021: 2.6 million mt
+# New: 2020: 2.2 million mt, 2021: 2.47 million mt
 catches_out |>
   group_by(year) |>
-  summarize_at(vars(catch, catch_value, discards, discards_value, total_subs, bad_subs), ~sum(., na.rm = T)) |>
+  summarize_at(vars(catch, catch_value, discards, discards_value, total_subs, bad_subs), ~sum(., na.rm = T)/1e6) |>
   tail(2)
 ```
 
@@ -245,6 +251,7 @@ est_vs_sau
 Before we output, we need to convert currency. All of these values were originally in USD. We had previously converted them to 2021 USD. 
 
 ```{r}
+# 55,818 rows
 catches_out_adj <- catches_out |>
   mutate_at(vars(catch_value, discards_value, total_subs, bad_subs), list(eur = ~.*usd_to_eur_2021))|>
   rename_at(vars(catch, discards), ~paste0(., "_mt"))
@@ -253,12 +260,12 @@ catches_out_adj <- catches_out |>
 
 ```{r}
 # Save to project drive
-write_rds(catches_out_adj, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+write_rds(catches_out_adj, file.path(eu_project_dir, "data", results_version, "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
 ```
 
 ```{r}
 # Save to project drive
-catches_out_adj <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+catches_out_adj <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
 ```
 
 # Summarize
@@ -278,7 +285,7 @@ catch_plot <- catches_out_adj %>%
   theme_basic_html() 
 
 save_plots(catch_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "catches_by_flag_gear_all_years_avg.png"),
+           file.path(eu_project_dir, "figures", results_version, "02-data-prep", "catches_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -298,7 +305,7 @@ rev_plot <- catches_out_adj %>%
   theme_basic_html() 
 
 save_plots(rev_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "revenues_by_flag_gear_all_years_avg.png"),
+           file.path(eu_project_dir, "figures", results_version, "02-data-prep",  "revenues_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -318,7 +325,7 @@ discard_plot <- catches_out_adj %>%
   theme_basic_html() 
 
 save_plots(discard_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "discards_by_flag_gear_all_years_avg.png"),
+           file.path(eu_project_dir, "figures",results_version,  "02-data-prep", "discards_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -338,7 +345,7 @@ discard_value_plot <- catches_out_adj %>%
   theme_basic_html() 
 
 save_plots(discard_value_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "discard_value_by_flag_gear_all_years_avg.png"),
+           file.path(eu_project_dir, "figures", results_version,  "02-data-prep",  "discard_value_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -358,7 +365,7 @@ subs_plot <- catches_out_adj %>%
   theme_basic_html() 
 
 save_plots(subs_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "subsidies_by_flag_gear_all_years_avg.png"),
+           file.path(eu_project_dir, "figures", results_version, "02-data-prep",  "subsidies_by_flag_gear_all_years_avg.png"),
            width_in = 6,
            height_in = 4)
 
@@ -373,7 +380,7 @@ fig_s5 <- (catch_plot + rev_plot) /
   plot_layout(guides = "collect", heights = c(1,1,0.3,1), axis_titles = "collect_x") + plot_annotation(tag_levels = "A")
 
 save_plots(fig_s5,
-           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "catches_discards_subsidies_combined_plot.png"),
+           file.path(eu_project_dir, "figures", results_version, "02-data-prep",  "catches_discards_subsidies_combined_plot.png"),
            width_in = 7.5,
            height_in = 8.5)
 
