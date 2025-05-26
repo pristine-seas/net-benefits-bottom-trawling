@@ -21,12 +21,12 @@ editor_options:
 source(here::here("common.R"))
 
 # Read in EU, Norway, and Iceland labor cost data
-eu_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "costs", "eu_ref_by_segment_2016_2021.csv"))
-nor_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "02-processed", "nor_ref_trawls_2016_2019.csv"))
-isl_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "02-processed", "isl_ref_trawlers_2016_2021.csv"))
+eu_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "eu_ref_by_segment_2016_2021.csv"))
+nor_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "nor_ref_trawls_2016_2019.csv"))
+isl_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "isl_ref_trawlers_2016_2021.csv"))
 
-# Vessel sample: 44,204 rows
-vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds"))
+# Vessel sample: 55,818 rows
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_final.rds"))
 ```
 
 # Estimate labor cost rates
@@ -140,7 +140,7 @@ nor_isl_fro_labor <- nor_labor |>
   bind_rows(nor_labor) |>
   bind_rows(isl_labor)
 
-# Get relevant vessels (1751) and apply 
+# Get relevant vessels (1750) and apply 
 nor_isl_fro_labor_costs_calc <- vessel_sample |>
   dplyr::filter(flag %in% c("NOR", "ISL", "FRO")) |>
   distinct(ssvid, year, flag, gear_group, length_m, engine_power_kw, tonnage_gt) |>
@@ -184,9 +184,9 @@ eu_labor_yflg <- eu_labor %>% dplyr::select(year, flag, gear_code, length_class,
 match <- remaining_vessel_sample |>
   left_join(eu_labor_yflg, by = c("year", "flag", "length_class", "gear_code"))
 
-nrow(match |> dplyr::filter(is.na(labor_cost_per_gt_eur))) # 3,483
-nrow(match |> dplyr::filter(is.na(labor_cost_per_kw_eur))) # 3,483
-nrow(match |> dplyr::filter(is.na(labor_cost_per_vessel_eur))) # 3,483
+nrow(match |> dplyr::filter(is.na(labor_cost_per_gt_eur))) # 3,667
+nrow(match |> dplyr::filter(is.na(labor_cost_per_kw_eur))) # 3,667
+nrow(match |> dplyr::filter(is.na(labor_cost_per_vessel_eur))) # 3,667
 ```
 
 ### year, length
@@ -211,7 +211,7 @@ nrow(match |> dplyr::filter(is.na(labor_cost_per_vessel_eur))) # 0
 ### Output
 
 ```{r}
-# 17,984 rows
+# 27,843 rows
 remaining_vessels_labor_costs_calc <- match |>
   mutate(labor_cost_by_vessel_eur = labor_cost_per_vessel_eur,
          labor_cost_by_kw_eur = labor_cost_per_kw_eur*engine_power_kw,
@@ -220,7 +220,7 @@ remaining_vessels_labor_costs_calc <- match |>
 ```
 
 ```{r}
-# 19,735 rows
+# 29,593 rows
 labor_costs_out <- nor_isl_fro_labor_costs_calc |>
   bind_rows(remaining_vessels_labor_costs_calc) |>
   rowwise() |>
@@ -233,10 +233,12 @@ labor_costs_out <- nor_isl_fro_labor_costs_calc |>
 
 Let's look at total labor costs by year, and quickly compare these to our published sources to gut-check values before we move on. 
 
-From the 2023 Annual Economic Report on the EU Fishing Fleet, total total personnel costs (+ value of unpaid labor) for the entire EU LSF (excluding Greece) were estimated to be 1382 million Euros and 1420 million Euros for 2020 and 2021. If we only include EU Member states (excluding Greece), we're estimating 555 - 969 million Euros. That seems reasonable. 
+From the 2023 Annual Economic Report on the EU Fishing Fleet, total total personnel costs (+ value of unpaid labor) for the entire EU LSF (excluding Greece) were estimated to be 1382 million Euros and 1420 million Euros for 2020 and 2021. If we only include EU Member states (excluding Greece), we're estimating between 629 - 1042 million Euros for 2020 and between 635 - 1053 million EUR for 2021. That seems reasonable. 
 
 ```{r}
 # Labor costs by year 
+# Old: 555 - 969 million euros
+# New: 2020: 629 - 1042 million EUR, 2021: 635 - 1053 million EUR
 labor_costs_out %>% 
   dplyr::filter(flag %in% eu_states_iso3[eu_states_iso3 != "GRC"]) %>%
   group_by(year) %>% 
@@ -250,10 +252,10 @@ To estimate the portion of labor costs for each vessel-year corresponding to fis
 
 ```{r}
 # We previously calculated the fraction of fishing time spent in each EEZ. 
-frac_fishing_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds")) |>
+frac_fishing_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds")) |>
   dplyr::select(ssvid, year, eez, eez_frac_fishing)
 
-# 44,204 rows
+# 55,818 rows
 labor_costs_eez_out <- vessel_sample |>
   left_join(frac_fishing_by_eez, by = c("year", "ssvid", "eez")) |>
   mutate(eez_frac_fishing = ifelse(is.na(eez_frac_fishing), 0, eez_frac_fishing)) |> # 1 entry
@@ -270,13 +272,13 @@ labor_costs_eez_out |>
 
 ```{r}
 # Save to project drive
-write_rds(labor_costs_eez_out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_labor_costs_2016_2021.rds"))
+write_rds(labor_costs_eez_out, file.path(eu_project_dir, "data", results_version, "vessel_sample_labor_costs_2016_2021.rds"))
 ```
 
 # Summarize
 
 ```{r}
-labor_costs_eez_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_labor_costs_2016_2021.rds"))
+labor_costs_eez_out <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_labor_costs_2016_2021.rds"))
 ```
 
 ```{r}
