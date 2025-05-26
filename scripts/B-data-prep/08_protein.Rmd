@@ -22,19 +22,19 @@ library(rfishbase)
 source(here::here("common.R"))
 
 # Load fraction of landings for human consumption from Eurostat - for comparison
-eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "eurostat_fraction_human_consumption.csv")) %>%
+eu_frac_hc <- read_csv(file.path(eu_project_dir, "data", results_version, "eurostat_fraction_human_consumption.csv")) %>%
   mutate(flag = countrycode(flag_state, "country.name", "iso3c")) %>%
   dplyr::select(-flag_state) %>%
   rename(eu_frac_hc = frac_local)
 
 # Vessel sample: 44,204 rows
-catches_revenues_subsidies <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+catches_revenues_subsidies <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
 
 # Load protein prices
-protein_prices <- read_csv(file.path(eu_project_dir, "data", "01-raw", "EU-agridata", "all_EU_protein_clean.csv"))
+protein_prices <- read_csv(file.path(eu_project_dir, "data", "raw", "EU-agridata", "all_EU_protein_clean.csv"))
 
 # Load raw catch data from SAU so we can get species makup
-catch_dat <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_industrial_catches_area_of_interest_clean_2010_2019.csv"))
+catch_dat <- read_csv(file.path(eu_project_dir, "data", results_version, "SAU_industrial_catches_area_of_interest_clean_2010_2019.csv"))
 ```
 
 # Fraction of catches for consumption
@@ -59,7 +59,7 @@ compare_frac_plot <- sau_frac_hc %>%
   labs(x = "Flag state", y = "Fraction of landings for direct human consumption")+
   theme(axis.text.x = element_text(angle = 45))
 
-save_plots(compare_frac_plot, file.path(eu_project_dir, "figures", "02-data-prep", results_version, "fraction_catch_human_consumption_sau_vs_eurostat.png"),
+save_plots(compare_frac_plot, file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fraction_catch_human_consumption_sau_vs_eurostat.png"),
            width_in = 6,
            height_in = 4)
 
@@ -148,7 +148,7 @@ nutrients_out_fb <- nutrients_fb |>
 
 ```{r}
 # Load back in filled in CSV
-missing_protein_filled <- read_csv(file.path(eu_project_dir, "data", "02-processed", "protein", "species_missing_protein_filled.csv")) |>
+missing_protein_filled <- read_csv(file.path(eu_project_dir, "data", results_version, "species_missing_protein_filled.csv")) |>
   pivot_longer(cols = Calcium:Zinc, names_to = "nutrient", values_to = "value_avg") |>
   left_join(catch_by_species %>% dplyr::select(catch_rank, tonnes, landed_value), by = "catch_rank")
 ```
@@ -174,7 +174,7 @@ nutrients_pretty <- nutrients_out |>
   pivot_wider(names_from = nutrient, values_from = value) |>
   dplyr::select(scientific_name, common_name, commercial_group, catch_rank, Protein, Iron, Omega_3, Zinc, Calcium, Selenium, Vitamin_A)
 
-write_csv(nutrients_pretty, file.path(eu_project_dir, "data", "02-processed", results_version, "nutrients_by_species.csv"))
+write_csv(nutrients_pretty, file.path(eu_project_dir, "data", results_version, "nutrients_by_species.csv"))
 ```
 
 ```{r}
@@ -236,6 +236,7 @@ protein_value <- catch_for_consumption %>%
   mutate(protein_value_usd= catch_hc_mt*(0.18*1e6)*usd_per_g_protein)
   
 # Since our values for chicken-based protein were in nominal $ for each year, we need to update these to 2021 USD using the CPI. 
+# 55,818 rows
 protein_value_out <- protein_value %>%
   left_join(rates, by = "year") %>% 
   mutate(protein_value_usd = protein_value_usd*infl_rate) %>%
@@ -244,16 +245,18 @@ protein_value_out <- protein_value %>%
   dplyr::select(ssvid, year, eez, flag, gear_group, catch_hc_mt, contains("protein_value"))
 
 # Save
-write_rds(protein_value_out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_protein_2016_2021.rds"))
+write_rds(protein_value_out, file.path(eu_project_dir, "data", results_version, "vessel_sample_protein_2016_2021.rds"))
 ```
 
 # Summarize
 
 ```{r}
-protein_value_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_protein_2016_2021.rds"))
+protein_value_out <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_protein_2016_2021.rds"))
 ```
 
 ```{r}
+# Old: 2020: 2345 million EUR, 2021: 3161 million EUR
+# New: 2020: 2270 million EUR, 2021: 3103 million EUR
 protein_value_out %>% 
   group_by(year) %>%
   summarise_at(vars(contains("protein_value")), ~sum(., na.rm = T)/1e6)
@@ -278,7 +281,7 @@ protein_value_plot <- protein_value_out %>%
        y = "Avg. protein value\n per year (million EUR)")
 
 save_plots(protein_value_plot,
-           file.path(eu_project_dir, "figures", "02-data-prep", results_version, "protein_value_by_flag_all_years_avg.png"),
+           file.path(eu_project_dir, "figures", results_version, "02-data-prep", "protein_value_by_flag_all_years_avg.png"),
            width_in = 6,
            height_in = 4.5)
 
