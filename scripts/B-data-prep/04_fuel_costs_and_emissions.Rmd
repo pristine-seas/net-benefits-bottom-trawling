@@ -27,8 +27,8 @@ We calculate total fuel costs for all vessels in our sample across areas in whic
 source(here::here("common.R"))
 
 # EEZ index
-eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
-vessel_characteristics <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_characteristics_by_ssvid.rds"))
+eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "eez_index.Rds"))
+vessel_characteristics <- read_rds(file.path(eu_project_dir, "data", results_version,  "vessel_characteristics_by_ssvid.rds"))
 
 # Rerun other sql? 
 new_vessel_list <- F
@@ -39,7 +39,7 @@ rerun_sql <- F
 
 To estimate fuel consumption, costs, total fishing days and active days, we need to work from all AIS positions cooresponding to vessels in our sample. We'll start by creating a saved table we can work off of with these positions so we don't have to keep querying the large GFW table. 
 
-*Note - This query takes ~30 minutes to run and is not cheap. Only re-run in the case of a new vessel list.*
+*Note - This query takes ~60 minutes to run and is not cheap. Only re-run in the case of a new vessel list.*
 
 ```{r}
 if(new_vessel_list & rerun_sql){
@@ -208,17 +208,17 @@ WITH
   
   SELECT * FROM output"
 
-  # 50,314 rows
+  # 63,309 rows
   frac_fishing_by_eez <- bq_project_query(bq_project, 
                                      eez_totals_sql) %>% 
     bq_table_download(n_max = Inf)
 
   # Save
-  write_rds(frac_fishing_by_eez, file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds"))
+  write_rds(frac_fishing_by_eez, file.path(eu_project_dir, "data", results_version, "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds"))
 
 }else{
   
-  frac_fishing_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds"))
+  frac_fishing_by_eez <- read_rds(file.path(eu_project_dir, "data", results_version, "frac_effort_by_eez_for_vessels_in_sample_2016_2021.rds"))
   
 }
 ```
@@ -348,17 +348,17 @@ WITH
   
   SELECT * FROM output"
 
-  # 50,314 rows
+  # 63,309 rows
   fuel_costs_all <- bq_project_query(bq_project, 
                                      sql_fuel_cost) %>% 
     bq_table_download(n_max = Inf)
 
   # Save
-  write_rds(fuel_costs_all, file.path(eu_project_dir, "data", results_version, "02-processed", "all_fuel_costs_for_vessels_in_sample_2016_2021.rds"))
+  write_rds(fuel_costs_all, file.path(eu_project_dir, "data", results_version, "all_fuel_costs_for_vessels_in_sample_2016_2021.rds"))
 
 }else{
   
-  fuel_costs_all <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "all_fuel_costs_for_vessels_in_sample_2016_2021.rds"))
+  fuel_costs_all <- read_rds(file.path(eu_project_dir, "data", results_version, "all_fuel_costs_for_vessels_in_sample_2016_2021.rds"))
   
 }
 ```
@@ -368,7 +368,7 @@ WITH
 We are now going to allocate fuel consumption, fuel costs, fishing days, and active days among all the EEZs in which a vessel fished in a given year. This ensures we're accounting for all transit time associated with fishing activity and makes sure we're not double counting fishing and active days. 
 
 ```{r}
-# 44,203 rows
+# 55,817 rows
 fuel_costs_by_eez_study_area <- fuel_costs_all |>
   mutate_at(vars(c(contains("days"), contains("fuel"))), ~.*eez_frac_fishing) |>
   dplyr::filter(eez %in% eez_index$eez_id) |>
@@ -396,7 +396,7 @@ Bring all fuel costs for each vessel-year to 2021 currency. Inflation rates are 
 ```{r}
 # Convert
 fuel_cost_adj <- fuel_costs_by_eez_study_area %>% 
-  left_join(rates_eur, by = "year") %>% 
+  left_join(eur_rates, by = "year") %>% 
   mutate_at(vars(contains("fuel_cost")), ~.*infl_rate) |>
   dplyr::select(-infl_rate, -cpi)
 ```
@@ -409,8 +409,8 @@ Let's also look at fuel consumption in liters. Assuming 1 mt of fuel is ~ 1388.9
 
 ```{r}
 # Fuel consumption by year 
-# 2020: 2.61 - 3.55 billion liters
-# 2021: 3 - 4.11 billion liters
+# OLD: 2020: 2.61 - 3.55 billion liters, 2021: 3 - 4.11 billion liters
+# New: 2020: 2.22 - 2.97 billion liters, 2021, 2.53 - 3.41 billion liters
 fuel_cost_adj %>% 
   group_by(year) %>% 
   summarize_at(vars(total_fuel_consumption_low_mt, total_fuel_consumption_high_mt), ~(sum(., na.rm = T)*1388.9)/1e9) |>
@@ -418,12 +418,12 @@ fuel_cost_adj %>%
   tail(2)
 ```
 
-If we again filter to only consider EU states, we estimate that roughly between 1.19 million and 1.75 billion liters were consumed in 2021. The 2022 EU Economic Report says that the entire EU fishing fleet consumed 
+If we again filter to only consider EU states, we estimate that roughly between 1.15 million and 1.51 billion liters were consumed in 2021. 
 
 ```{r}
 # Fuel consumption by year (EU only)
-# 2020: 1.19 - 1.61 billion liters
-# 2021: 1.29 - 1.75 billion liters
+# Old: 2020: 1.19 - 1.61 billion liters, 2021: 1.29 - 1.75 billion liters
+# New: 2020: 1.10 - 1.44 billion liters, 2021: 1.15 - 1.51
 fuel_cost_adj %>% 
   dplyr::filter(flag %in% c(eu_states_iso3)) %>%
   group_by(year) %>% 
@@ -436,8 +436,8 @@ Let's look at total fuel costs by year, and quickly compare these to our publish
 
 ```{r}
 # Fuel costs by year 
-# 2020: 768 - 1045 million EUR
-# 2021: 1164 - 1594 million EUR
+# Old: 2020: 768 - 1045 million EUR, 2021: 1164 - 1594 million EUR
+# New: 2020: 662 - 887 million EUR, 2021: 981 - 1323 million EUR
 fuel_cost_adj %>%
   group_by(year) %>%
   summarize_at(vars(total_fuel_cost_low_eur, total_fuel_cost_high_eur), ~round((sum(., na.rm = T)/1e6), 0)) %>% 
@@ -447,8 +447,8 @@ The 2022 EU economic report says that the entire EU LSF (of which our vessels ar
 
 ```{r}
 # Fuel costs by year 
-# 2020: 351 - 474 million EUR
-# 2021: 500 - 679 million EUR
+# OLD: 2020: 351 - 474 million EUR, 2021: 500 - 679 million EUR
+# New: 2020: 328 - 431 million EUR, 2021: 445 - 586 milloin EUR
 fuel_cost_adj %>%
   dplyr::filter(flag %in% c(eu_states_iso3)) %>%
   group_by(year) %>%
@@ -486,13 +486,13 @@ fuel_costs_emissions_out <- emissions %>%
 
 ```{r}
 # Save to project drive
-write_rds(fuel_costs_emissions_out, file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
+write_rds(fuel_costs_emissions_out, file.path(eu_project_dir, "data", results_version, "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
 ```
 
 # Summarize
 
 ```{r}
-fuel_costs_emissions_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
+fuel_costs_emissions_out <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
 ```
 
 ## Figures
