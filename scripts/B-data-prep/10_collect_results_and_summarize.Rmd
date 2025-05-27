@@ -43,16 +43,16 @@ names(size_class_pal) <- size_classes
 
 ```{r}
 # Load vessel list by vessel-year-eez for costs
-vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed",  "vessel_sample_2016_2021_final.rds"))
-fuel_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
-labor_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_labor_costs_2016_2021.rds"))
-total_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_total_costs_2016_2021.rds"))
-catches_discards_subsidies <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
-protein <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "vessel_sample_protein_2016_2021.rds"))
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_final.rds"))
+fuel_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
+labor_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_labor_costs_2016_2021.rds"))
+total_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_total_costs_2016_2021.rds"))
+catches_discards_subsidies <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+protein <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_protein_2016_2021.rds"))
 
 # Load CO2 efflux data (aggregate by eez)
-sed_emissions <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
-sed_emissions_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
+sed_emissions <- read_rds(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
+sed_emissions_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
 ```
 
 ```{r}
@@ -164,8 +164,9 @@ p <- net_benefits_avg %>%
          bar_label_full = paste0(labels, "\n", bar_label),
          bottom = min(Low, High),
          top = max(Low, High),
-         label_pos = case_when(bottom < 0 ~ bottom/1e9-2,
-                               top > 0 ~ top/1e9+2)) |>
+         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e9-3,
+                               bottom < 0 ~ bottom/1e9-2.5,
+                               top > 0 ~ top/1e9+2.5)) |>
   ggplot() +
   geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 7)+
   geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 7)+
@@ -175,7 +176,7 @@ p <- net_benefits_avg %>%
   geom_hline(yintercept = 0, linewidth = 0.75)+
   guides(color = "none")+
   scale_color_manual(values = color_pal)+
-  scale_y_continuous(limits = c(-18, 7))+
+  scale_y_continuous(limits = c(-25, 7))+
   facet_grid(cols = vars(panel), scales = "free_x", space = "free_x") +
   theme_basic_html() +
   theme(axis.text.x = element_blank(),
@@ -249,9 +250,9 @@ p2 <- net_benefits_avg_best %>%
          bar_label_full = paste0(labels, "\n", bar_label),
          bottom = min(Low, High),
          top = max(Low, High),
-         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e9-2.5,
-                               bottom < 0 ~ bottom/1e9-2,
-                               top > 0 ~ top/1e9+2)) |>
+         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e9-3,
+                               bottom < 0 ~ bottom/1e9-2.5,
+                               top > 0 ~ top/1e9+2.5)) |>
   ggplot() +
   geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 8)+
   geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 8)+
@@ -261,7 +262,7 @@ p2 <- net_benefits_avg_best %>%
   geom_hline(yintercept = 0, linewidth = 0.75)+
   guides(color = "none")+
   scale_color_manual(values = color_pal)+
-  scale_y_continuous(limits = c(-18, 7))+
+  scale_y_continuous(limits = c(-25, 7))+
   facet_grid(cols = vars(panel), scales = "free_x", space = "free_x") +
   theme_basic_html() +
   theme(axis.text.x = element_blank(),
@@ -348,7 +349,7 @@ all_benefits_year_agg <- vessel_sample_out |>
 all_benefits_year <- characteristics_agg |>
   left_join(all_benefits_year_agg, by = "year")
 
-write_rds(all_benefits_year, file.path(eu_project_dir, "data", results_version, "02-processed", "utility_by_year_for_model.rds"))
+write_rds(all_benefits_year, file.path(eu_project_dir, "data", results_version, "utility_by_year_for_model.rds"))
 ```
 
 # Net benefits (by flag)
@@ -362,11 +363,12 @@ flag_states_plot_helpers <- tibble(flag = flag_states) |>
                              flag %in% c("DNK", "ESP", "FRA", "GBR", "ISL", "NLD") ~ 1000,
                              flag %in% c("ITA", "NOR") ~ 1500,
                              T ~ 1000),
-         lim_min = case_when(flag %in% c("BGR", "CYP", "EST", "GRC", "LTU", "LVA", "MLT", "PRT", "SVN") ~ -500,
-                             flag %in% c("BEL", "FIN", "FRO", "HRV") ~ -1000,
-                             flag %in% c("DEU", "IRL", "ESP", "ISL", "ITA", "POL", "SWE") ~ -1500,
+         lim_min = case_when(flag %in% c("BGR", "CYP", "EST", "LTU", "LVA", "MLT", "PRT", "SVN") ~ -500,
+                             flag %in% c("BEL", "FIN", "FRO") ~ -1000,
+                             flag %in% c("DEU", "IRL", "ISL", "POL", "SWE", "GRC", "HRV") ~ -1500,
                              flag %in% c("DNK", "GBR","NOR") ~ -2000,
-                             flag %in% c("FRA") ~ -3000,
+                             flag %in% c("FRA") ~ -3500,
+                             flag %in% c("ITA") ~ -5500,
                              T ~ -2500))
 ```
 
@@ -444,9 +446,12 @@ f_p <- net_benefits_avg_best_f %>%
          bar_label_full = paste0(labels, "\n", bar_label),
          bottom = min(Low, High),
          top = max(Low, High),
-         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e6-300,
-                               bottom < 0 ~ bottom/1e6-250,
-                               top > 0 ~ top/1e6+250)) |>
+         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e6-500,
+                               bottom < 0 ~ bottom/1e6-350,
+                               top > 0 ~ top/1e6+350),
+         label_pos = case_when(flag_test %in% c("ITA", "FRA") & bottom < 0 ~ label_pos - 350,
+                               flag_test %in% c("ITA", "FRA") & top > 0 ~ label_pos + 350,
+                               T ~ label_pos)) |>
   ggplot() +
   geom_point(aes(x = fct_reorder(labels, order), y = Low/1e6, color = category), shape = 20, size = 8)+
   geom_point(aes(x = fct_reorder(labels, order), y = High/1e6, color = category), shape = 20, size = 8)+
@@ -589,7 +594,7 @@ For the next plots, we want to summarize bottom trawling activity for vessels fl
 
 ```{r}
 # Load EEZ index file
-eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "eez_index.Rds"))
 
 # Extract areas of interest
 eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
@@ -652,16 +657,4 @@ vessel_sample_out |>
   arrange(desc(fishing_hours))
 ```
 
-```{r}
-vessel_sample_out |>
-  ungroup() |>
-  dplyr::filter(flag == flag_id) |>
-  group_by(year, flag, eez) |>
-  summarize(fishing_hours = sum(fishing_hours, na.rm = T)/n_distinct(year)) |>
-  ungroup() |>
-  left_join(eez_index |> mutate(eez = as.character(eez_id)), by = c("eez")) |>
-  arrange(desc(fishing_hours)) |>
-  gggplot() +
-  geom_bar(aes(x = ))
-```
 
