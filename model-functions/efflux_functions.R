@@ -50,13 +50,13 @@ estimateSV <- function(effort_df, x_var = "lon_bin", y_var = "lat_bin"){
 }
 
 # Estimate swept volume ratio
-estimateSVR <- function(sv, params){
+estimateSVR <- function(sv, params_svr){
   
   svr <- sv %>% 
     map(.f = terra::resample, 
-        y = params$cell_km3, 
+        y = params_svr$cell_km3, 
         method = "bilinear") %>% 
-    map(.f = ~.x/params$cell_km3) %>% 
+    map(.f = ~.x/params_svr$cell_km3) %>% 
     terra::rast() 
   
   names(svr) <- str_replace(names(sv),  "sv", "svr")
@@ -66,31 +66,30 @@ estimateSVR <- function(sv, params){
 }
 
 # Estimate CO2 flux from disturbed sediment
-calculateCO2Flux <- function(svr, params, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67,
-                             k_to_use = "regular", carbon_to_use = "regular"){
+calculateCO2Flux <- function(svr, params_flux, atmospheric_fraction = 0.55, p_crd = 0.87, co2_mt_to_mol = 22722, c_to_co2_conversion = 3.67, k_to_use = "regular", carbon_to_use = "interpolated"){
   
   if(k_to_use == "regular"){
-    k_use <- params$k_decay
+    k_use <- params_flux$k_decay
     suf <- "_1"
   }else if(k_to_use == "10th"){
-    k_use <- params$k_decay_0.1
+    k_use <- params_flux$k_decay_0.1
     suf <- "_0.1"
   }else if(k_to_use == "100th"){
-    k_use <- params$k_decay_0.01
+    k_use <- params_flux$k_decay_0.01
     suf <- "_0.01"
   }
   
   if(carbon_to_use == "regular"){
-    c_rast <- params$carbon
+    c_rast <- params_flux$carbon
   }else if(carbon_to_use == "interpolated"){
-    c_rast <- params$carbon_filled
+    c_rast <- params_flux$carbon_filled
   }
   
   # Fraction of total organic carbon in first m of marine sediments that is remineralized to aqueous CO2 (from Sala et al. 2021):
-  frac_released <- svr * p_crd * params$p_labile * (1-exp(-k_use*1))
+  frac_released <- svr * p_crd * params_flux$p_labile * (1-exp(-k_use*1))
   
   # Amount of carbon remineralized that gets released to atmosphere (mt)
-  c <- c_rast * params$depletion_factor * frac_released * atmospheric_fraction
+  c <- c_rast * params_flux$depletion_factor * frac_released * atmospheric_fraction
   
   # Convert mt of carbon to mmol of CO2
   co2 <- c * co2_mt_to_mol * 1e3 * c_to_co2_conversion # Turns units of C into mmol of CO2
@@ -117,15 +116,13 @@ runFleetCalcs <- function(fleet_name,
   # Get swept volume
   fleet_sv <- estimateSV(effort_df = fleet_effort_df)
   
-  #fleet_params <- params
-
   # Calculate swept volume ratio
-  fleet_svr <- estimateSVR(sv = fleet_sv, params = model_params_use)
+  fleet_svr <- estimateSVR(sv = fleet_sv, params_svr = model_params_use)
   
   # Calculate co2 emissions for three different k values
-  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular", carbon_to_use = c_layer)
-  fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th", carbon_to_use = c_layer)
-  fleet_co2_efflux_0.01 <- calculateCO2Flux(svr = fleet_svr, params = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "100th", carbon_to_use = c_layer)
+  fleet_co2_efflux <- calculateCO2Flux(svr = fleet_svr, params_flux = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "regular", carbon_to_use = c_layer)
+  fleet_co2_efflux_0.1 <- calculateCO2Flux(svr = fleet_svr, params_flux = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "10th", carbon_to_use = c_layer)
+  fleet_co2_efflux_0.01 <- calculateCO2Flux(svr = fleet_svr, params_flux = model_params_use, atmospheric_fraction = atmospheric_fraction, k_to_use = "100th", carbon_to_use = c_layer)
   
   # Start putting results together
   print("Creating results raster")
@@ -136,7 +133,6 @@ runFleetCalcs <- function(fleet_name,
   add(fleet_results) <- fleet_co2_efflux_0.01
   
   add(fleet_results) <- fleet_svr
-  
   # Rasterize EEZ areas of interest and add
   
    eez_index_r <- fasterize(eez_areas, raster(fleet_results), field = "eez_id", fun="first")
@@ -202,6 +198,8 @@ runFleetCalcs <- function(fleet_name,
 
   fleet_summary_df <- fleet_summary_df %>% dplyr::filter(!is.na(k_value)) |> dplyr::select(-avg_svr) |>
     left_join(svr, by = c("year", "eez", "fleet"))
+  
+  
   
   return(fleet_summary_df)
 }

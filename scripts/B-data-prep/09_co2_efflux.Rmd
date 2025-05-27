@@ -22,16 +22,16 @@ source(here::here("model-functions", "efflux_functions.R"))
 
 # Rerun analyses? 
 rerun_sql <- F # Not needed unless there's a new vessel list
-reinterpolate_params <- F # Takes about 10 minutes
+redefine_params <- F
 rerun_aggregate <- F # Takes about 20 minutes
-rerun_fleet <- F # Takes about 5 hours
+rerun_fleet <- T # Takes about 5 hours
 remake_param_plots <- F # Not needed unless params are reinterpolated
 
 # Fraction of aqueous CO2 released into the atmosphere
-atmospheric_fraction <- 0.6
+atmospheric_fraction <- 0.55
 
 # Save directory
-results_dir <- file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions")
+results_dir <- file.path(eu_project_dir, "data", results_version, "sediment-emissions")
 fig_dir <- file.path(eu_project_dir, "figures", results_version)
 ```
 
@@ -41,7 +41,7 @@ In order to later aggregate our results by EEZ area, we need to load our areas o
 
 ```{r}
 # Load EEZ index file
-eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "eez_index.Rds"))
+eez_index <- read_rds(file.path(eu_project_dir, "data", results_version, "eez_index.Rds"))
 
 # Extract areas of interest
 eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
@@ -124,10 +124,10 @@ vessel_years_of_interest <- bq_connection %>%
 Let's first load in our model parameters from Atwood et al. (2024). 
 
 ```{r}
-if(rerun_aggregate | rerun_fleet | remake_param_plots){
+if(redefine_params){
   
   # Path to model parameters from Atwood et al. 2024... 
-  co2_paper_path <- file.path(eu_project_dir, "data", "01-raw", "atwood-et-al-2024")
+  co2_paper_path <- file.path(eu_project_dir, "data", "raw", "atwood-et-al-2024")
   
   # Load and name model parameters
   model_params <- terra::rast(c(file.path(co2_paper_path, "carbon_raster.tif"), # Ranges from 691 to 100372 (mt)
@@ -151,7 +151,7 @@ model_params$k_decay_0.01 <- model_params$k_decay*0.01
 There are a number of locations where estimates of sedimentary carbon are missing from the data layer from Atwood et al. (2021). At a global scale, these may not be relevant. However, since many of them pertain to coastal areas in Europe they will likely be relevant for our analysis. 
 
 ```{r}
-if(reinterpolate_params){
+if(redefine_params){
   
   # Crop carbon layer to study area and mask using study area vector
   carbon_study_area <- model_params$carbon |>
@@ -175,12 +175,12 @@ if(reinterpolate_params){
   plot(carbon_rast_filled)
   
   # Save
- writeRaster(carbon_rast_filled, file.path(eu_project_dir, "data", results_version, "02-processed", "carbon_raster_interpolated_150x150.tif"),
+ writeRaster(carbon_rast_filled, file.path(eu_project_dir, "data", results_version, "carbon_raster_interpolated_150x150.tif"),
              overwrite = T)
 
 }else{
   
-  carbon_rast_filled <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "carbon_raster_interpolated_150x150.tif"))
+  carbon_rast_filled <- rast(file.path(eu_project_dir, "data", results_version, "carbon_raster_interpolated_150x150.tif"))
   
 }
 ```
@@ -190,11 +190,11 @@ if(reinterpolate_params){
 Let's also make sure that we're not missing any depletion values or fractions of labile carbon. In cases where we're missing a depletion value, we're going to set it to 1 (no record of historical depletion). In cases where we're missing a labile fraction value, we're going to set it to 0.04 (sandy sediments). 
 
 ```{r}
-if(rerun_aggregate | rerun_fleet | remake_param_plots){
+if(redefine_params){
   
 # Update carbon
 model_params$carbon_filled <- resample(carbon_rast_filled, model_params$carbon)
-names(model_params$carbon_filled) <- "carbon"
+names(model_params$carbon_filled) <- "carbon_filled"
   
 # Depletion factors
 model_params$depletion_factor[is.na(model_params$depletion_factor)] <- 1
@@ -207,11 +207,17 @@ model_params$p_labile[is.na(model_params$p_labile)] <- 0.04
 ## Crop model params
 
 ```{r}
-if(rerun_aggregate | rerun_fleet | remake_param_plots){
+if(redefine_params){
   
 # Crop parameters 
-model_params <- terra::crop(model_params, model_ext)
+model_params_out <- terra::crop(model_params, model_ext)
 
+# Save
+writeRaster(model_params_out, file.path(eu_project_dir, "data", results_version, "model_params_interpolated_and_cropped.tif"), overwrite = T)
+
+}else{
+  # Load cleaned up model params <- 
+  model_params_out <- rast(file.path(eu_project_dir, "data", results_version, "model_params_interpolated_and_cropped.tif"))
 }
 ```
 
@@ -251,7 +257,7 @@ if(rerun_aggregate){
   ### Get the CO2 efflux results ---
   results <- runFleetCalcs(fleet_name = "ALL", 
                            fleet_effort_df = fleet_effort_aggregate_binned, 
-                           params = model_params, 
+                           model_params_use = model_params_out, 
                            crop_ext = model_ext, 
                            eez_areas = eez_areas_of_interest, 
                            atmospheric_fraction = atmospheric_fraction, 
@@ -266,15 +272,17 @@ if(rerun_aggregate){
 
   
   # Save
-  write_rds(results_out, file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
+  write_rds(results_out, file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
 
 }else{
   # Load
-  results_out <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
+  results_out <- read_rds(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_summary_ALL_by_year_and_eez.rds"))
 }
 ```
 
 ```{r}
+# Old: ranged between ~79 and 84 million mt per year. 
+# New: 107 - 115 million mt per year
 results_out |>
   dplyr::filter(k_value == "1") |>
   group_by(year) %>% 
@@ -314,12 +322,12 @@ Let's also make a map of total estimated CO2 emissions by pixel.
 
 ```{r}
 # Load results raster
-results_rast <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_pixel_ALL.tif"))
+results_rast <- rast(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_pixel_ALL.tif"))
 
 # Calculate mol of CO2 emissions per m2 (convert mmol to mol, then divide by pixel area in m2)
 co2_emissions_rast <- results_rast[[grepl("mmol_co2_1", names(results_rast))]] / 1e3
 names(co2_emissions_rast) <- c("2016", "2017", "2018", "2019", "2020", "2021")
-cell_m2_rast <- model_params$cell_km2*1e6
+cell_m2_rast <- model_params_out$cell_km2*1e6
 co2_emissions_per_m2_rast <- co2_emissions_rast/resample(cell_m2_rast, co2_emissions_rast)
 
 # Get average annual amount by pixel
@@ -369,10 +377,10 @@ flag_states <- sort(unique(pull(vessel_years_of_interest, flag)))
 
 results_fleet <- NULL
 
-for(i in 1:length(flag_states)){
+for(i in 2:length(flag_states)){
   
   # Shouldn't be necessary, but for some reason our model params are getting written over with results too... 
-  model_params <- model_params[[names(model_params) %in% c("carbon", "depletion_factor", "p_labile", "k_decay", "depth", "cell_km2", "cell_km3", "k_decay_0.1", "k_decay_0.01", "carbon_filled")]]
+  model_params_fleet <- model_params_out[[names(model_params_out) %in% c("carbon", "depletion_factor", "p_labile", "k_decay", "depth", "cell_km2", "cell_km3", "k_decay_0.1", "k_decay_0.01", "carbon_filled")]]
   
   # Get flag state
   val <- flag_states[i]
@@ -393,7 +401,7 @@ fleet_effort_binned <- fleet_effort |>
 ### Get the CO2 efflux results ---
   results_f <- runFleetCalcs(fleet_name = val, 
                              fleet_effort_df = fleet_effort_binned, 
-                             model_params_use = model_params, 
+                             model_params_use = model_params_fleet, 
                              crop_ext = model_ext, 
                              eez_areas = eez_areas_of_interest, 
                              atmospheric_fraction = atmospheric_fraction, 
@@ -407,19 +415,18 @@ fleet_effort_binned <- fleet_effort |>
            c_value_sediment_high = co2_emissions_mt * 190 * 0.85) 
   
   # Save
-  write_rds(results_f_out, file.path(eu_project_dir, "data", results_version, "02-processed", 
-                                     "sediment-emissions", "flag-state", paste0(val, "_sediment_emissions_summary_by_year_and_eez.rds")))
+  write_rds(results_f_out, file.path(eu_project_dir, "data", results_version, "sediment-emissions", "flag-state", paste0(val, "_sediment_emissions_summary_by_year_and_eez.rds")))
   
   results_fleet <- results_fleet |>
     bind_rows(results_f_out)
 }
 
   # Save
-  write_rds(results_fleet, file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
+  write_rds(results_fleet, file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
 
 }else{
   
-  results_fleet <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
+  results_fleet <- read_rds(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds"))
   
 }
 ```
@@ -481,7 +488,7 @@ results_fleet |>
   kable_classic(full_width = T, html_font = "Arial") |>
   kable_styling(font_size = 16) |>
   #add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
-  save_kable(file.path(fig_dir, "06-flag-state-profiles", flags[i], paste0(flags[i], "_sediment_emissions_table_by_year.png")))
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", paste0(flags[i], "_sediment_emissions_table_by_year.png")))
   
 }
 ```
@@ -492,7 +499,7 @@ Let's also make a map of total estimated CO2 emissions by pixel for vessels flag
 for (i in 1:length(flags)){
   
 # Load results raster
-results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "flag-state", paste0("sediment_emissions_pixel_", flags[i], ".tif")))
+results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "flag-state", paste0("sediment_emissions_pixel_", flags[i], ".tif")))
 
 # Calculate mol of CO2 emissions per m2 (convert mmol to mol, then mol to mt, then divide by pixel area in m2)
 co2_emissions_rast_f <- (results_rast_f[[grepl("mmol_co2_1", names(results_rast_f))]] / 1e3) / 22722
@@ -525,8 +532,7 @@ co2_emissions_per_m2_by_pixel_plot_f <- ggplot()+
         legend.key.width = unit(5, "lines"),
         legend.key.height = unit(1, "lines"))
 
-ggsave(file.path(fig_dir, "06-flag-state-profiles", flags[i],
-                 paste0(flags[i], "_sediment_co2_emissions_mt_per_m2_map_all_years_avg.png")), width = 7)
+ggsave(file.path(fig_dir, "06-flag-state-profiles", paste0(flags[i], "_sediment_co2_emissions_mt_per_m2_map_all_years_avg.png")), width = 7)
 }
 ```
 
@@ -536,7 +542,7 @@ And lastly, a map of average SVR per pixel across all years by flag state.
 for (i in 1:length(flags)){
   
 # Load results raster
-results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "02-processed", "sediment-emissions", "flag-state", paste0("sediment_emissions_pixel_", flags[i], ".tif")))
+results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "flag-state", paste0("sediment_emissions_pixel_", flags[i], ".tif")))
   
 # Get SVR rasters
 svr_rast_f <- (results_rast_f[[grepl("svr", names(results_rast_f))]]) 
@@ -568,8 +574,7 @@ avg_svr_by_pixel_plot_f <- ggplot()+
         legend.key.width = unit(5, "lines"),
         legend.key.height = unit(1, "lines"))
 
-ggsave(file.path(fig_dir, "06-flag-state-profiles", flags[i],
-                 paste0(flags[i], "_svr_map_all_years_avg.png")), width = 7)
+ggsave(file.path(fig_dir, "06-flag-state-profiles", paste0(flags[i], "_svr_map_all_years_avg.png")), width = 7)
 }
 ```
 
@@ -583,7 +588,7 @@ if(remake_param_plots){
 
 # Make a map of carbon stores by pixel
 carbon_mt_by_pixel_plot <- ggplot() +
-  tidyterra::geom_spatraster(data = model_params$carbon, na.rm = T)+
+  tidyterra::geom_spatraster(data = model_params_out$carbon, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
   coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
@@ -610,7 +615,7 @@ First, let's just plot carbon (mt/m2) by pixel.
 ```{r}
 if(remake_param_plots){
   
-carbon_mt_per_m2_rast <- model_params$carbon/(model_params$cell_km2*1e6)
+carbon_mt_per_m2_rast <- model_params_out$carbon/(model_params_out$cell_km2*1e6)
 
 # Make a map of carbon stores by pixel
 carbon_mt_per_m2_by_pixel_plot <- ggplot() +
@@ -640,7 +645,7 @@ Let's do the same for the interpolated layer
 ```{r}
 if(remake_param_plots){
   
-carbon_mt_per_m2_rast_filled <- model_params$carbon_filled/(model_params$cell_km2*1e6)
+carbon_mt_per_m2_rast_filled <- model_params_out$carbon_filled/(model_params_out$cell_km2*1e6)
 
 # Make a map of carbon stores by pixel
 carbon_mt_per_m2_by_pixel_plot_filled <- ggplot() +
@@ -673,7 +678,7 @@ if(remake_param_plots){
   
 # Make a map of carbon stores by pixel
 depletion_by_pixel_plot <- ggplot()+
-  tidyterra::geom_spatraster(data = model_params$depletion_factor, na.rm = T)+
+  tidyterra::geom_spatraster(data = model_params_out$depletion_factor, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
   coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
@@ -699,7 +704,7 @@ Third - the fraction of organic carbon in each pixel assumed to be labile: This 
 if(remake_param_plots){
 
 p_labile_by_pixel_plot <- ggplot()+
-  tidyterra::geom_spatraster(data = model_params$p_labile, na.rm = T)+
+  tidyterra::geom_spatraster(data = model_params_out$p_labile, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
   coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
@@ -725,7 +730,7 @@ And finally, the first order degredation rate, k.
 if(remake_param_plots){
 
 k_by_pixel_plot <- ggplot()+
-  tidyterra::geom_spatraster(data = model_params$k_decay, na.rm = T)+
+  tidyterra::geom_spatraster(data = model_params_out$k_decay, na.rm = T)+
   geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
   tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
   coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
@@ -741,6 +746,30 @@ k_by_pixel_plot <- ggplot()+
         legend.key.height = unit(1, "lines"))
 
 ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "first_order_deg_k_1_map.png"))
+
+}
+```
+
+```{r}
+if(remake_param_plots){
+
+k_0.1_by_pixel_plot <- ggplot()+
+  tidyterra::geom_spatraster(data = model_params_out$k_decay_0.1, na.rm = T)+
+  geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
+  tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  ggthemes::theme_map()+
+  scale_fill_distiller(palette = "PiYG", direction = 1, na.value = NA, limits = c(0,14))+
+  labs(fill = "First-order degredation rate constant")+
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown(),
+        legend.position = "bottom",
+        legend.direction = "horizontal",
+        legend.title.position = "top",
+        legend.key.width = unit(5, "lines"),
+        legend.key.height = unit(1, "lines"))
+
+ggsave(file.path(eu_project_dir, "figures", results_version, "02-data-prep", "first_order_deg_k_0.1_map.png"))
 
 }
 ```
