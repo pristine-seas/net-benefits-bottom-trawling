@@ -15,7 +15,7 @@ source(here::here("common.R"))
 ### ----------------------------------------------------------------------------
 
 # Load information by year - already aggregated across all flag states
-model_data_raw <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "utility_by_year_for_model.rds"))
+model_data_raw <- read_rds(file.path(eu_project_dir, "data", results_version, "utility_by_year_for_model.rds"))
 
 # For the main run, we're going to use the 2021 values
 md <- model_data_raw %>%
@@ -25,7 +25,7 @@ md <- model_data_raw %>%
 # Step 2: Load stock data ------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
-bio_data <- read_rds(file.path(eu_project_dir, "data", "02-processed", "stock", "bio_data_all_scenarios.rds"))
+bio_data <- read_rds(file.path(eu_project_dir, "data", results_version, "bio_data_all_scenarios.rds"))
 
 # Wrangling of bio
 bio_input <- list(
@@ -105,7 +105,7 @@ fleet_input <- list(
 # Step 5: SCC ------------------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
-scc_dat <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "scc_data_all_scenarios_eur.rds"))
+scc_dat <- read_rds(file.path(eu_project_dir, "data", results_version, "scc_data_all_scenarios_eur.rds"))
 scc_low <- scc_dat[[1]]
 scc_high <- scc_dat[[2]]
 
@@ -114,5 +114,5 @@ scc_high <- scc_dat[[2]]
 ### ----------------------------------------------------------------------------
 #Save outputs so we can read them in the next file
 save(bio_input, fleet_input, scc_low, scc_high, 
-     file = file.path(eu_project_dir, "data", "02-processed", results_version, "aggregate_model_input_best.Rdata"))
+     file = file.path(eu_project_dir, "data", results_version, "aggregate_model_input_best.Rdata"))
 

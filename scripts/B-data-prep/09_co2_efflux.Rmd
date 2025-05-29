@@ -315,7 +315,7 @@ results_out |>
   kable_classic(full_width = T, html_font = "Arial") |>
   kable_styling(font_size = 16) |>
   add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, billion €)" = 2, "CO2 value\n(high SCC, billion €)" = 2)) |>
-  save_kable(file.path(fig_dir, "03-current-net-benefits", "sediment_emissions_ALL_by_year_and_k.png"))
+  save_kable(file.path(fig_dir, "02-data-prep", "sediment_emissions_ALL_by_year_and_k.png"))
 ```
 
 Let's also make a map of total estimated CO2 emissions by pixel. 

@@ -17,14 +17,15 @@ sapply(list.files(here::here("model-functions"), pattern = "*.R", full.names = T
 bio_version <- "ALT"
 
 # Directory to save figures
-fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "AUG-24", bio_version)
+# Directory to save figures
+fig_dir <- file.path(eu_project_dir, "figures", results_version, "05-projections", bio_version)
 
 ### ----------------------------------------------------------------------------
 # Step 1: Load inputs ----------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_AUG2024.Rdata"))
+load(file.path(eu_project_dir, "data", results_version, "aggregate_model_input_best.Rdata"))
 
 ### ----------------------------------------------------------------------------
 # Step 2: Run Model (BAU)  -----------------------------------------------------

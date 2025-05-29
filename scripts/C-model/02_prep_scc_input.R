@@ -32,4 +32,4 @@ scc_dat_out <- list(scc_low,
                     scc_high)
 
 # Save
-write_rds(scc_dat_out, file.path(eu_project_dir, "data", results_version, "02-processed", "scc_data_all_scenarios_eur.rds"))
+write_rds(scc_dat_out, file.path(eu_project_dir, "data", results_version, "scc_data_all_scenarios_eur.rds"))

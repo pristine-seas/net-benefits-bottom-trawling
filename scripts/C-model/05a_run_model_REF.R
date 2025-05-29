@@ -24,7 +24,7 @@ fig_dir <- file.path(eu_project_dir, "figures", results_version, "05-projections
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", results_version, "aggregate_model_input_best.Rdata"))
+load(file.path(eu_project_dir, "data", results_version, "aggregate_model_input_best.Rdata"))
 
 ### ----------------------------------------------------------------------------
 # Step 2: Run Model (BAU)  -----------------------------------------------------
@@ -81,9 +81,9 @@ p_dat <- rbe %>%
   arrange(desc(tot_effort_multiplier), SCC)
 
 # Where do the maximums occure? 
-p_dat |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # Previously: 0.92; Now: 0.95
-p_dat |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # Previously: 0.28 low SCC, 0.01 high SCC; Now: 0.22 low SCC, 0.01 high SCC
-p_dat |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # Previously: 0.65 low SCC, 0.01 for high SCC; Now: 0.66 low SCC, 0.01 high SCC
+p_dat |> group_by(SCC) |> dplyr::filter(private_net_benefits == max(private_net_benefits)) # Previously: 0.92; Then: 0.95; Now: 0.88
+p_dat |> group_by(SCC) |> dplyr::filter(public_net_benefits == max(public_net_benefits)) # Previously: 0.28 low SCC, 0.01 high SCC; Then: 0.22 low SCC, 0.01 high SCC; Now: 0.01 for both
+p_dat |> group_by(SCC) |> dplyr::filter(net_benefits == max(net_benefits)) # Previously: 0.65 low SCC, 0.01 for high SCC; Then: 0.66 low SCC, 0.01 high SCC; Now 0.35 low SCC, 0.01 high SCC. 
 
 # Plot - Public vs. Private benefits as a function of effort (absolute) --------
 p_abs <- p_dat %>%

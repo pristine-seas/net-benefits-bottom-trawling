@@ -17,14 +17,14 @@ sapply(list.files(here::here("model-functions"), pattern = "*.R", full.names = T
 bio_version <- "REF"
 
 # Directory to save figures
-fig_dir <- file.path(eu_project_dir, "figures", "03-main", "aggregate-projections", "AUG-24", bio_version)
+fig_dir <- file.path(eu_project_dir, "figures", results_version, "05-projections")
 
 ### ----------------------------------------------------------------------------
 # Step 1: Load inputs ----------------------------------------------------------
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", "model-inputs", "aggregate_model_input_best_AUG2024.Rdata"))
+load(file.path(eu_project_dir, "data", results_version, "aggregate_model_input_best.Rdata"))
 
 ### ----------------------------------------------------------------------------
 # Step 2: Run results ----------------------------------------------------------
@@ -158,7 +158,7 @@ range_plot_low_SCC_p <- range_p_dat |>
   geom_raster(aes(x = r, y = BvK_start, fill = value_p_change))+
   scale_x_continuous(limits = c(0.05, 0.58), expand = c(0,0))+
   scale_y_continuous(limits = c(0.04, 1), expand = c(0,0))+
-  scale_fill_gradient2(mid = "grey", low="red", high="blue", labels = percent, limits = c(-4.2, 4),
+  scale_fill_gradient2(mid = "grey", low="red", high="blue", labels = scales::percent, limits = c(-4.2, 4),
                        breaks = c(-4, 0, 4)) +
   ggthemes::theme_fivethirtyeight()+
   annotate("point", x = bio_input$r, y = (bio_input$B0/bio_input$K), shape = 0, size= 3)+
@@ -174,7 +174,7 @@ range_plot_high_SCC_p <- range_p_dat |>
   geom_raster(aes(x = r, y = BvK_start, fill = value_p_change))+
   scale_x_continuous(limits = c(0.05, 0.58), expand = c(0,0))+
   scale_y_continuous(limits = c(0.04, 1), expand = c(0,0))+
-  scale_fill_gradient2(mid = "grey", low="red", high="blue", labels = percent, limits = c(-4.2, 4),
+  scale_fill_gradient2(mid = "grey", low="red", high="blue", labels = scales::percent, limits = c(-4.2, 4),
                        breaks = c(-4, 0, 4)) +
   ggthemes::theme_fivethirtyeight()+
   annotate("point", x = bio_input$r, y = (bio_input$B0/bio_input$K), shape = 0, size= 3)+

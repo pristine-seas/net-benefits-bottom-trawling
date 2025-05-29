@@ -18,7 +18,7 @@ source(here::here("common.R"))
 # To identify the top 50 most abundant species caught in European bottom trawl fisheries, we use the SAU catch data from 2016 - 2019. 
 
 # SAU catch data by year-flag
-sau_catches <- read_csv(file.path(eu_project_dir, "data", "02-processed", "catch-revenue", "SAU_industrial_catches_area_of_interest_clean_2010_2019.csv"))
+sau_catches <- read_csv(file.path(eu_project_dir, "data", results_version, "SAU_industrial_catches_area_of_interest_clean_2010_2019.csv"))
 
 # Get top species by catch weight across all years 
 sau_top_bt_species <- sau_catches |>
@@ -31,7 +31,7 @@ sau_top_bt_species <- sau_catches |>
   mutate(frac_tot_tonnes = tonnes/sum(tonnes, na.rm = T)) |>
   dplyr::filter(rank_catch <= 50)
 
-round(sum(sau_top_bt_species$frac_tot_tonnes), 4)*100
+round(sum(sau_top_bt_species$frac_tot_tonnes), 4)*100 # Make up 91.17% of catches
 
 # Stocks: Ram Legacy Stock Assessment Database ---------------------------------
 # Let's get assessment information for assessed stocks from the RLSADB to extract estimates of stock biomass where they exist
@@ -155,7 +155,7 @@ ram_species_table <- relevant_stocks_out |>
 write_csv(ram_species_table |>
             select(-catch) |>
             mutate_at(vars(c("B", "BvBmsy", "FvFmsy", "r", "K")), ~round(., 2)),
-          file.path(eu_project_dir, "data", "02-processed", "stock", "species_list_RLSADB.csv"))
+          file.path(eu_project_dir, "data", results_version, "species_list_RLSADB.csv"))
 
 # Biomass: Costello et al. (2016) "upsides" database ---------------------------
 # For species not assessed by RAM, we'll use estimates of biomass from the Costello et al. (2016) database
@@ -165,7 +165,7 @@ country_names <- countrycode::countrycode(c(eu_states_iso3, other_states_iso3, e
                                           "iso3c", "country.name")
 
 # Load raw data and filter for relevant countries fishing in Europe
-upsides_data_raw <- read_csv(file.path(eu_project_dir, "data", "01-raw", "stock", "upsides_unlumped_data.csv")) %>%
+upsides_data_raw <- read_csv(file.path(eu_project_dir, "data", "raw", "stock", "upsides_unlumped_data.csv")) %>%
   janitor::clean_names() %>%
   dplyr::filter(country %in% country_names) %>%
   dplyr::filter(region_fao %in% c(27, 37))
@@ -250,8 +250,8 @@ write_csv(bio_dat_out |>
             dplyr::select(-catch) |>
             mutate_at(vars(c(BvBmsy, FvFmsy, r, K, BvK)), ~round(., 2)) |>
             mutate_at(vars(c(biomass, K)), ~round(./1e6, 2)), 
-          file.path(eu_project_dir, "data", "02-processed", "stock", "bio_data_by_scenario_summary.csv"))
-write_rds(bio_dat_out, file.path(eu_project_dir, "data", "02-processed", "stock", "bio_data_all_scenarios.rds"))
+          file.path(eu_project_dir, "data", results_version, "bio_data_by_scenario_summary.csv"))
+write_rds(bio_dat_out, file.path(eu_project_dir, "data", results_version, "bio_data_all_scenarios.rds"))
 
 # Summarize --------------------------------------------------------------------
 
@@ -272,7 +272,7 @@ kobe_plot_ref <- species_list_out |>
   theme(axis.title = element_text(),
         rect = element_rect(fill = "transparent"))
 
-ggsave(file.path(eu_project_dir, "figures", "02-data-prep", "stock", "kobe_plot_species_REF.png"), 
+ggsave(file.path(eu_project_dir, "figures", results_version, "04-model", "kobe_plot_species_REF.png"), 
        width = 7.5, height = 8)
 
 kobe_plot_alt <- species_list_out |>
@@ -291,7 +291,7 @@ kobe_plot_alt <- species_list_out |>
   theme(axis.title = element_text(),
         rect = element_rect(fill = "transparent"))
 
-ggsave(file.path(eu_project_dir, "figures", "02-data-prep", "stock", "kobe_plot_species_ALT.png"), 
+ggsave(file.path(eu_project_dir, "figures", results_version, "04-model", "kobe_plot_species_ALT.png"), 
        width = 7.5, height = 8)
 
 kobe_combined <- (kobe_plot_ref + kobe_plot_alt) /
@@ -299,7 +299,5 @@ kobe_combined <- (kobe_plot_ref + kobe_plot_alt) /
   plot_layout(widths = c(1,1), heights = c(1, 0.3), guides = "collect", axes = "collect") +
   plot_annotation(tag_levels = "A")
 
-ggsave(file.path(eu_project_dir, "figures", "02-data-prep", "stock", "kobe_plot_species_combined.png"), 
-       width = 8, height = 5.5)
-ggsave(file.path(eu_project_dir, "figures", "03-main", "paper", "figS16.png"), 
+ggsave(file.path(eu_project_dir, "figures", results_version, "04-model", "kobe_plot_species_combined.png"), 
        width = 8, height = 5.5)

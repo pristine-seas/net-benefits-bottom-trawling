@@ -21,7 +21,7 @@ fig_dir <- file.path(eu_project_dir, "figures", results_version, "05-projections
 ### ----------------------------------------------------------------------------
 
 # Load model inputs
-load(file.path(eu_project_dir, "data", "02-processed", results_version, "aggregate_model_input_best.Rdata"))
+load(file.path(eu_project_dir, "data", results_version, "aggregate_model_input_best.Rdata"))
 
 ### ----------------------------------------------------------------------------
 # Step 2: Model test runs (2021) -----------------------------------------------
@@ -30,7 +30,7 @@ load(file.path(eu_project_dir, "data", "02-processed", results_version, "aggrega
 # Before running our model for results, we first want to compare our projection outputs to our present-day calculations to get a sense of how much the model might over- or under-estimating values
 
 # Load data used to create model inputs for comparison
-model_data_raw <- read_rds(file.path(eu_project_dir, "data", results_version, "02-processed", "utility_by_year_for_model.rds"))
+model_data_raw <- read_rds(file.path(eu_project_dir, "data", results_version, "utility_by_year_for_model.rds"))
 
 # For this run we used 2021 data only
 md <- model_data_raw %>%
