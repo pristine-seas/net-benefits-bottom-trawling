@@ -193,7 +193,7 @@ upsides_species_table <- upsides_data_raw  %>%
 write_csv(upsides_species_table |> 
             select(-catch) |>
             mutate_at(vars(c("B", "BvBmsy", "FvFmsy", "r", "K")), ~ round(., 2)), 
-          file.path(eu_project_dir, "data", "02-processed", "stock", "species_list_Costello_et_al_2016.csv"))
+          file.path(eu_project_dir, "data", results_version, "species_list_Costello_et_al_2016.csv"))
 
 # Combine ----------------------------------------------------------------------
 species_list_out <- sau_top_bt_species |>
@@ -272,7 +272,7 @@ kobe_plot_ref <- species_list_out |>
   theme(axis.title = element_text(),
         rect = element_rect(fill = "transparent"))
 
-ggsave(file.path(eu_project_dir, "figures", results_version, "04-model", "kobe_plot_species_REF.png"), 
+ggsave(file.path(eu_project_dir, "figures", results_version, "05-projections", "kobe_plot_species_REF.png"), 
        width = 7.5, height = 8)
 
 kobe_plot_alt <- species_list_out |>
@@ -291,7 +291,7 @@ kobe_plot_alt <- species_list_out |>
   theme(axis.title = element_text(),
         rect = element_rect(fill = "transparent"))
 
-ggsave(file.path(eu_project_dir, "figures", results_version, "04-model", "kobe_plot_species_ALT.png"), 
+ggsave(file.path(eu_project_dir, "figures", results_version, "05-projections", "kobe_plot_species_ALT.png"), 
        width = 7.5, height = 8)
 
 kobe_combined <- (kobe_plot_ref + kobe_plot_alt) /
@@ -299,5 +299,5 @@ kobe_combined <- (kobe_plot_ref + kobe_plot_alt) /
   plot_layout(widths = c(1,1), heights = c(1, 0.3), guides = "collect", axes = "collect") +
   plot_annotation(tag_levels = "A")
 
-ggsave(file.path(eu_project_dir, "figures", results_version, "04-model", "kobe_plot_species_combined.png"), 
+ggsave(file.path(eu_project_dir, "figures", results_version, "05-projections", "kobe_plot_species_combined.png"), 
        width = 8, height = 5.5)
