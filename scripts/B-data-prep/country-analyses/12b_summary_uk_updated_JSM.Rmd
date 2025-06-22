@@ -1,0 +1,583 @@
+---
+title: "Trawling effort within UK waters: Summary"
+author: "*Compiled on `r date()` by `r Sys.info()['user']`*"
+output: 
+  html_document:
+    code_folding: show
+    toc: true
+    toc_depth: 1
+    toc_float: yes
+    number_sections: false
+    theme: cerulean
+    highlight: haddock
+editor_options:
+  chunk_output_type: inline
+---
+
+# Introduction
+
+This script generates some summary stats related to bottom trawling within the UK's waters and quantifies the amount of trawling effort that occurred within established MPAs in the UK between 2016 and 2021. We define different classifications for MPAs depending on whether they ban, restrict, or allow bottom trawling.  
+
+```{r setup, include=FALSE, message=F, warning=F}
+# Script-specific package
+library(terra)
+library(patchwork)
+options(scipen = 999)
+library(rnaturalearth)
+library(ggtext)
+library(future)
+library(beepr)
+
+# Soruce helper script
+source(here::here("common.R"))
+source(here::here("model-functions", "data_plotting_functions.R"))
+
+# Define plot directory
+plot_dir <- file.path(eu_project_dir, "figures", results_version, "07-country-analyses")
+
+# EEZ area(s) to include
+file_code <- "UK"
+eez_of_interest <- c("5696")
+terr_of_interest <- c("United Kingdom")
+iso3_of_interest <- c("GBR")
+
+eez_crs = 27700
+```
+
+```{r}
+# EEZ vector
+
+eez_sf_filtered <- eez_sf %>% 
+  dplyr::select(eez_id = mrgid, iso3 = eez_ter1_iso3, eez_area_km2 = eez_area_km, geom) |>
+  dplyr::filter(eez_id %in% eez_of_interest) |>
+  rmapshaper::ms_simplify() |> 
+  st_transform(crs = eez_crs)
+
+eez_vect <- vect(eez_sf_filtered)
+
+# EEZ raster
+
+eez_rast_all <- terra::rast(file.path(eu_project_dir, "data", results_version, "study_area_raster_by_eez.tif")) 
+
+eez_rast <- eez_rast_all |>
+  dplyr::filter(eez_id == as.numeric(eez_of_interest)) |> 
+  terra::project("epsg:27700") |> 
+  trim()
+
+# Load land shape file
+land_vect <- ne_countries(scale = 10, continent = "Europe", returnclass = "sv") |> 
+  terra::project("epsg:27700") |> 
+  terra::crop(terra::ext(trim(eez_rast)))
+
+# EEZ AREA (km2)
+
+area_eez_km2 <- terra::expanse(eez_rast, unit = "km")$area # EEZ Area: 731,466 km2
+```
+
+# Effort in the EEZ
+
+```{r, eval = F}
+# Binned effort
+
+sql_binned_effort_avg <-paste0('CREATE OR REPLACE TABLE
+pristine-seas.prj_europe_trawling.avg_annual_trawling_effort_binned_', file_code, ' AS
+
+  WITH
+
+  fishing_vessels AS (
+    SELECT DISTINCT
+      ssvid,
+      year,
+      engine_power_kw,
+      gear_width_m
+    FROM
+      `pristine-seas.prj_europe_trawling.vessel_sample_2016_2021_final`
+    ),
+    
+  binned_effort AS (
+    SELECT 
+      *,
+      fishing_hours * engine_power_kw AS fishing_kwh,
+      fishing_distance_km * (gear_width_m/1000) as swept_area_km2
+    FROM
+      `pristine-seas.prj_europe_trawling.gfw_relevant_binned_trawling_effort_distance_2016_2021`
+    JOIN fishing_vessels
+    USING(year, ssvid)
+  ),
+
+  avg_binned_summary AS (
+    SELECT
+      eez,
+      lon_bin,
+      lat_bin,
+      sum(fishing_hours)/6 as fishing_hours,
+      sum(fishing_kwh)/6 as fishing_kwh,
+      sum(swept_area_km2)/6 as swept_area_km2
+    FROM
+      binned_effort
+    WHERE
+      eez IN ("', eez_of_interest, '")
+    GROUP BY
+      eez,
+      lon_bin,
+      lat_bin
+
+  )
+  
+  SELECT
+    *
+  FROM
+    avg_binned_summary
+  WHERE fishing_kwh >= 1
+  AND CAST(eez As int64) IN (
+    SELECT
+      eez_id
+    FROM
+      `pristine-seas.prj_europe_trawling.eez_index`)')
+
+trawl_binned_effort <- bq_project_query(bq_project,
+                                        sql_binned_effort_avg,
+                                        use_legacy_sql = FALSE, allowLargeResults = TRUE) %>%
+  bq_table_download(n_max = Inf)
+
+
+# Rasterize 
+
+trawl_raster <- trawl_binned_effort |> 
+  group_by(lon_bin, lat_bin) |>
+  summarize(fishing_kwh    = sum(fishing_kwh, na.rm = T),
+            fishing_hours  = sum(fishing_hours, na.rm = T),
+            swept_area_km2 = sum(swept_area_km2, na.rm = T)) |>
+  select(lon_bin, lat_bin, fishing_kwh, fishing_hours, swept_area_km2) |> 
+  terra::rast(type = "xyz", crs = "EPSG:4326") |> 
+  terra::project("epsg:27700") |> 
+  terra::crop(eez_rast)  
+
+eez_rast_resamp <- resample(eez_rast, trawl_raster, method = "near") 
+
+full_raster <- c(eez_rast_resamp, trawl_raster) 
+
+pixel_areas <- terra::cellSize(full_raster$eez_id, unit = "km") |>
+  mask(full_raster$eez_id)
+
+full_raster <- c(full_raster, pixel_areas)
+
+full_raster |>
+  saveRDS(file.path(plot_dir, paste0(file_code, "_avg_annual_effort_by_pixel_raster_stack.rds")))
+```
+
+```{r}
+trawl_raster <- readRDS(file.path(plot_dir, paste0(file_code, "_avg_annual_effort_by_pixel_raster_stack.rds")))
+
+footprint_km2 <- round(terra::expanse(trawl_raster$fishing_kwh, unit = "km")$area) # 315,000 KM2 experience some trawling
+
+average_swept_area <- sum(values(trawl_raster$swept_area_km2), na.rm = T) # 402,210 KM2. Sum of average swept area (2016-2021) across all pixels.
+
+# Read vessel sample summary 
+
+vessel_sample <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_2016_2021_final.rds")) |> 
+  filter(eez == eez_of_interest, fishing_hours > 0) |> 
+  mutate(total_swept_area_km2 = total_trawling_distance_km*(gear_width_m/1000))
+
+vessel_sample |> 
+  group_by(year) |> 
+  summarize(n_vessels = n_distinct(ssvid),
+            total_swept_area_km2 = sum(total_swept_area_km2, na.rm = T),
+            .groups = "drop")
+
+# KAT - Why the Discrepancy? average here is 273 vs 402 in the raster ?
+
+eez_stats <- vessel_sample |> 
+  group_by(year) |> 
+  summarize(n_vessels = n_distinct(ssvid),
+            fishing_hours = sum(fishing_hours),
+            swept_area_km2 = sum(total_swept_area_km2),
+            .groups = "drop") |> 
+  mutate(pct_eez = round((swept_area_km2/area_eez_km2)*100, 2)) |> 
+  ungroup() |> 
+  summarize(n_vessels = mean(n_vessels),
+            mean_fishing_hours = mean(fishing_hours),
+            mean_swept_area_km2 = mean(swept_area_km2),
+            mean_pct_eez = mean(pct_eez))
+```
+
+Between 2016 and 2021, `r footprint_km2` km2 (`r round(100*footprint_km2/area_eez_km2)`) of the British EEZ experienced some bottom trawling. During this time frame, a fleet of over 1,100 domestic and foreign bottom trawlers, dragged their nets over an average of ~402,000 km2 of seabed each year, an area equivalent to approximately `r round(100*402000/area_eez_km2)` % of the UK's Exclusive Economic Zone (EEZ). 
+
+```{r}
+ggplot() +
+  tidyterra::geom_spatvector(data      = eez_vect, 
+                             fill      = "transparent",
+                             color     = "#34495e",
+                             linetype  = "solid", 
+                             linewidth = 0.4,
+                             alpha     = 0.8) +
+  tidyterra::geom_spatvector(data      = land_vect, 
+                             fill      = "#1a1a1a", 
+                             color     = "#2c3e50",
+                             linewidth = 0.1) +
+  tidyterra::geom_spatraster(data  = terra::clamp(trawl_raster[["fishing_kwh"]], 
+                                                  lower = 0.01, values = FALSE),
+                             alpha = 0.85)+
+  # Stunning color palette
+  tidyterra::scale_fill_whitebox_c(palette   = "bl_yl_rd",
+                                   trans     = "log10",
+                                   name      = "Fishing Effort\n(kWh)",
+                                   labels   = scales::comma,
+                                   na.value  = "transparent",
+                                   guide     = guide_colorbar(title.position = "top",
+                                                              title.hjust    = 0.5,
+                                                              barwidth       = unit(5, "mm"),
+                                                              barheight      = unit(20, "mm"),
+                                                              frame.colour   = "#34495e",
+                                                              frame.linewidth = 0.3,
+                                                              ticks.colour   = "#34495e",
+                                                              ticks.linewidth = 0.3))+
+  labs(title    = "**Bottom Trawling Intensity in UK Waters**",
+       subtitle = "Fishing effort distribution across the UK's Exclusive Economic Zone")+  coord_sf(expand = FALSE)+
+  theme_void(base_family = "sans") +
+  theme(plot.background   = element_rect(fill = "#f8f9fa", color = NA),
+        panel.background  = element_rect(fill = "#e8f4f8", color = NA),
+        plot.title = element_markdown(face   = "bold",
+                                      size   = 16,
+                                      color  = "#2c3e50",
+                                      margin = margin(b = 5, t = 10),
+                                      hjust  = 0),
+        plot.subtitle = element_text(size   = 12,
+                                     color  = "#566573",
+                                     margin = margin(b = 20),
+                                     hjust  = 0),
+        plot.caption = element_text(size   = 9,
+                                    color  = "#95a5a6",
+                                    margin = margin(t = 15),
+                                    hjust  = 0),
+        legend.position      = "right",
+        legend.justification = "center",
+        legend.margin        = margin(l = 20),
+        legend.title = element_text(face   = "bold",
+                                    size   = 11,
+                                    color  = "#2c3e50",
+                                    margin = margin(b = 1)),
+        legend.text = element_text(size  = 9,
+                                   color = "#566573"),
+        plot.margin = margin(20, 20, 15, 20)) +
+  ggspatial::annotation_north_arrow(location   = "tr",
+                                    which_north = "true",
+                                    style       = ggspatial::north_arrow_fancy_orienteering(fill     = c("#2c3e50", "#ecf0f1"),
+                                                                                            line_col = "#2c3e50"),
+                                    height = unit(1.2, "cm"),
+                                    width  = unit(1.2, "cm")) +
+  ggspatial::annotation_scale(location  = "br",
+                              bar_cols  = c("#2c3e50", "#ecf0f1"),
+                              text_col  = "#2c3e50",
+                              text_cex  = 0.8,
+                              height    = unit(0.3, "cm"))
+
+ggsave(file.path(plot_dir, paste0(file_code, "_avg_annual_trawling_effort_map_kwh.png")),
+       width = 7, height = 6, dpi = 300)
+```
+
+## by flag
+
+The United Kingdom dominates bottom trawling activity within its own Exclusive Economic Zone, accounting for an average of 54% of the total trawled area between 2016 and 2021. France represents the second-largest contributor at 29%, meaning these two nations together are responsible for over four-fifths of all bottom trawling in UK waters. Ireland follows as a distant third with just 6% of activity, while Denmark and Norway each contribute approximately 3%. The remaining European nations—Belgium, the Faroe Islands, Germany, and the Netherlands—collectively account for less than 6% of total trawling effort, with individual contributions ranging from 2.2% down to just 0.7%. Notably, Spain, despite its significant fishing industry, represents only 0.5% of trawling activity in the UK's EEZ. 
+
+```{r}
+annual_effort_by_flag <- vessel_sample |> 
+  group_by(year, flag) |> 
+  summarize(n_vessels = n_distinct(ssvid),
+            fishing_hours = round(sum(fishing_hours, na.rm = T), 1),
+            total_trawling_distance_km = round(sum(total_trawling_distance_km, na.rm = T, 1)),
+            total_swept_area_km2 = round(sum(total_swept_area_km2, na.rm = T, 1)),
+            .groups = "drop") |> 
+  arrange(desc(total_swept_area_km2)) |> 
+  filter(fishing_hours > 1)
+
+# Enhanced color palette with better semantic mapping
+eu_colors <- c("GBR" = "#1f77b4",  # UK blue
+               "FRA" = "#d62728",  # French red  
+               "IRL" = "#2ca02c",  # Irish green
+               "DNK" = "#ff7f0e",  # Danish orange-red
+               "BEL" = "#9467bd",  # Belgian purple
+               "FRO" = "#17becf",  # Faroese cyan
+               "NOR" = "#e377c2",  # Norwegian pink
+               "NLD" = "#bcbd22",  # Dutch olive
+               "DEU" = "#8c564b",  # German brown
+               "Other" = "#95a5a6") # Softer gray for better contrast
+
+# Create the stunning plot
+annual_effort_by_flag |> 
+  mutate(flag = if_else(flag %in% c("GBR", "FRA", "IRL", "DNK", "BEL", "FRO","NOR", "NLD", "DEU"), flag, "Other"),
+         # Reorder by total across all years for better legend ordering
+         flag = fct_reorder(flag, total_swept_area_km2, .fun = sum)) |> 
+  ggplot(aes(x = year, y = total_swept_area_km2, fill = flag)) +
+  geom_col(width = 0.7, alpha = 0.9) +
+  # Enhanced labels with proper spelling
+  labs(title = "Bottom Trawling in the UK's Exclusive Economic Zone",
+       subtitle = "Total area trawled (km²) by flag state, 2016–2021",
+       x = NULL, 
+       y = "Area trawled (km²)", 
+       fill = "Flag State") +
+  scale_y_continuous(labels = scales::label_comma(suffix = ""),
+                     expand = expansion(mult = c(0, 0.05))) +
+  scale_x_continuous(breaks = 2016:2021,
+                     expand = expansion(mult = c(0.02, 0.02))) +
+  scale_fill_manual(values = eu_colors) +
+  theme_minimal(base_family = "sans") +
+  theme(plot.background = element_rect(fill = "#fafbfc", color = NA),
+        panel.background = element_rect(fill = "transparent", color = NA),
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.grid.major.y = element_line(color = "#e8eaed", linewidth = 0.3),
+        plot.title = element_text(face = "bold", 
+                                  color = "#2c3e50", 
+                                  size = 14,
+                                  margin = margin(b = 5)),
+        plot.subtitle = element_text(color = "#566573", 
+                                     size = 11,
+                                     margin = margin(b = 15)),
+        axis.title.y = element_text(face = "bold", 
+                                    color = "#2c3e50", 
+                                    size = 10,
+                                    margin = margin(r = 10) ), 
+        axis.text.x = element_text(color = "#566573", 
+                                   size = 9,
+                                   margin = margin(t = 5)),
+        axis.text.y = element_text(color = "#566573", 
+                                   size = 9,
+                                   margin = margin(r = 5)),
+        axis.ticks = element_line(color = "#bdc3c7", linewidth = 0.3),
+        axis.ticks.length = unit(3, "pt"),
+        legend.position = "bottom",
+        legend.box = "horizontal",
+        legend.box.margin = margin(0, 0, 0, 0),
+        legend.margin = margin(t = 1),
+        legend.title = element_text(face = "bold", 
+                                    color = "#2c3e50", 
+                                    size = 10,
+                                    margin = margin(b = 8)),
+        legend.text = element_text(color = "#566573", 
+                                   size = 9),
+        legend.key.height = unit(4, "mm"),
+        legend.key.width = unit(12, "mm"),
+        legend.spacing.x = unit(3, "mm"),
+        plot.margin = margin(20, 20, 15, 20)) +
+  guides(fill = guide_legend(title.position = "top",
+                             title.hjust = 0.5,
+                             reverse = TRUE,                             
+                             byrow   = TRUE,
+                             nrow = 2,
+                             override.aes = list(alpha = 1)))
+
+ggsave(file.path(plot_dir, paste0(file_code, "_annual_trawling_effort_by_fleet.png")),
+       width = 10, height = 6, dpi = 300)
+```
+
+## in MPAs
+
+```{r}
+protection_pal <- c("Full" = "#2D7BB6", "High" = "#92C5DF", "Light" = "#DDF1D0", "Minimal" = "#FEDF99", "Incompatible" = "#F59053", "Unassessed" = "#FA9B98")
+
+protection_pal_num <- c("1" = "#2D7BB6", "2" = "#92C5DF", "3" = "#DDF1D0", "4" = "#FEDF99", "5" = "#F59053", "6" = "#FA9B98")
+
+mpa_rast <- rast(file.path(eu_project_dir, "data", results_version, "mpas_to_include_raster.tiff")) |> 
+  project("epsg:27700") |> 
+  crop(eez_rast) |> 
+  mask(eez_rast) |> 
+  resample(trawl_raster, "near")
+
+levels(mpa_rast) <- data.frame(id=1:6, classification = c("Full", "High", "Light", "Minimal", "Incompatible", "Unassessed"))
+
+mpa_area <- expanse(mpa_rast, unit = "km")$area # 322000
+
+pct_in_mpa <- round(100*mpa_area/area_eez_km2) # 44% of the UK EEZ is in an MPA
+
+full_raster <- c(trawl_raster, mpa_rast)
+
+full_df <- full_raster |>
+  terra::as.data.frame(xy = T) |>
+  rename(lon = x,  lat = y) |>
+  dplyr::filter(eez_id == as.numeric(eez_of_interest))
+
+mpa_trawling_stats <- full_df |> 
+  group_by(eez_id, classification) |>
+  summarize(trawling_hours = sum(fishing_hours, na.rm = T),
+            trawling_kwh = sum(fishing_kwh, na.rm = T),
+            swept_area_km2 = sum(swept_area_km2, na.rm = T),
+            area_km2 = sum(area, na.rm = T))|>
+  ungroup() |> 
+  mutate(pct_eez = round(100*area_km2/area_eez_km2, 2),
+         pct_effort = round((trawling_hours/sum(trawling_hours, na.rm = T))*100, 2),
+         pct_swept_area = round((swept_area_km2/average_swept_area)*100, 2),
+         trawling_intensity_kwh_km2 = trawling_kwh/area_eez_km2) |> 
+  select(classification, pct_eez, trawling_hours, pct_effort, swept_area_km2, pct_swept_area, trawling_intensity_kwh_km2) 
+```
+
+Even though most of the UKs MPAs have not been assessed for their conservation efficacy, `r pct_in_mpa` % of the UK's EEZ is under some form of protection. Between 2016 and 2021, we estimate that approximately 20% of the UK's bottom trawling activity occurred within these protected areas, with a total swept area of around 78,000 km2 each year. Trawling intensity within these MPAs is over 100 kWh per km2, which is about one quarter of that observed in the rest of the EEZ.
+
+# Emissions
+
+Total sedimentary CO2 emissions from bottom trawling in the UK EEZ are estimated at approximately 13 million tons per year, valued at at least €588 million annually. Mirroring the distribution of fishing effort, the United Kingdom's fishing fleet generates nearly half (48%) of these emissions, making it by far the largest contributor to seabed carbon disruption. France follows as the second-largest source at 21% of total emissions, meaning these two nations together account for approximately 70% of all sedimentary CO2 release from trawling activity. Among the remaining fleets, Belgium contributes 6% of emissions, while Ireland and the Netherlands each generate around 6% of carbon disturbance. The Faroe Islands accounts for 5% of emissions, with Denmark contributing 2%.The remaining European fleets—including Germany, Norway, and Iceland—each produce between 1-2% of total sedimentary emissions, while several nations contribute negligible amounts
+
+```{r}
+sed_emissions_flag <- read_rds(file.path(eu_project_dir, "data", results_version, "sediment-emissions", "sediment_emissions_summary_FLAG_by_year_and_eez.rds")) |>
+  dplyr::filter(k_value == "1") |> 
+  filter(eez == eez_of_interest)
+
+sed_emissions_flag |>
+  group_by(year) |> 
+  summarize(co2_emissions_million_tons     = sum(co2_emissions_mt)/10^6,
+            c_value_sediment_low_millions = sum(c_value_sediment_low, na.rm = T)/10^6,
+            c_value_sediment_high_millions = sum(c_value_sediment_high, na.rm = T)/10^6,
+            .groups = "drop") |> 
+  group_by(year) 
+```
+
+# Net Benefits
+
+```{r}
+# Load vessel list by vessel-year-eez for costs
+
+fuel_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_fuel_costs_and_emissions_2016_2021.rds"))
+
+labor_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_labor_costs_2016_2021.rds"))
+
+total_costs <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_total_costs_2016_2021.rds"))
+
+catches_discards_subsidies <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_catches_discards_subsidies_2016_2021.rds"))
+
+protein <- read_rds(file.path(eu_project_dir, "data", results_version, "vessel_sample_protein_2016_2021.rds"))
+
+# Combine everything except sedimentary CO2 emissions
+
+vessel_sample_out <- vessel_sample |>
+  mutate(fishing_kwh = fishing_hours*engine_power_kw) |>
+  # Fuel costs and parameters
+  left_join(fuel_costs %>% 
+              dplyr::select(ssvid, year, eez, active_days = days, fishing_days, contains("total_fuel"), contains ("c_value")), 
+            by = c("ssvid", "year", "eez")) |>
+  # Labor costs
+  left_join(labor_costs %>% 
+              dplyr::select(ssvid, year, eez, contains("labor")), 
+            by = c("ssvid", "year", "eez")) |>
+  # Total costs 
+  left_join(total_costs %>% 
+              dplyr::select(ssvid, year, eez, frac_fuel_labor, contains("total_cost")),
+            by = c("ssvid", "year", "eez")) |>
+  mutate(other_cost_low_eur  = total_cost_low_eur - (total_fuel_cost_low_eur + labor_cost_low_eur),
+         other_cost_high_eur = total_cost_high_eur - (total_fuel_cost_high_eur + labor_cost_high_eur)) |>
+  # Catches, discards, and subsidies
+  left_join(catches_discards_subsidies |> 
+              dplyr::select(ssvid, year, eez, catch_mt, catch_value_eur, discards_mt, discards_value_eur, total_subs_eur, bad_subs_eur), 
+            by = c("ssvid", "year", "eez")) |>
+  # Protein 
+  left_join(protein %>% dplyr::select(ssvid, year, eez, catch_hc_mt, protein_value_eur), by = c("ssvid", "year", "eez")) |>
+  ### FILTER FOR EEZ AREA OF INTEREST
+  dplyr::filter(eez == eez_of_interest)
+```
+
+```{r}
+color_pal <- c("Private" = "#643B9F", "Public" = "#09857A", "Net" = "black")
+
+net_benefits_variables <- c("catch_value_eur", "total_fuel_cost_low_eur", "total_fuel_cost_high_eur", "labor_cost_low_eur", "labor_cost_high_eur", "other_cost_eur", "other_cost_low_eur", "other_cost_high_eur", "bad_subs_eur", "protein_value_eur", "employment_value_low", "employment_value_high", "discards_value_eur", "total_subs_eur", "c_value_fuel_low", "c_value_fuel_low_infl", "c_value_fuel_high", "c_value_fuel_high_infl", "c_value_sediment_low", "c_value_sediment_high")
+
+neg_benefits <- c("total_fuel_cost", "total_fuel_cost_low_eur", "total_fuel_cost_high_eur", "labor_cost", "labor_cost_low_eur", "labor_cost_high_eur", "other_cost_eur", "other_cost_low_eur", "other_cost_high_eur", "discards_value_eur", "total_subs_eur", "c_value_fuel_low", "c_value_fuel_low_infl", "c_value_fuel_high", "c_value_fuel_high_infl", "c_value_sediment_low", "c_value_sediment_high")
+
+benefit_df <- tibble(variable_keep = c("catch_value", "bad_subs", "total_fuel_cost", "labor_cost", "other_cost", "protein_value", "employment_value", "discards_value", "total_subs", "c_value_fuel", "c_value_sediment", "private_benefit", "public_benefit", "net_benefit"),
+                     labels = c("Revenues", "Operating\nsubsidies", "Fuel\ncosts", "Labor\ncosts", "Other\ncosts", "Protein", "Employment", "Discards", "All\nsubsidies", "CO2\nemissions\n(fuel)", "CO2\nemissions\n(sediment)", "Private\nbenefit", "Public\nbenefit", "Net\nbenefit")) |>
+  rownames_to_column(var = "order") |>
+  mutate(panel = case_when(variable_keep %in% c("private_benefit", "public_benefit") ~ "B",
+                              variable_keep == "net_benefit" ~ "C",
+                              T ~ "A"),
+         order = as.numeric(order),
+         category = case_when(order %in% c(1:5, 12) ~ "Private",
+                              order %in% c(6:11, 13) ~ "Public",
+                              T ~ "Net"))
+
+sed_emissions_out <- sed_emissions_flag |>
+  dplyr::filter(eez == eez_of_interest) |>
+  group_by(year) |>
+  dplyr::select(year, any_of(net_benefits_variables)) |>
+  group_by(year) |>
+  summarize_if(is.numeric, ~sum(., na.rm = T))
+```
+
+Based on comparisions to published values, our reference case scenario from the paper is as follows: 
+- Fuel costs: low estimate (low SFC)
+- Labor costs: high estimate
+- CO2 emissions: low estimate (low SFC)
+
+```{r}
+net_benefits_year_best <- vessel_sample_out |>
+  ungroup() |>
+  dplyr::select(year, frac_fuel_labor, any_of(net_benefits_variables)) |>
+  mutate(total_fuel_cost = total_fuel_cost_low_eur,
+         c_value_fuel_low = c_value_fuel_low,
+         c_value_fuel_high = c_value_fuel_low_infl,
+         labor_cost = labor_cost_high_eur,
+         other_cost_eur = ((total_fuel_cost + labor_cost)/frac_fuel_labor) - (total_fuel_cost + labor_cost),
+         employment_value = labor_cost) |>
+  group_by(year) |>
+  summarize_if(is.numeric, ~sum(., na.rm = T)) |>
+  left_join(sed_emissions_out, by = "year") |>
+  mutate_at(vars(any_of(neg_benefits)), ~.*-1) |>
+  dplyr::select(-c(total_fuel_cost_low_eur, total_fuel_cost_high_eur, c_value_fuel_high_infl, c_value_fuel_low_infl, labor_cost_low_eur, labor_cost_high_eur, other_cost_low_eur, other_cost_high_eur)) |>
+  mutate(
+    private_benefit = (catch_value_eur + bad_subs_eur) + (total_fuel_cost + labor_cost + other_cost_eur),
+    public_benefit_low = (protein_value_eur + employment_value) + (total_subs_eur + discards_value_eur + c_value_fuel_high + c_value_sediment_high),
+    public_benefit_high = (protein_value_eur + employment_value) + (total_subs_eur + discards_value_eur + c_value_fuel_low + c_value_sediment_low),
+    net_benefit_low = (catch_value_eur + bad_subs_eur + protein_value_eur + employment_value) + (total_fuel_cost + labor_cost + other_cost_eur + total_subs_eur + discards_value_eur + c_value_fuel_high + c_value_sediment_high),
+    net_benefit_high_eur = (catch_value_eur + bad_subs_eur + protein_value_eur + employment_value) + (total_fuel_cost + labor_cost + other_cost_eur + total_subs_eur + discards_value_eur + c_value_fuel_low + c_value_sediment_low)
+  ) |>
+  gather("variable", "value", -year) |>
+  mutate(scenario = case_when(grepl("low", variable) ~ "Low",
+                              grepl("high", variable) ~ "High",
+                              T ~ NA),
+         variable_keep = case_when(grepl("low", variable) ~ str_replace(variable, "_low", ""),
+                                   grepl("high", variable) ~ str_replace(variable, "_high", ""),
+                                   T ~ variable),
+         variable_keep = case_when(grepl("eur", variable) ~ str_replace(variable_keep, "_eur", ""),
+                                   T ~ variable_keep))
+```
+
+```{r}
+net_benefits_avg_best <- net_benefits_year_best |>
+  group_by(variable_keep, scenario) |> 
+  summarize(value = sum(value, na.rm = T)/n_distinct(year)) |>
+  complete(scenario = c("Low", "High")) |>
+  tidyr::fill(value, .direction = "up") |>
+  dplyr::filter(!is.na(scenario)) |>
+  pivot_wider(values_from = value, names_from = scenario) |>
+  left_join(benefit_df, by = "variable_keep") |>
+  arrange(order) |>
+  dplyr::filter(!is.na(order))
+```
+
+```{r}
+p <- net_benefits_avg_best %>%
+  mutate(bar_label = case_when(Low == High ~ as.character(round(Low/1e9, 2)),
+                               Low < High ~ paste0(round(Low/1e9, 2), " to ", round(High/1e9, 2)),
+                               T ~ paste0(round(High/1e9, 2), " to ", round(Low/1e9, 2))),
+         bar_label_full = paste0(labels, "\n", bar_label),
+         bottom = min(Low, High),
+         top = max(Low, High),
+         label_pos = case_when(grepl("CO2", labels) ~ bottom/1e9-3 + .7,
+                               bottom < 0 ~ bottom/1e9-2.5 + 1,
+                               top > 0 ~ top/1e9+1.5)) |>
+  ggplot() +
+  geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 8)+
+  geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 8)+
+  geom_linerange(aes(x = fct_reorder(labels, order), ymin = Low/1e9, ymax = High/1e9, color = category), size = 6, alpha = 0.8) +
+  geom_text(aes(x = fct_reorder(labels, order), y = label_pos, label = bar_label_full), size = 2)+
+  labs(x = "By benefit or cost", y = "Value (billion €)", fill = "")+
+  geom_hline(yintercept = 0, linewidth = 0.75)+
+  scale_color_manual(values = color_pal)+
+  scale_y_continuous(limits = c(-7, 7))+
+  facet_grid(cols = vars(panel), scales = "free_x", space = "free_x") +
+  theme_basic_html() +
+  theme(axis.text.x = element_blank(),
+        panel.grid.major.x = element_blank(),
+        strip.text = element_text(hjust = 0, size = 14))
+
+save_plots(p, file.path(plot_dir, paste0(file_code, "_net_benefits_annual_average_by_component_best.png")),
+           width_in = 8,
+           height_in = 5)
+```
