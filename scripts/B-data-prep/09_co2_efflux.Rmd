@@ -24,7 +24,7 @@ source(here::here("model-functions", "efflux_functions.R"))
 rerun_sql <- F # Not needed unless there's a new vessel list
 redefine_params <- F
 rerun_aggregate <- F # Takes about 20 minutes
-rerun_fleet <- T # Takes about 5 hours
+rerun_fleet <- F # Takes about 5 hours
 remake_param_plots <- F # Not needed unless params are reinterpolated
 
 # Fraction of aqueous CO2 released into the atmosphere
@@ -356,6 +356,109 @@ co2_emissions_per_m2_by_pixel_plot <- ggplot()+
         legend.key.height = unit(1, "lines"))
 
 ggsave(file.path(fig_dir, "02-data-prep", "sediment_co2_emissions_mt_per_m2_map_all_years_avg.png"))
+```
+
+## North Sea Comparison
+
+As a test of our model, we're interested in comparing the estimated carbon emissions in the North Sea with those from the more complex model of Zhang et al. (2024). 
+
+Our comparison to the area they considered won't be perfect, but we can get close using ICES areas (4.a, 4.b, 4.c, and 3.a.20). It appears they considered most of the area of the three sub regions of the the North Sea, but they also considered Skagerrak (but not Kattegat). Some of area IVa seems to have not been included in their analysis (the area above the islands). 
+
+```{r}
+ices_areas <- sf::read_sf(file.path(eu_project_dir, "data", "raw", "ICES_areas", "ICES_Areas_20160601_cut_dense_3857.shp")) |>
+  janitor::clean_names() 
+
+north_sea_sf <- ices_areas |>
+  dplyr::filter(area_full %in% c("27.4.a", "27.4.b", "27.4.c")) |>
+                                 #"27.3.a.20")) |>
+  st_transform(crs(results_rast))
+```
+
+```{r}
+# Get results for just north sea area
+#north_sea_vect <- vect(north_sea_sf)
+north_sea_results_rast <- mask(results_rast, north_sea_sf)
+
+# Let's start by extracting emissions by pixel
+north_sea_co2_emissions_rast <- north_sea_results_rast[[grepl("mmol_co2_1", names(north_sea_results_rast))]] / 1e3
+names(north_sea_co2_emissions_rast) <- c("2016", "2017", "2018", "2019", "2020", "2021")
+cell_m2_rast <- model_params_out$cell_km2*1e6
+north_sea_co2_emissions_per_m2_rast <- north_sea_co2_emissions_rast/resample(cell_m2_rast, north_sea_co2_emissions_rast)
+
+# Get average annual amount by pixel
+ns_co2_emissions_per_m2_rast_avg <- (app(north_sea_co2_emissions_per_m2_rast, fun=sum, na.rm = T)/6)
+ns_co2_emissions_per_m2_rast_avg[ns_co2_emissions_per_m2_rast_avg == 0] <- NA
+
+# Set new plot limits
+north_sea_p_lim <- north_sea_sf |>
+  st_transform(proj_ea) |>
+  ext()
+
+north_sea_p_lim[2] <- north_sea_p_lim[2]*0.85
+
+# Plot
+north_sea_plot <- ggplot()+
+  tidyterra::geom_spatraster(data = ns_co2_emissions_per_m2_rast_avg, na.rm = T)+
+  geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
+  tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = north_sea_p_lim[1:2], ylim = north_sea_p_lim[3:4])+
+  ggthemes::theme_map()+
+  tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
+                                   trans = "log10",
+                                   limits = c(0.00005, 500),
+                                   breaks = c(5e-5, 5e-4, 5e-3, 5e-2, 5e-1, 5, 50, 500),
+                                   labels = as.character(c(5e-5, 5e-4, 5e-3, 5e-2, 5e-1, 5, 50, 500)))+
+  labs(fill = "Annual avg. CO2 emissions (mol/m2)")+
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown(),
+        legend.position = "bottom",
+        legend.direction = "horizontal",
+        legend.title.position = "top",
+        legend.key.width = unit(4, "lines"),
+        legend.key.height = unit(1, "lines"))
+
+plot(north_sea_plot)
+```
+Next, let's calculate the total emissions in mt of CO2 across the entire area, and then get the average per km2. 
+
+```{r}
+# Get North Sea Area
+north_sea_cell_km2 <- mask(model_params_out$cell_km2, north_sea_sf)
+total_area_km2 <- global(north_sea_cell_km2, fun="sum", na.rm=T)
+
+north_sea_co2_emissions <- global(north_sea_co2_emissions_rast, fun="sum", na.rm=T) |>
+  rownames_to_column(var = "year") |>
+  rename(mol_co2 = sum) |>
+  mutate(mt_co2 = mol_co2/22722)
+
+mean(north_sea_co2_emissions$mt_co2)/total_area_km2
+```
+Now, let's repeat the process for the lower value of k. 
+
+```{r}
+# Let's start by extracting emissions by pixel
+north_sea_co2_emissions_rast_0.1 <- north_sea_results_rast[[grepl("mmol_co2_0.1", names(north_sea_results_rast))]] / 1e3
+names(north_sea_co2_emissions_rast_0.1) <- c("2016", "2017", "2018", "2019", "2020", "2021")
+
+north_sea_co2_emissions_0.1 <- global(north_sea_co2_emissions_rast_0.1, fun="sum", na.rm=T) |>
+  rownames_to_column(var = "year") |>
+  rename(mol_co2 = sum) |>
+  mutate(mt_co2 = mol_co2/22722)
+
+mean(north_sea_co2_emissions_0.1$mt_co2)/total_area_km2
+```
+
+```{r}
+# Let's start by extracting emissions by pixel
+north_sea_co2_emissions_rast_0.01 <- north_sea_results_rast[[grepl("mmol_co2_0.01", names(north_sea_results_rast))]] / 1e3
+names(north_sea_co2_emissions_rast_0.01) <- c("2016", "2017", "2018", "2019", "2020", "2021")
+
+north_sea_co2_emissions_0.01 <- global(north_sea_co2_emissions_rast_0.01, fun="sum", na.rm=T) |>
+  rownames_to_column(var = "year") |>
+  rename(mol_co2 = sum) |>
+  mutate(mt_co2 = mol_co2/22722)
+
+mean(north_sea_co2_emissions_0.01$mt_co2)/total_area_km2
 ```
 
 # Run analysis (fleet)

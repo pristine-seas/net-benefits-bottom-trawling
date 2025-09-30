@@ -168,8 +168,10 @@ p <- net_benefits_avg %>%
                                bottom < 0 ~ bottom/1e9-2.5,
                                top > 0 ~ top/1e9+2.5)) |>
   ggplot() +
-  geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 7)+
-  geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 7)+
+  #geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 7)+
+  geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = "-", size = 14)+
+  #geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 7)+
+  geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = "-", size = 14)+
   geom_linerange(aes(x = fct_reorder(labels, order), ymin = Low/1e9, ymax = High/1e9, color = category), size = 5, alpha = 0.8) +
   geom_text(aes(x = fct_reorder(labels, order), y = label_pos, label = bar_label_full), size = 2)+
   labs(x = "By benefit or cost", y = "Value (billion €)", fill = "")+
@@ -254,9 +256,11 @@ p2 <- net_benefits_avg_best %>%
                                bottom < 0 ~ bottom/1e9-2.5,
                                top > 0 ~ top/1e9+2.5)) |>
   ggplot() +
-  geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 8)+
-  geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 8)+
-  geom_linerange(aes(x = fct_reorder(labels, order), ymin = Low/1e9, ymax = High/1e9, color = category), size = 6, alpha = 0.8) +
+  #geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = 20, size = 8)+
+  geom_point(aes(x = fct_reorder(labels, order), y = Low/1e9, color = category), shape = "-", size = 15)+
+  #geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = 20, size = 8)+
+  geom_point(aes(x = fct_reorder(labels, order), y = High/1e9, color = category), shape = "-", size = 15)+
+  geom_linerange(aes(x = fct_reorder(labels, order), ymin = Low/1e9, ymax = High/1e9, color = category), size = 5, alpha = 0.8) +
   geom_text(aes(x = fct_reorder(labels, order), y = label_pos, label = bar_label_full), size = 2)+
   labs(x = "By benefit or cost", y = "Value (billion €)", fill = "")+
   geom_hline(yintercept = 0, linewidth = 0.75)+
