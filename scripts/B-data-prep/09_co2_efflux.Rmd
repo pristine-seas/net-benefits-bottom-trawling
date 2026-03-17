@@ -281,8 +281,7 @@ if(rerun_aggregate){
 ```
 
 ```{r}
-# Old: ranged between ~79 and 84 million mt per year. 
-# New: 107 - 115 million mt per year
+# 107 - 115 million mt per year
 results_out |>
   dplyr::filter(k_value == "1") |>
   group_by(year) %>% 
@@ -591,14 +590,36 @@ results_fleet |>
   kable_classic(full_width = T, html_font = "Arial") |>
   kable_styling(font_size = 16) |>
   #add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
-  save_kable(file.path(fig_dir, "06-flag-state-profiles", paste0(flags[i], "_sediment_emissions_table_by_year.png")))
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", flags[i], paste0(flags[i], "_sediment_emissions_table_by_year.png")))
   
 }
+
+# And do a combined one for the EU
+results_fleet |>
+  dplyr::filter(k_value == 1 & fleet %in% c(eu_states_iso3, eu_territories_iso3)) |>
+  group_by(year, k_value) |>
+  summarize(co2_emissions_mt = sum(co2_emissions_mt, na.rm = T),
+            c_value_sediment_low = sum(c_value_sediment_low, na.rm = T),
+            c_value_sediment_high = sum(c_value_sediment_high, na.rm = T)) |>
+  mutate_at(vars(contains("co2")), ~round(., 0)) |>
+  mutate_at(vars(contains("sediment")), ~round(./1e6, 2)) |>
+  mutate_at(vars(-year, -k_value), ~format(., big.mark = ",")) |>
+  pivot_wider(names_from = k_value, values_from = c(co2_emissions_mt, c_value_sediment_low, c_value_sediment_high)) |>
+  kbl(col.names = c("Year", "CO2 emissions\n(mt)", "CO2 value\n(low SCC, million €)", "CO2 value\n(high SCC, million €)"),
+      align = "c") |>
+      #caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
+  kable_classic(full_width = T, html_font = "Arial") |>
+  kable_styling(font_size = 16) |>
+  #add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", "EU", paste0("EU_sediment_emissions_table_by_year.png")))
+
 ```
 
 Let's also make a map of total estimated CO2 emissions by pixel for vessels flagged to each state. 
 
 ```{r}
+eu_emissions <- rast(ext(cell_m2_rast), resolution=res(cell_m2_rast), crs = crs(cell_m2_rast))
+
 for (i in 1:length(flags)){
   
 # Load results raster
@@ -608,6 +629,45 @@ results_rast_f <- rast(file.path(eu_project_dir, "data", results_version, "sedim
 co2_emissions_rast_f <- (results_rast_f[[grepl("mmol_co2_1", names(results_rast_f))]] / 1e3) / 22722
 names(co2_emissions_rast_f) <- str_sub(names(co2_emissions_rast_f),-4)
 co2_emissions_per_m2_rast_f <- co2_emissions_rast_f/resample(cell_m2_rast, co2_emissions_rast_f)
+
+# If flag state is part of the EU, add together with previous EU totals by year... 
+if(flags[i] %in% c(eu_states_iso3, eu_territories_iso3)){
+  
+  rasters <- c(eu_emissions, co2_emissions_per_m2_rast_f)
+
+  # get all unique years across rasters
+  all_years <- unique(unlist(lapply(rasters, names)))
+  all_years <- sort(all_years)
+
+  # create list to store yearly sums
+  year_layers <- list()
+
+  for (yr in all_years) {
+  
+    layers <- lapply(rasters, function(r) {
+      if (yr %in% names(r)) {
+        r[[yr]]
+      } else {
+        NULL
+      }
+    })
+  
+  # remove NULLs (rasters missing that year)
+  layers <- layers[!sapply(layers, is.null)]
+  
+    # combine and sum
+    combined <- rast(layers)
+    year_layers[[yr]] <- sum(combined, na.rm = TRUE)
+  }
+
+# stack all yearly outputs
+yearly_sum <- rast(year_layers)
+
+# set names
+names(yearly_sum) <- all_years
+eu_emissions <- yearly_sum
+
+}
 
 # Get average annual amount by pixel
 co2_emissions_per_m2_rast_avg_f <- (app(co2_emissions_per_m2_rast_f, fun=sum, na.rm = T)/nlyr(co2_emissions_rast_f))
@@ -635,8 +695,41 @@ co2_emissions_per_m2_by_pixel_plot_f <- ggplot()+
         legend.key.width = unit(5, "lines"),
         legend.key.height = unit(1, "lines"))
 
-ggsave(file.path(fig_dir, "06-flag-state-profiles", paste0(flags[i], "_sediment_co2_emissions_mt_per_m2_map_all_years_avg.png")), width = 7)
+ggsave(file.path(fig_dir, "06-flag-state-profiles", flags[i], paste0(flags[i], "_sediment_co2_emissions_mt_per_m2_map_all_years_avg.png")), width = 7)
 }
+
+### ---
+# EU ---
+### ---
+# And make a combined one for all EU vessels
+# Get average annual amount by pixel
+co2_emissions_per_m2_rast_avg_eu <- (app(eu_emissions, fun=sum, na.rm = T)/nlyr(eu_emissions))
+co2_emissions_per_m2_rast_avg_eu[co2_emissions_per_m2_rast_avg_eu == 0] <- NA
+
+# Plot
+co2_emissions_per_m2_by_pixel_plot_eu <- ggplot()+
+  tidyterra::geom_spatraster(data = co2_emissions_per_m2_rast_avg_eu, na.rm = T)+
+  geom_sf(data = eez_areas_of_interest, aes(group = eez_id), color = "black", fill = NA, size = 0.1)+
+  tidyterra::geom_spatvector(data = land_vect, fill = "#1E1A1D", col = "transparent")+
+  coord_sf(expand = FALSE, crs = proj_ea, xlim = p_lim[1:2], ylim = p_lim[3:4])+
+  ggthemes::theme_map()+
+  tidyterra::scale_fill_whitebox_c(palette = "bl_yl_rd",
+                                   trans = "log10",
+                                   limits = c(0.00001, 0.01),
+                                   breaks = c(1e-5, 1e-4, 1e-3, 1e-2),
+                                   labels = as.character(c(1e-5, 1e-4, 1e-3, 1e-2)))+
+  labs(subtitle = "Average carbon emissions from sediment disturbance (2016 - 2021)",
+       fill = "CO<sub>2</sub> emissions (mt/m<sup>2</sup>)")+
+  theme(title = element_markdown(),
+        axis.title.y = element_markdown(),
+        legend.position = "bottom",
+        legend.direction = "horizontal",
+        legend.title.position = "top",
+        legend.key.width = unit(5, "lines"),
+        legend.key.height = unit(1, "lines"))
+
+ggsave(file.path(fig_dir, "06-flag-state-profiles", "EU", paste0("EU_sediment_co2_emissions_mt_per_m2_map_all_years_avg.png")), width = 7)
+
 ```
 
 And lastly, a map of average SVR per pixel across all years by flag state. 
@@ -677,7 +770,7 @@ avg_svr_by_pixel_plot_f <- ggplot()+
         legend.key.width = unit(5, "lines"),
         legend.key.height = unit(1, "lines"))
 
-ggsave(file.path(fig_dir, "06-flag-state-profiles", paste0(flags[i], "_svr_map_all_years_avg.png")), width = 7)
+ggsave(file.path(fig_dir, "06-flag-state-profiles", flags[i], paste0(flags[i], "_svr_map_all_years_avg.png")), width = 7)
 }
 ```
 

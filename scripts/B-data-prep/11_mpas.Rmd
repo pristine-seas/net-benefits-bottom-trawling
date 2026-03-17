@@ -351,6 +351,11 @@ trawling_effort_kwh_plot
 ```
 
 ```{r}
+# Let's save a version of the data used to make this plot to send to the graphics team... 
+writeRaster(trawl_raster_out[["fishing_hours"]], file.path(eu_project_dir, "data", results_version, "avg_annual_effort_hours_by_pixel.tif"))
+writeRaster(trawl_raster_out[["fishing_kwh"]], file.path(eu_project_dir, "data", results_version, "avg_annual_effort_kwh_by_pixel.tif"))
+
+# Make plot
 trawling_effort_hours_plot <- mapEffort(effort_raster = trawl_raster_out, effort_units = "fishing_hours", 
                                       p_title = "Average bottom trawling effort (2016-2021)", 
                                       p_subtitle = paste0("Total area of trawling footprint: ", round(area_trawled_km2/1e6, 2), " million km<sup>2</sup>"),
@@ -683,7 +688,8 @@ mpa_trawling_stats_by_country_out <- mpa_trawling_stats_by_country |>
             area_km2 = sum(area_km2, na.rm = T),
             eez_area_km2 = unique(tot_eez_area_km2)) |>
   ungroup() |>
-  mutate(trawling_intensity_kwh_km2 = trawling_kwh/eez_area_km2)
+  mutate(trawling_intensity_hours_km2 = trawling_hours/eez_area_km2,
+           trawling_intensity_kwh_km2 = trawling_kwh/eez_area_km2)
 ```
 
 ### By flag 
@@ -707,9 +713,9 @@ for(i in 1:length(flag_states)){
     full_join(category_df, by = "classification") |>
     mutate(labels = factor(labels, levels = c(names(protection_pal), "-"), ordered = T)) |>
     arrange(labels) |>
-    dplyr::select(labels, area_km2, frac_protected, trawling_effort, trawling_intensity_kwh_km2) |>
-    mutate_at(vars(frac_protected, trawling_intensity_kwh_km2), ~ifelse(is.na(.), "-", as.character(round(., 2)))) |>
-    mutate_at(vars(area_km2, trawling_effort), ~ifelse(is.na(.), "-", format(round(., 0), big.mark = ","))) |>
+    dplyr::select(labels, area_km2, frac_protected, trawling_hours, trawling_intensity_hours_km2) |>
+    mutate_at(vars(frac_protected, trawling_intensity_hours_km2), ~ifelse(is.na(.), "-", as.character(round(., 2)))) |>
+    mutate_at(vars(area_km2, trawling_hours), ~ifelse(is.na(.), "-", format(round(., 1), big.mark = ","))) |>
     kbl(col.names = c("Protection level", "Area (km2)", "Percent of EEZ", "Trawling effort (hours)", "Trawling intensity (hours/km2)"),
       align = "c") |>
       #caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
@@ -720,6 +726,35 @@ for(i in 1:length(flag_states)){
   save_kable(file.path(fig_dir, "06-flag-state-profiles", flag_use, paste0(flag_use, "_fishing_activity_table_by_protection.png")))
   
 }
+
+# Now do a combined one for the EU
+eu_area <- mpa_trawling_stats_by_country_out |>
+    dplyr::filter(flag %in% c(eu_states_iso3, eu_territories_iso3)) |>
+    distinct(flag, eez_area_km2) |>
+    summarize(eez_area_km2 = sum(eez_area_km2, na.rm = T)) |>
+    pull(eez_area_km2)
+
+mpa_trawling_stats_by_country_out |>
+    dplyr::filter(flag %in% c(eu_states_iso3, eu_territories_iso3)) |>
+    group_by(classification) |>
+    summarize_at(vars(area_km2, trawling_hours), ~sum(., na.rm = T)) |>
+    mutate(frac_protected = area_km2/eu_area*100,
+           trawling_intensity_hours_km2 = trawling_hours/area_km2,
+           classification = ifelse(is.na(classification), "7", classification)) |>
+    full_join(category_df, by = "classification") |>
+    mutate(labels = factor(labels, levels = c(names(protection_pal), "-"), ordered = T)) |>
+    arrange(labels) |>
+    dplyr::select(labels, area_km2, frac_protected, trawling_hours, trawling_intensity_hours_km2) |>
+    mutate_at(vars(frac_protected, trawling_intensity_hours_km2), ~ifelse(is.na(.), "-", as.character(round(., 2)))) |>
+    mutate_at(vars(area_km2, trawling_hours), ~ifelse(is.na(.), "-", format(round(., 1), big.mark = ","))) |>
+    kbl(col.names = c("Protection level", "Area (km2)", "Percent of EEZ", "Trawling effort (hours)", "Trawling intensity (hours/km2)"),
+      align = "c") |>
+      #caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
+  kable_classic(full_width = T, html_font = "Arial") |>
+  kable_styling(font_size = 16) |>
+  pack_rows("Inside MPAs", 1, 6, label_row_css = "background-color: #666; color: #fff;") |>
+  pack_rows("Outside MPAs", 7, 7, label_row_css = "background-color: #666; color: #fff;") |>
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", "EU", paste0("EU_fishing_activity_table_by_protection.png")))
 ```
 
 ### Entire study area
