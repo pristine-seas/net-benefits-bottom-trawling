@@ -48,12 +48,25 @@ eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
   dplyr::filter(eez_id %in% eez_index$eez_id)
 
 # Load land shape file
-land_vect <- ne_countries(scale = 10, continent = "Europe", returnclass = "sv") |> 
+land_vect <- ne_countries(scale = 50, returnclass = "sv") |> 
   terra::crop(model_ext)
 
 # Plot limits
 p_lim <- model_ext |>
   project(from = proj_latlon, to = proj_ea)
+```
+
+```{r}
+# For plotting
+eez_sf_filtered <- eez_areas_of_interest %>% 
+  rmapshaper::ms_simplify()
+
+eez_vect <- vect(eez_sf_filtered)
+
+study_area_vect <- eez_sf_filtered %>%
+  st_union() %>%
+  vect() %>%
+  makeValid()
 ```
 
 # Get binned effort
@@ -287,6 +300,17 @@ results_out |>
   group_by(year) %>% 
   summarize_at(vars(area_km2, co2_emissions_mt, contains("c_value")), ~sum(., na.rm = T)/1e6)
 ```
+
+```{r}
+# Average across all years
+results_out |>
+  dplyr::filter(k_value == "1") |>
+  group_by(year) %>% 
+  summarize_at(vars(area_km2, co2_emissions_mt, contains("c_value")), ~sum(., na.rm = T)/1e6) |>
+  ungroup() |>
+  summarize_at(vars(area_km2, co2_emissions_mt, contains("c_value")), ~round(mean(., na.rm = T), 2))
+```
+
 
 ```{r}
 results_out |>
@@ -565,17 +589,199 @@ results_fleet |>
 
 ## Summarize
 
+Before we move on to summarizing CO2 emissions by flag state, let's create maps of annual average effort by pixel for each flag state. 
+
+```{r}
+mapEffort <- function(effort_raster, flag_name, effort_units = "fishing_kwh", 
+                      limit = "region", x_limit = NULL, y_limit = NULL,
+                       p_save_dir){
+  
+  if(effort_units == "fishing_kwh"){
+    p_fill_title = "Trawling\neffort\n(kWh)"
+  }else if(effort_units == "fishing_hours"){
+    p_fill_title = "Trawling effort (hours)"
+  }
+  
+  if(limit == "region"){
+    bounds <- st_bbox(study_area_vect)
+  }else if(limit == "EEZ"){
+    bounds <- st_bbox(eez_sf_filtered |> dplyr::filter(eez_ter1_iso3 == flag_name))
+  }else if(limit == "effort"){
+    bounds <- c(floor(min(effort_raster$lon_bin)), floor(min(effort_raster$lat_bin)),
+                ceiling(max(effort_raster$lon_bin)), ceiling(max(effort_raster$lat_bin)))
+  }else if(limit == "custom"){
+    bounds <- as.numeric(c(x_limit[1], y_limit[1], x_limit[2], y_limit[2]))
+  }
+  
+  print(paste0("Plotting ", flag_name))
+  p <- ggplot() +
+    geom_raster(data = effort_raster, aes(x = lon_bin, y = lat_bin, fill = fishing_hours)) +
+    # tidyterra::geom_spatvector(data = study_area_vect,
+    #                          fill = "transparent",
+    #                          col = "black",
+    #                          linetype = "solid",
+    #                          linewidth = .5)+
+    # tidyterra::geom_spatvector(data = eez_vect,
+    #                          fill = "transparent",
+    #                          col = "black",
+    #                          linetype = "dashed",
+    #                          linewidth = .1)+
+    tidyterra::geom_spatvector(data = land_vect, fill = "grey2", col = "azure4", linewidth = 0.1) +
+    coord_sf(xlim = c(bounds[1], bounds[3]), ylim = c(bounds[2], bounds[4]), expand = FALSE, crs = proj_latlon)+
+    ggthemes::theme_map()+
+    scale_fill_distiller(palette = "RdYlBu", name = p_fill_title, trans = "log1p") + 
+    theme(axis.title = element_blank(),
+        legend.position = "bottom",
+        legend.direction = "horizontal",
+        legend.title.position = "top",
+        panel.grid.major = element_line(color = "white", linewidth = 0.1),
+        panel.background = element_rect(fill = "#3a3a3a"),
+        axis.text = element_text(color = "#3a3a3a"),
+        legend.justification = "center",
+        legend.key.width = unit(5, "lines"),
+        legend.key.height = unit(1, "lines"))
+
+  print(paste0("Saving plot for ", flag_name))
+  ggsave(p_save_dir, width = 8, height = 8)
+  
+}
+```
+
+```{r}
+# Get aggregate fleet effort that we're going to use here
+fleet_effort_aggregate <- bq_connection |>
+  tbl("gfw_relevant_binned_trawling_effort_distance_2016_2021") |>
+  inner_join(vessel_years_of_interest, by = c("ssvid", "year", "eez")) %>%
+  mutate(swept_area_km2 = fishing_distance_km * (gear_width_m/1e3),
+         swept_vol_km3 = swept_area_km2 * (p_depth_m/1e3)) 
+  
+# Flag states to iterate through
+flag_states <- sort(unique(pull(vessel_years_of_interest, flag)))
+
+# Create dataframe of bounds for the maps
+map_bounds <- tibble(flag = c(flag_states, "EU", "ALL")) |>
+  mutate(limit = case_when(flag %in% c("FIN", "FRA", "GRC", "ITA", "MLT") ~ "effort",
+                           flag %in% c("") ~ "EEZ",
+                           flag %in% c("BEL", "BGR", "CYP", "DEU", "DNK","ESP", "EST", "FRO", "GBR","HRV",
+                                       "IRL", "ISL", "LTU", "LVA", "NLD", "NOR", "POL", "ROU", "SVN", 
+                                       "SWE") ~ "custom",
+                           T ~ "region"))
+
+map_lim <- tibble() |>
+  bind_rows(list(flag = "BEL", xmin = -12, xmax = 12, ymin = 40, ymax = 60)) |>
+  bind_rows(list(flag = "BGR", xmin = 22, xmax = 32, ymin = 40, ymax = 45)) |>
+  bind_rows(list(flag = "CYP", xmin = 10, xmax = 36, ymin = 32, ymax = 40)) |>
+  bind_rows(list(flag = "DEU", xmin = -30, xmax = 35, ymin = 44, ymax = 80)) |>
+  bind_rows(list(flag = "DNK", xmin = -30, xmax = 35, ymin = 50, ymax = 80)) |>
+  bind_rows(list(flag = "ESP", xmin = -30, xmax = 35, ymin = 33, ymax = 80)) |>
+  bind_rows(list(flag = "EST", xmin = -30, xmax = 38, ymin = 55, ymax = 82)) |>
+  bind_rows(list(flag = "FRO", xmin = -30, xmax = 38, ymin = 50, ymax = 82)) |>
+  bind_rows(list(flag = "GBR", xmin = -20, xmax = 38, ymin = 40, ymax = 80)) |>
+  bind_rows(list(flag = "HRV", xmin = 5, xmax = 28, ymin = 38, ymax = 48)) |>
+  bind_rows(list(flag = "IRL", xmin = -20, xmax = 10, ymin = 40, ymax = 63)) |>
+  bind_rows(list(flag = "ISL", xmin = -30, xmax = 32, ymin = 55, ymax = 75)) |>
+  bind_rows(list(flag = "LTU", xmin = -5, xmax = 38, ymin = 51, ymax = 82)) |>
+  bind_rows(list(flag = "LVA", xmin = 5, xmax = 38, ymin = 52, ymax = 60)) |>
+  bind_rows(list(flag = "NLD", xmin = -15, xmax = 13, ymin = 45, ymax = 65))  |>
+  bind_rows(list(flag = "NOR", xmin = -30, xmax = 38, ymin = 50, ymax = 82)) |>
+  bind_rows(list(flag = "POL", xmin = -10, xmax = 38, ymin = 50, ymax = 80))|>
+  bind_rows(list(flag = "ROU", xmin = 20, xmax = 32, ymin = 40, ymax = 48)) |>
+  bind_rows(list(flag = "SVN", xmin = 0, xmax = 25, ymin = 40, ymax = 51)) |>
+  bind_rows(list(flag = "SWE", xmin = -10, xmax = 30, ymin = 52, ymax = 72)) 
+``` 
+
+
+
+```{r}
+for(i in 1:length(flag_states)){
+
+ # Get flag state
+  val <- flag_states[i]
+  
+  # Get effort for the flag state that we're going to use here
+  fleet_effort <- fleet_effort_aggregate |>
+    dplyr::filter(flag == val)
+
+# Group by lat/lon bin for analysis and summarize 
+fleet_effort_binned <- fleet_effort |>
+  group_by(year, lon_bin, lat_bin) |>
+  summarize_at(vars(fishing_hours, swept_area_km2, swept_vol_km3), ~sum(., na.rm = T)) |>
+  ungroup() |>
+  group_by(lon_bin, lat_bin) |>
+  summarize_at(vars(fishing_hours, swept_area_km2, swept_vol_km3), ~mean(., na.rm = T)) |>
+  ungroup() |>
+  collect()
+
+# Get map limits
+lim <- unlist(map_lim |> dplyr::filter(flag == val))
+
+# Map
+mapEffort(effort_raster = fleet_effort_binned, 
+          effort_units = "fishing_hours",
+          limit = map_bounds$limit[map_bounds$flag == val],
+          x_limit = c(lim[2], lim[3]), y_limit = c(lim[4], lim[5]),
+          p_save_dir = file.path(eu_project_dir, "figures", results_version, "06-flag-state-profiles", val, paste0(val, "_avg_annual_trawling_effort_map_hours.png")))
+
+}
+
+# EU -------------------------
+# Get effort for the flag state that we're going to use here
+eu_effort <- fleet_effort_aggregate |>
+    dplyr::filter(flag %in% c(eu_states_iso3))
+
+# Group by lat/lon bin for analysis and summarize 
+eu_effort_binned <- eu_effort |>
+  group_by(year, lon_bin, lat_bin) |>
+  summarize_at(vars(fishing_hours, swept_area_km2, swept_vol_km3), ~sum(., na.rm = T)) |>
+  ungroup() |>
+  group_by(lon_bin, lat_bin) |>
+  summarize_at(vars(fishing_hours, swept_area_km2, swept_vol_km3), ~mean(., na.rm = T)) |>
+  ungroup() |>
+  collect()
+
+# Get map limits
+lim <- unlist(map_lim |> dplyr::filter(flag == "EU"))
+
+# Map
+mapEffort(effort_raster = eu_effort_binned, 
+          flag_name = "EU",
+          effort_units = "fishing_hours",
+          limit = map_bounds$limit[map_bounds$flag == "EU"],
+          x_limit = c(lim[2], lim[3]), y_limit = c(lim[4], lim[5]),
+          p_save_dir = file.path(eu_project_dir, "figures", results_version, "06-flag-state-profiles", "EU", paste0("EU", "_avg_annual_trawling_effort_map_hours.png")))
+
+# ALL -------------------------
+# Group by lat/lon bin for analysis and summarize 
+all_effort_binned <- fleet_effort_aggregate |>
+  group_by(year, lon_bin, lat_bin) |>
+  summarize_at(vars(fishing_hours, swept_area_km2, swept_vol_km3), ~sum(., na.rm = T)) |>
+  ungroup() |>
+  group_by(lon_bin, lat_bin) |>
+  summarize_at(vars(fishing_hours, swept_area_km2, swept_vol_km3), ~mean(., na.rm = T)) |>
+  ungroup() |>
+  collect()
+
+# Get map limits
+lim <- unlist(map_lim |> dplyr::filter(flag == "ALL"))
+
+# Map
+mapEffort(effort_raster = all_effort_binned, 
+          flag_name = "ALL",
+          effort_units = "fishing_hours",
+          limit = map_bounds$limit[map_bounds$flag == "ALL"],
+          x_limit = c(lim[2], lim[3]), y_limit = c(lim[4], lim[5]),
+          p_save_dir = file.path(eu_project_dir, "figures", results_version, "06-flag-state-profiles", "ALL", paste0("ALL", "_avg_annual_trawling_effort_map_hours.png")))
+```
+
+
 Let's create summary tables by flag state related to CO2 emissions from sedimentary carbon. For each flag state, let's look at total CO2 emissions associated with those vessels. 
 
 ```{r}
-flags <- unique(results_fleet$fleet)
-
-for(i in 1:length(flags)){
+for(i in 1:length(flag_states)){
   
-  #flag_name <- countrycode::countrycode(flags[i], "iso3c", "country.name")
-  
+# Table by year
 results_fleet |>
-  dplyr::filter(k_value == 1 & fleet == flags[i]) |>
+  dplyr::filter(k_value == 1 & fleet == flag_states[i]) |>
   group_by(year, k_value) |>
   summarize(co2_emissions_mt = sum(co2_emissions_mt, na.rm = T),
             c_value_sediment_low = sum(c_value_sediment_low, na.rm = T),
@@ -586,17 +792,33 @@ results_fleet |>
   pivot_wider(names_from = k_value, values_from = c(co2_emissions_mt, c_value_sediment_low, c_value_sediment_high)) |>
   kbl(col.names = c("Year", "CO2 emissions\n(mt)", "CO2 value\n(low SCC, million €)", "CO2 value\n(high SCC, million €)"),
       align = "c") |>
-      #caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
   kable_classic(full_width = T, html_font = "Arial") |>
   kable_styling(font_size = 16) |>
-  #add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
-  save_kable(file.path(fig_dir, "06-flag-state-profiles", flags[i], paste0(flags[i], "_sediment_emissions_table_by_year.png")))
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", flag_states[i], paste0(flag_states[i], "_sediment_emissions_table_by_year.png")))
+  
+# Simplified table with annual average values
+results_fleet |>
+  dplyr::filter(k_value == 1 & fleet == flag_states[i]) |>
+  group_by(year, k_value) |>
+  summarize(co2_emissions_mt = sum(co2_emissions_mt, na.rm = T),
+            c_value_sediment_low = sum(c_value_sediment_low, na.rm = T),
+            c_value_sediment_high = sum(c_value_sediment_high, na.rm = T)) |>
+  ungroup() |>
+  summarize_at(vars(co2_emissions_mt, contains("c_value")), ~mean(., na.rm = T)) |>
+  mutate_at(vars(contains("co2")), ~round(./1e6, 2)) |>
+  mutate_at(vars(contains("sediment")), ~round(./1e6, 1)) |>
+  mutate_all(~format(., big.mark = ",")) |>
+  kbl(col.names = c("CO2 emissions\n(mt)", "CO2 value\n(low SCC, million €)", "CO2 value\n(high SCC, million €)"),
+      align = "c") |>
+  kable_classic(full_width = T, html_font = "Arial") |>
+  kable_styling(font_size = 16) |>
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", flag_states[i], paste0(flag_states[i], "_sediment_emissions_table_simple.png")))
   
 }
 
 # And do a combined one for the EU
 results_fleet |>
-  dplyr::filter(k_value == 1 & fleet %in% c(eu_states_iso3, eu_territories_iso3)) |>
+  dplyr::filter(k_value == 1 & fleet %in% c(eu_states_iso3)) |>
   group_by(year, k_value) |>
   summarize(co2_emissions_mt = sum(co2_emissions_mt, na.rm = T),
             c_value_sediment_low = sum(c_value_sediment_low, na.rm = T),
@@ -607,11 +829,27 @@ results_fleet |>
   pivot_wider(names_from = k_value, values_from = c(co2_emissions_mt, c_value_sediment_low, c_value_sediment_high)) |>
   kbl(col.names = c("Year", "CO2 emissions\n(mt)", "CO2 value\n(low SCC, million €)", "CO2 value\n(high SCC, million €)"),
       align = "c") |>
-      #caption = paste0("Annual carbon emissions (tCO2) from sediment disturbance and value")) |>
   kable_classic(full_width = T, html_font = "Arial") |>
   kable_styling(font_size = 16) |>
-  #add_header_above(c(" " = 1, "CO2 emissions\n(mt)" = 2, "CO2 value\n(low SCC, million €)" = 2, "CO2 value\n(high SCC, million €)" = 2)) |>
   save_kable(file.path(fig_dir, "06-flag-state-profiles", "EU", paste0("EU_sediment_emissions_table_by_year.png")))
+
+# Simplified table with annual average values
+results_fleet |>
+  dplyr::filter(k_value == 1 & fleet %in% c(eu_states_iso3)) |>
+  group_by(year, k_value) |>
+  summarize(co2_emissions_mt = sum(co2_emissions_mt, na.rm = T),
+            c_value_sediment_low = sum(c_value_sediment_low, na.rm = T),
+            c_value_sediment_high = sum(c_value_sediment_high, na.rm = T)) |>
+  ungroup() |>
+  summarize_at(vars(co2_emissions_mt, contains("c_value")), ~mean(., na.rm = T)) |>
+  mutate_at(vars(contains("co2")), ~round(./1e6, 2)) |>
+  mutate_at(vars(contains("sediment")), ~round(./1e6, 1)) |>
+  mutate_all(~format(., big.mark = ",")) |>
+  kbl(col.names = c("CO2 emissions\n(mt)", "CO2 value\n(low SCC, million €)", "CO2 value\n(high SCC, million €)"),
+      align = "c") |>
+  kable_classic(full_width = T, html_font = "Arial") |>
+  kable_styling(font_size = 16) |>
+  save_kable(file.path(fig_dir, "06-flag-state-profiles", "EU", paste0("EU", "_sediment_emissions_table_simple.png")))
 
 ```
 

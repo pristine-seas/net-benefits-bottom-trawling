@@ -947,12 +947,16 @@ eez_areas_of_interest <- europe_eez_sf %>% rename(eez_id = mrgid) |>
 
 
 ```{r}
+pie_rounding <- tibble(flag = flag_states) |>
+  mutate(round_dig = case_when(flag %in% c("ESP") ~ 3,
+                               flag %in% c("") ~ 2,
+                               T ~ 1))
+
 for(i in 1:length(flag_states)){
   
   flag_test <- flag_states[i]
   eez_test <- eez_areas_of_interest$eez_id[eez_areas_of_interest$eez_ter1_iso3 == flag_test]
-  #flag_name <- countrycode::countrycode(flag_test, "iso3c", "country.name")
-  
+
   flag_dat_eez <- vessel_sample_out |>
     dplyr::filter(eez %in% eez_test) |>
     group_by(flag) |>
@@ -967,10 +971,11 @@ for(i in 1:length(flag_states)){
     summarize(fishing_hours = sum(fishing_hours, na.rm = T))|>
     ungroup() |>
     mutate(tot_fishing_hours = sum(fishing_hours),
-           percent = round(100*(fishing_hours/tot_fishing_hours), 1)) |>
+           percent = round(100*(fishing_hours/tot_fishing_hours), pie_rounding$round_dig[pie_rounding$flag == flag_test])) |>
     mutate(csum = rev(cumsum(rev(fishing_hours))), 
          pos = fishing_hours/2 + lead(csum, 1),
-         pos = if_else(is.na(pos), fishing_hours/2, pos))
+         pos = if_else(is.na(pos), fishing_hours/2, pos)) |>
+    filter(percent > 0.0001)
 
   p4 <- flag_dat_eez |>
     ggplot() + 
@@ -978,8 +983,7 @@ for(i in 1:length(flag_states)){
     geom_bar(stat = "identity", color = NA) +
     ggrepel::geom_label_repel(aes(y = pos, 
                                   label = paste0(name_keep, "\n",
-                                                 percent, "%"),
-                                  min.segment.length = 0.3),
+                                                 percent, "%")),
                    size = 3.5, nudge_x = 0.8, nudge_y = 0, show.legend = FALSE) +
     coord_polar("y", start = 0) +
     labs(fill = "Flag state") + 
@@ -989,7 +993,7 @@ for(i in 1:length(flag_states)){
           legend.title.position = "top",
           legend.title = element_text(hjust = 0))
 
-  ggsave(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_fishing_effort_in_EEZ_by_flag_and_year.png")), width = 7.5, height = 4.5)
+  ggsave(file.path(flag_plot_dir, flag_test, paste0(flag_test, "_fishing_effort_in_EEZ_by_flag.png")), width = 7.5, height = 4.5)
   
 }
 
