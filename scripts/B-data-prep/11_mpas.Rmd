@@ -298,8 +298,8 @@ mapEffort <- function(effort_raster, effort_units = "fishing_kwh",
     p_lim <- c(1,100000)
     p_breaks <- c(1, 10, 100, 1000, 10000, 100000)
   }else if(effort_units == "fishing_hours"){
-    p_lim = c(1,500)
-    p_breaks = c(1, 5, 10, 50, 100, 500)
+    p_lim = c(1,1000)
+    p_breaks = c(1, 5, 10, 50, 100, 500, 1000)
   }
   
   p <- ggplot() +
@@ -360,10 +360,6 @@ mapEffort(effort_raster = trawl_raster_out, effort_units = "fishing_kwh",
 ```
 
 ```{r}
-# Let's save a version of the data used to make this plot to send to the graphics team... 
-writeRaster(trawl_raster_out[["fishing_hours"]], file.path(eu_project_dir, "data", results_version, "avg_annual_effort_hours_by_pixel.tif"))
-writeRaster(trawl_raster_out[["fishing_kwh"]], file.path(eu_project_dir, "data", results_version, "avg_annual_effort_kwh_by_pixel.tif"))
-
 # Make plot
 trawling_effort_hours_plot <- mapEffort(effort_raster = trawl_raster_out, effort_units = "fishing_hours", 
                                       p_title = "Average bottom trawling effort (2016-2021)", 
@@ -372,6 +368,17 @@ trawling_effort_hours_plot <- mapEffort(effort_raster = trawl_raster_out, effort
                                       p_save_dir = file.path(eu_project_dir, "figures", results_version, "02-data-prep", "avg_annual_trawling_effort_map_hours.png"))
   
 trawling_effort_hours_plot
+```
+```{r}
+# Let's check what's going on with the Bering Sea - is it a scale issue? A rounding issue? 
+
+```
+
+
+```{r}
+# Let's save a version of the data used to make this plot to send to the graphics team... 
+writeRaster(trawl_raster_out[["fishing_hours"]], file.path(eu_project_dir, "data", results_version, "avg_annual_effort_hours_by_pixel.tif"))
+writeRaster(trawl_raster_out[["fishing_kwh"]], file.path(eu_project_dir, "data", results_version, "avg_annual_effort_kwh_by_pixel.tif"), overwrite = TRUE)
 ```
 
 ## EEZ Totals

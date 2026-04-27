@@ -207,7 +207,6 @@ Let's look at total costs by year, and quickly compare these to our published so
 
 ```{r}
 # Labor costs by year 
-# Old: 2020: 1546 - 2459 million EUR, 2021: 1845 - 2886 million EUR
 # New: 2020: 1582 - 2435 million EUR, 2021: 1800 - 2738 million EUR
 total_costs_out %>% 
   dplyr::filter(flag %in% eu_states_iso3[eu_states_iso3 != "GRC"]) %>%

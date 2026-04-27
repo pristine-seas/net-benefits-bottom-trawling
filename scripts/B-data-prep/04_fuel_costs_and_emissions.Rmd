@@ -409,7 +409,6 @@ Let's also look at fuel consumption in liters. Assuming 1 mt of fuel is ~ 1388.9
 
 ```{r}
 # Fuel consumption by year 
-# OLD: 2020: 2.61 - 3.55 billion liters, 2021: 3 - 4.11 billion liters
 # New: 2020: 2.22 - 2.97 billion liters, 2021, 2.53 - 3.41 billion liters
 fuel_cost_adj %>% 
   group_by(year) %>% 
@@ -422,7 +421,6 @@ If we again filter to only consider EU states, we estimate that roughly between 
 
 ```{r}
 # Fuel consumption by year (EU only)
-# Old: 2020: 1.19 - 1.61 billion liters, 2021: 1.29 - 1.75 billion liters
 # New: 2020: 1.10 - 1.44 billion liters, 2021: 1.15 - 1.51
 fuel_cost_adj %>% 
   dplyr::filter(flag %in% c(eu_states_iso3)) %>%
@@ -436,7 +434,6 @@ Let's look at total fuel costs by year, and quickly compare these to our publish
 
 ```{r}
 # Fuel costs by year 
-# Old: 2020: 768 - 1045 million EUR, 2021: 1164 - 1594 million EUR
 # New: 2020: 662 - 887 million EUR, 2021: 981 - 1323 million EUR
 fuel_cost_adj %>%
   group_by(year) %>%
@@ -447,7 +444,6 @@ The 2022 EU economic report says that the entire EU LSF (of which our vessels ar
 
 ```{r}
 # Fuel costs by year 
-# OLD: 2020: 351 - 474 million EUR, 2021: 500 - 679 million EUR
 # New: 2020: 328 - 431 million EUR, 2021: 445 - 586 milloin EUR
 fuel_cost_adj %>%
   dplyr::filter(flag %in% c(eu_states_iso3)) %>%
@@ -587,29 +583,6 @@ save_plots(fuel_emissions_value_range_plot,
 
 fuel_emissions_value_range_plot
 ```
-
-```{r}
-# fuel_emissions_value_range_plot_high_scc <- fuel_costs_emissions_out %>% 
-#   group_by(flag) %>% 
-#   summarise(fuel_e_value_low = sum(c_value_fuel_low_infl, na.rm = T)/n_distinct(year),
-#             fuel_e_values_high = sum(c_value_fuel_high_infl, na.rm = T)/n_distinct(year)) %>%
-#   ggplot()+
-#   geom_linerange(aes(x = flag, ymin = fuel_e_value_low/1e6, ymax = fuel_e_values_high/1e6), color = net_benefits_pal[2], size = 2)+
-#   theme_basic_html()+
-#   theme(axis.text.x = element_text(angle = 45))+
-#   scale_y_continuous(labels = scales::comma)+
-#   labs(x = "Flag state",
-#        y = "Avg. value of CO2 emissions from fuel\nper year (million EUR)",
-#        subtitle = "High SCC")
-# 
-# save_plots(fuel_emissions_value_range_plot_high_scc,
-#            file.path(eu_project_dir, "figures", results_version, "02-data-prep", "fuel_co2_emissions_value_highSCC_by_flag_all_years_avg.png"),
-#            width_in = 6,
-#            height_in = 4.5)
-# 
-# fuel_emissions_value_range_plot_high_scc
-```
-
 ### Combo plot 
 
 ```{r}
